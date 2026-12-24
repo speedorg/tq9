@@ -11,7 +11,7 @@ namespace Online.Contract
 {
     // Everything we sign has one form (KEY-1): head.body.signature as a JWS, ES256 only, and each kind has keys of its own. The pass is in Pass.cs; it is older and has no number.
 
-    public static class Kinds { public const string Pass = "pass", Keys = "keys", Orders = "orders", Cities = "cities", Deletion = "deletion"; }
+    public static class Kinds { public const string Pass = "pass", Keys = "keys", Orders = "orders", Cities = "cities", Deletion = "deletion", Seat = "seatpass", Ended = "ended"; }
 
     /// <param name="Kind">The only kind this key may sign.</param>
     public sealed record KeyRow(string Kid, string Kind, string Public, bool Withdrawn = false);
@@ -26,6 +26,11 @@ namespace Online.Contract
     public sealed record DeletionBody(
         [property: JsonPropertyName("iss")] string World, [property: JsonPropertyName("aud")] string Community, [property: JsonPropertyName("num")] long Number, [property: JsonPropertyName("iat")] long At,
         [property: JsonRequired] long Deletion, [property: JsonRequired] string Who, [property: JsonRequired] string What, long On);
+    /// <summary>The paper of a second player at one PC: for this PC, this key and this life of the city, and for one coming-in. It never changes the key of a card (SEAT-3).</summary>
+    /// <param name="Number">Rises for the person. Its upper half is our life, as for the news.</param>
+    public sealed record SeatBody(
+        [property: JsonPropertyName("iss")] string World, [property: JsonPropertyName("aud")] string Community, [property: JsonPropertyName("num")] long Number, [property: JsonPropertyName("iat")] long At,
+        [property: JsonPropertyName("exp"), JsonRequired] long Until, [property: JsonRequired] string Who, [property: JsonPropertyName("pk"), JsonRequired] string PlayerKey, [property: JsonRequired] string Pc, [property: JsonRequired] string Life);
     /// <param name="After">What was asked: these are all orders after that number, up to Next. Numbers have holes after a restore of ours, so not the numbers but this says that nothing is missing.</param>
     /// <param name="Now">Our time in milliseconds.</param>
     /// <param name="Ask">The random word of the question. Only so the city knows that this is no answer of yesterday.</param>
@@ -79,13 +84,19 @@ namespace Online.Contract
         public bool Withdrawn(string kid) => withdrawn.Contains(kid);
         /// <summary>null = no key of this name may sign this kind.</summary>
         public string? Of(string kind, string kid) => !withdrawn.Contains(kid) && rows.TryGetValue(kid, out var k) && k.Kind == kind ? k.Public : null;
-        public T? Open<T>(string text, string kind, JsonTypeInfo<T> form, string? community, out string why) where T : class => Signed.Open(text, kind, form, world, community, kid => Of(kind, kid), out why);
+        /// <summary>The open key of a root, or null.</summary>
+        internal string? Root(string kid) => roots.TryGetValue(kid, out var r) ? r : null;
+        internal string World => world;
+        /// <summary>The names of the keys that may say with one root that we have ended: who takes over from us.</summary>
+        internal IEnumerable<string> Successors() => rows.Values.Where(k => k.Kind == Kinds.Ended && !withdrawn.Contains(k.Kid)).Select(k => k.Kid);
+        /// <param name="named">Hears which key the text names.</param>
+        public T? Open<T>(string text, string kind, JsonTypeInfo<T> form, string? community, out string why, Action<string>? named = null) where T : class => Signed.Open(text, kind, form, world, community, kid => { named?.Invoke(kid); return Of(kind, kid); }, out why);
     }
 
     public static class Signed
     {
         public const int MaxLength = 1_400_000;
-        static readonly string[] All = { Kinds.Keys, Kinds.Orders, Kinds.Cities, Kinds.Deletion };
+        static readonly string[] All = { Kinds.Keys, Kinds.Orders, Kinds.Cities, Kinds.Deletion, Kinds.Seat, Kinds.Ended };
 
         /// <summary>The text for a body that is JSON already.</summary>
         public static string Write(string kind, string kid, ECDsa key, byte[] body)
@@ -99,7 +110,7 @@ namespace Online.Contract
         /// <param name="keyOf">The open key with this name, if it may sign this kind.</param>
         public static T? Open<T>(string text, string kind, JsonTypeInfo<T> form, string world, string? community, Func<string, string?> keyOf, out string why) where T : class
         {
-            why = Refusals.TooLarge; if (text?.Length > MaxLength) return null;
+            why = Refusals.TooLarge; if (text?.Length > (kind == Kinds.Seat ? Paper.MaxLength : MaxLength)) return null;
             why = Refusals.BrokenText; var p = (text ?? "").Split('.'); if (p.Length != 3) return null;
             byte[]? h = Paper.Bytes(p[0]), b = Paper.Bytes(p[1]), s = Paper.Bytes(p[2]); if (h == null || b == null || s == null || s.Length != 64) return null;
             try

@@ -227,11 +227,14 @@ sealed class Commands
         s.KillAll(); Started(await s.StartAll());          // the keeper too: it starts first and together with the others
     }
     /// <summary>Makes a further signing key and a new list of keys, signed by the first root; it is used from the next round on, without a restart.</summary>
-    /// <param name="kind">pass, orders or cities.</param>
+    /// <param name="kind">pass, orders, cities, deletion, seatpass, or ended for whoever takes over from us.</param>
     /// <param name="kid">Its name, for example k2.</param>
     public void NewKey([Argument] string kind, [Argument] string kid) { Here().NewKey(kind, kid); Console.WriteLine("made " + kid); }
     /// <summary>Withdraws a signing key for ever.</summary>
     public void WithdrawKey([Argument] string kid) { Here().WithdrawKey(kid); Console.WriteLine("withdrawn: " + kid); }
+    /// <summary>We are no more: no permission for a trip is given any longer, then both roots sign the word and it is told to everybody. For good.</summary>
+    /// <param name="world">The name of the world, written out.</param>
+    public async Task End([Argument] string world) { var s = Here(); var last = (await new Client(s).Post<EndAnswer>("/staff/end", new EndAsk(world, "vo"))).Ok.Last; s.PutEnded(s.SignEnded(1, last), s.SignEnded(2, last)); Console.WriteLine($"ended; the last permission was given before {last:u}"); }
     /// <summary>The list of cities, checked as a player's program does it.</summary>
     public async Task Cities() { foreach (var r in await new Client(Here()).Cities()) Console.WriteLine($"{r.Name,-20} {r.Players,4}/{r.Places,-4} {string.Join(" ", r.Addresses)}  {r.Community}  key {r.Key[^12..]}"); }
     /// <summary>Moves the clock of everybody forward.</summary>

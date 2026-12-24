@@ -35,6 +35,8 @@ static class TripRequests
         app.MapPost("/v1/trips/where", async (HttpContext h) => { var me = await who(h); return Say(await Safely(h, async t => { await Time(h, t); await h.Of<Accounts>().Hold(t, me); return await h.Of<Trips>().Where(t, me.Account); })); })
             .WithMetadata(new May(Who.Player, "/v1/trips/where"));
         app.MapPost("/staff/trips/open", async (HttpContext h) => { Requests.CheckStaff(h); return Say(await Safely(h, async t => { await Time(h, t); return await Trips.Reopen(t); })); }).WithMetadata(new May(Who.Staff, "/staff/trips/open"));
+        // END-4: for good. The name of our world has to be written out: nobody does this by a slip
+        app.MapPost("/staff/end", async (HttpContext h) => { Requests.CheckStaff(h); var ask = await Body<EndAsk>(h); if (ask.World != h.Of<Settings>().World || ask.By is not { Length: > 0 and <= 40 }) throw new Refuse(Refusals.BadRequest); return Say(await Safely(h, async t => { await Time(h, t); return await Trips.End(t, ask.By); })); }).WithMetadata(new May(Who.Staff, "/staff/end"));
     }
 }
 

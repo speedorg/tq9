@@ -23,6 +23,10 @@ namespace Online.Contract
             PassKeyUnknown = "pass-key-unknown", PassKeyWithdrawn = "pass-key-withdrawn", PassNotHolder = "pass-not-holder", PassRenew = "pass-renew", Gone = "gone";
         // he asked us to delete him, and the days in which he can still take it back are running. With the number of the deletion and its day
         public const string BeingSettled = "being-settled", NoSuchDeletion = "no-such-deletion";
+        // the code for a second player at one PC (SEAT)
+        public const string NoSuchCode = "no-such-code", SeatPassOver = "seat-pass-over";
+        // our end (END)
+        public const string TwoKeysNeeded = "two-keys-needed", NotYet = "not-yet", ServiceEnded = "service-ended";
         // said by whoever opens a signed text
         public const string TooLarge = "too-large", BrokenText = "broken-text", UnknownKind = "unknown-kind", WrongKey = "wrong-key", OtherCity = "other-city", NotNewer = "not-newer", OrdersMissing = "orders-missing";
 
@@ -33,6 +37,7 @@ namespace Online.Contract
             SalesShut, ShopAway, PriceChanged, NoSuchWare, PurseFull, NotEnough, NoSuchOrder, NotPaid, Frozen, TooLate, HasCoins, AmountChanged,
             TripsShut, OldLife, OlderLifeRuns, NoSuchCall, NoSuchRevision, TooEarly,
             PassBad, PassOld, PassEarly, PassOtherServer, PassKeyUnknown, PassKeyWithdrawn, PassNotHolder, PassRenew, Gone, BeingSettled, NoSuchDeletion,
+            NoSuchCode, SeatPassOver, TwoKeysNeeded, NotYet, ServiceEnded,
             TooLarge, BrokenText, UnknownKind, WrongKey, OtherCity, NotNewer, OrdersMissing,
         };
     }
@@ -68,10 +73,27 @@ namespace Online.Contract
     /// <param name="Relay">A further address of a kind we know, as name:number.</param>
     public sealed record AliveAsk(int Port, int Players, int Places, string Version, string? Relay = null);
     /// <param name="Passes">These three say which part of us works, each for itself. A player who is refused a pass is never a sign that passes do not work.</param>
-    public sealed record AliveAnswer(int NextSeconds, string News, DateTimeOffset Now, bool Passes = true, bool Trips = true, bool Orders = true);
+    public sealed record AliveAnswer(int NextSeconds, string News, DateTimeOffset Now, bool Passes = true, bool Trips = true, bool Orders = true, bool Ended = false);
+    // a second player sits down at a PC with his own account and without logging in there (SEAT)
+    /// <param name="PlayerKey">The open key this PC made for the seat.</param>
+    /// <param name="Pc">The mark of the PC and Life the name of the city's life, both 32 signs 0 to f: the pass is good for these alone.</param>
+    public sealed record SeatCodeAsk(string Community, string PlayerKey, string Pc, string Life);
+    /// <param name="Code">To be shown on the screen.</param>
+    /// <param name="Number">Only for the PC: with it the pass is fetched.</param>
+    public sealed record SeatCodeAnswer(string Code, string Number, DateTimeOffset Until, int AskSeconds);
+    public sealed record SeatAsk(string Code);
+    /// <summary>Where he would sit down: he looks at it before he says yes.</summary>
+    public sealed record SeatLookAnswer(string Community, string Name, DateTimeOffset Until);
+    public sealed record SeatPassAsk(string Number);
+    /// <param name="Pass">null = nobody has confirmed yet.</param>
+    public sealed record SeatPassAnswer(string? Pass, string? Person = null, DateTimeOffset? Until = null, string? City = null, string? Keys = null);
     // signed texts, see Signed.cs: what they say counts only with a key that a root has signed
     public sealed record NewsAnswer(string Keys, string Orders);
-    public sealed record KeysAnswer(string World, string Keys);
+    /// <param name="Ended">The signed words that we are no more, see Ended.cs. A city asks for them when it hears service-ended, a program when it starts.</param>
+    public sealed record KeysAnswer(string World, string Keys, string[]? Ended = null);
+    /// <param name="Last">When the last permission for a trip was given. This, and no other time, goes into the word that both roots sign.</param>
+    public sealed record EndAnswer(DateTimeOffset Last);
+    public sealed record EndAsk(string World, string By);
     public sealed record ServersAnswer(string Keys, string Cities);
     public sealed record WellAnswer(bool Open, long Life, string Copy);
     public sealed record BanAsk(string Request, string Account, string Reason, DateTimeOffset? Until, string By, string? Note);
@@ -131,6 +153,8 @@ namespace Online.Contract
     [JsonSerializable(typeof(DeleteAsk)), JsonSerializable(typeof(StayAsk)), JsonSerializable(typeof(StaffStayAsk)), JsonSerializable(typeof(DeleteAnswer)), JsonSerializable(typeof(DeletionAnswer)), JsonSerializable(typeof(DeletionBody)), JsonSerializable(typeof(WaresAnswer)), JsonSerializable(typeof(BuyAsk)), JsonSerializable(typeof(OrderAsk)), JsonSerializable(typeof(OrderAnswer)), JsonSerializable(typeof(SpendAsk)), JsonSerializable(typeof(SpendAnswer))]
     [JsonSerializable(typeof(PurseAnswer)), JsonSerializable(typeof(GiftAsk)), JsonSerializable(typeof(StaffOrderAsk)), JsonSerializable(typeof(SalesAsk)), JsonSerializable(typeof(LetAsk)), JsonSerializable(typeof(ReleaseAsk)), JsonSerializable(typeof(TillAnswer))]
     [JsonSerializable(typeof(PassHead)), JsonSerializable(typeof(PassBody)), JsonSerializable(typeof(GateMemory)), JsonSerializable(typeof(KeysMemory)), JsonSerializable(typeof(KeysBody)), JsonSerializable(typeof(OrdersBody)), JsonSerializable(typeof(CitiesBody))]
+    [JsonSerializable(typeof(SeatCodeAsk)), JsonSerializable(typeof(SeatCodeAnswer)), JsonSerializable(typeof(SeatAsk)), JsonSerializable(typeof(SeatLookAnswer)), JsonSerializable(typeof(SeatPassAsk)), JsonSerializable(typeof(SeatPassAnswer)), JsonSerializable(typeof(SeatBody))]
+    [JsonSerializable(typeof(EndedBody)), JsonSerializable(typeof(EndedMemory)), JsonSerializable(typeof(EndAnswer)), JsonSerializable(typeof(EndAsk))]
     [JsonSerializable(typeof(LeaveAsk)), JsonSerializable(typeof(ReturnAsk)), JsonSerializable(typeof(CallAnswer)), JsonSerializable(typeof(ReserveAsk)), JsonSerializable(typeof(WorkAsk)), JsonSerializable(typeof(WorkAnswer))]
     [JsonSerializable(typeof(DoneAsk)), JsonSerializable(typeof(PermissionAsk)), JsonSerializable(typeof(PermissionAnswer)), JsonSerializable(typeof(KnowAsk)), JsonSerializable(typeof(KnowAnswer)), JsonSerializable(typeof(KnowBody)), JsonSerializable(typeof(KnowPartAsk)), JsonSerializable(typeof(KnowPart)), JsonSerializable(typeof(CallHomeAsk)), JsonSerializable(typeof(StaysAnswer))]
     public sealed partial class Json : JsonSerializerContext { }

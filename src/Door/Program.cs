@@ -9,6 +9,7 @@ using Online.Deletion;
 using Online.Door;
 using Online.Front;
 using Online.Pass;
+using Online.Seats;
 using Online.Shell;
 using Online.Travel;
 
@@ -27,7 +28,7 @@ b.Common(set, "door", opening: args is ["open", ..]);
 var s = b.Services;
 s.AddSingleton(set).AddSingleton(keys).AddSingleton(new TillLine(set, keys));
 s.AddDbContextPool<Tables>((p, o) => o.UseNpgsql(p.GetRequiredService<NpgsqlDataSource>()));
-s.AddSingleton<Accounts>().AddSingleton<Signers>().AddSingleton<Challenges>().AddSingleton<Places>().AddSingleton<Passes>().AddSingleton<Cases>().AddSingleton<Trips>().AddSingleton<Forgetting>().AddSingleton<Opening>().AddSingleton<IReplay, Restore>();
+s.AddSingleton<Accounts>().AddSingleton<Signers>().AddSingleton<Challenges>().AddSingleton<Places>().AddSingleton<Passes>().AddSingleton<Cases>().AddSingleton<Trips>().AddSingleton<Codes>().AddSingleton<Forgetting>().AddSingleton<Opening>().AddSingleton<IReplay, Restore>();
 s.AddSingleton<ITicketOpener>(set.Real ? new NoTickets() : new StandInTickets(keys.Store));
 s.AddHostedService<Rounds>().AddHostedService<TripRounds>().AddAuthentication();
 Sessions.Add(s, set, keys); Requests.Limits(s, set);
@@ -60,9 +61,16 @@ sealed class Rounds(Work work, Places places, Signers signers, Accounts accounts
             await Try(async () => { for (var i = 0; i < 100 && gate.Open && await work.In(async t => { await gate.Same(t); await t.OneClock(((Clock)clock).Ahead); return await forgetting.Due(t); }, stop: stop); i++) { } });
             await Try(async () =>
             {
-                if (gate.Open) { signers.Load(); if (n % 600 == 60) await work.In(async t => { await accounts.Sweep(t); return 0; }, stop: stop); await work.In(async t => { await t.OneClock(((Clock)clock).Ahead); await places.MakeList(t); return 0; }, stop: stop); }
+                if (gate.Open) { signers.Load(); await Ended(); if (n % 600 == 60) await work.In(async t => { await accounts.Sweep(t); return 0; }, stop: stop); await work.In(async t => { await t.OneClock(((Clock)clock).Ahead); await places.MakeList(t); return 0; }, stop: stop); }
             });
             try { await Task.Delay(gate.Open && signers.Ready ? Places.ListSeconds * 1000 : 200, stop); } catch (OperationCanceledException) { return; }
+        }
+        // END-4: the word is told only when the last permission really was the one it names
+        async Task Ended()
+        {
+            if (signers.Word is not { } word) { signers.Told = null; return; }
+            var last = (await work.In(async t => { await gate.Same(t); await t.OneClock(((Clock)clock).Ahead); return await Trips.End(t, "both roots", word.Last); }, stop: stop)).Last;
+            if (last == word.Last) signers.Told = word.Texts; else { signers.Told = null; log.LogWarning("ended.jws names {Word} as the last permission, it was {Last}: not told", word.Last, last); }
         }
         async Task Try(Func<Task> what)
         {

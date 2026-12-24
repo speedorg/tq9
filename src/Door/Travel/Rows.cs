@@ -1,3 +1,4 @@
+using Online.Contract;
 using Online.Shell;
 
 namespace Online.Travel;
@@ -16,6 +17,7 @@ public sealed record Back1(Guid Home, Guid Account, long Number);
 /// <summary>We bring people home: Number is the new one.</summary>
 public sealed record HomeEntry(Back1[] People, string Why);
 public sealed record RecallEntry(Guid Home, Guid Account, long Number);
+public sealed record EndEntry(DateTimeOffset Last, string By);
 public sealed record LifeEntry(Guid Community, Guid Life, Guid? Before);
 
 public sealed record World(Guid Community, Guid? Life, int Lives, DateTimeOffset? Given, DateTimeOffset? Older)
@@ -69,6 +71,16 @@ public sealed partial class Trips
         await t.Do("insert into travel.life (community, life) select @Community, x from (select life from travel.world where community = @Community union select @Before) as o(x) where x is not null and x <> @Life on conflict do nothing", e);
         await t.Do("update travel.world set life = @Life, lives = lives + 1, older = greatest(older, given), given = null where community = @Community and life is distinct from @Life", e);
     }
+    static Task SetEnd(Tx t, EndEntry e) => t.Do("update travel.centre set ended = coalesce(ended, @Now), last = coalesce(last, @Last)", new { t.Now, e.Last });
+    /// <summary>END-4: from now on no permission and no departure, for good; what runs home still runs. Waits for every permission that is being given, so the time it says is that of the last one.</summary>
+    /// <param name="said">From a word that both roots have signed: a restore with a lost journal may have forgotten the end, the word has not.</param>
+    public static async Task<EndAnswer> End(Tx t, string by, DateTimeOffset? said = null)
+    {
+        if (await t.One<DateTimeOffset?>("select last from travel.centre for update") is { } last) return new(last);
+        var e = new EndEntry(said ?? DateTimeOffset.FromUnixTimeSeconds(t.Now.ToUnixTimeSeconds() + 1), by); await t.Journal("end", e); await SetEnd(t, e); return new(e.Last);
+    }
+    static async Task Goes(Tx t) { if (await EndedAt(t) != null) throw new Refuse(Refusals.ServiceEnded, 410); }
+    public static Task<DateTimeOffset?> EndedAt(Tx t) => t.One<DateTimeOffset?>("select last from travel.centre");
     public async Task Again(Tx t, Entry a, Func<Type, object> of)
     {
         switch (a.Kind)
@@ -77,6 +89,7 @@ public sealed partial class Trips
             case "home": foreach (var p in ((HomeEntry)of(typeof(HomeEntry))).People) { await Here(t, p.Home, p.Account); await Home(t, p); } break;
             case "number": { var n = (NumberEntry)of(typeof(NumberEntry)); await passes.Keep(t, n.Community, n.Account, n.Person); break; }
             case "recall": await Recall(t, (RecallEntry)of(typeof(RecallEntry))); break;
+            case "end": await SetEnd(t, (EndEntry)of(typeof(EndEntry))); break;
             case "life": await SetLife(t, (LifeEntry)of(typeof(LifeEntry))); break;
         }
     }
@@ -96,8 +109,8 @@ public sealed partial class Trips
     static async Task Steady(Tx t)
     {
         var (seen, home, shut, here) = await t.One<(DateTimeOffset? Seen, string? Home, DateTimeOffset? Shut, string Here)>($"select seen, home, shut, {Now1} from travel.centre for key share");
-        if (shut != null) throw new Refuse(Contract.Refusals.TripsShut, 503) { RetryAfter = 600 };
-        if (home != here || Doubt(t, seen)) throw new Refuse(Contract.Refusals.TryAgain, 503) { RetryAfter = 2 };
+        if (shut != null) throw new Refuse(Refusals.TripsShut, 503) { RetryAfter = 600 };
+        if (home != here || Doubt(t, seen)) throw new Refuse(Refusals.TryAgain, 503) { RetryAfter = 2 };
     }
     /// <summary>What a sign of life says about trips.</summary>
     public static async Task<bool> Works(Tx t)

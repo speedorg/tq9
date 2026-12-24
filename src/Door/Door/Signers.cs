@@ -8,9 +8,9 @@ namespace Online.Door;
 /// <summary>Our signing keys (KEY-2 to 4). The list of them is a text that a root has signed somewhere else and that a person puts into the folder of the keys, as keys.jws. This program never sees a root.</summary>
 public sealed class Signers(KeyFolder folder, DoorSettings set, ILogger<Signers> log)
 {
-    public const string File = "keys.jws";
+    public const string File = "keys.jws", EndFile = "ended.jws";
     const string Seen = "keys-seen.json";                            // the newest list and every withdrawn name we ever took: a start with an older file must not bring one back
-    static readonly string[] Needed = [Kinds.Pass, Kinds.Orders, Kinds.Cities, Kinds.Deletion];
+    static readonly string[] Needed = [Kinds.Pass, Kinds.Orders, Kinds.Cities, Kinds.Deletion, Kinds.Seat];
     sealed record Ring(string Kid, string Public, ECDsa Key);
     /// <summary>The list and the keys that go with it, always changed together.</summary>
     sealed record Now(string Text, Dictionary<string, Ring> Rings);
@@ -19,6 +19,22 @@ public sealed class Signers(KeyFolder folder, DoorSettings set, ILogger<Signers>
 
     /// <summary>The signed list. Not read yet is not "there are none".</summary>
     public string Keys => now?.Text ?? throw new Refuse(Refusals.TryAgain, 503) { RetryAfter = 2 };
+    /// <summary>The word that we are no more, if both roots have signed it and lie in the folder: one text in each line (END-1). What it says about the last permission is compared by whoever serves it.</summary>
+    public (string[] Texts, DateTimeOffset Last)? Word { get; private set; }
+    /// <summary>The same, as soon as it may be told.</summary>
+    public string[]? Told { get; set; }
+    (string[], DateTimeOffset)? End(List<string> wrong)
+    {
+        try
+        {
+            var path = Path.Combine(folder.Folder, EndFile); if (!System.IO.File.Exists(path)) return null;
+            var texts = System.IO.File.ReadAllLines(path).Where(l => l != "").ToArray(); var e = new Ending(book, EndedMemory.None); foreach (var x in texts) e.Take(x, DateTimeOffset.MinValue);
+            if (e.Ended) return (texts, DateTimeOffset.FromUnixTimeSeconds(JsonSerializer.Deserialize(Paper.Bytes(texts[^1].Split('.')[1])!, Json.Default.EndedBody)!.Last));
+            wrong.Add(EndFile + " is not signed by both roots");
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentOutOfRangeException) { wrong.Add($"{EndFile} cannot be read: {e.Message}"); }
+        return null;
+    }
     public bool Ready => now is { } n && Needed.All(n.Rings.ContainsKey);
     public bool Can(string kind) => now is { } n && n.Rings.ContainsKey(kind);
 
@@ -44,7 +60,7 @@ public sealed class Signers(KeyFolder folder, DoorSettings set, ILogger<Signers>
                 if (Find(k, wrong) is { } ring) { rings[kind] = ring; break; }
             if (!rings.ContainsKey(kind)) wrong.Add("no key for " + kind);
         }
-        if (book.Text != "") now = new(book.Text, rings);
+        if (book.Text != "") now = new(book.Text, rings); Word = End(wrong);
         var said = string.Join("; ", wrong); if (told != said && said != "") log.LogWarning("signing keys: {What}", said); told = said;
     }
     /// <summary>What the last start or another copy knew. The first line is the sum of the rest. False = it is there and damaged, and we have nothing better: which keys are dead we do not know, and only a person may say "none".</summary>

@@ -3,12 +3,14 @@ using System.Security.Cryptography;
 
 namespace Online.Contract
 {
+    /// <summary>The highest seat pass somebody came in with, and until when it was good: when that is over no lower one can count either.</summary>
+    public sealed record SeatUsed(long Number, long Until);
     /// <summary>What a city keeps on its disk about us, so that it can go on alone after a restart.</summary>
     /// <param name="Floor">The latest time it ever knew, moved on by what the program ran.</param>
     /// <param name="Locked">Who asked to be deleted and can still take it back, with the number of the deletion.</param>
     /// <param name="By">The names of our keys that signed what stands here.</param>
     public sealed record GateMemory(string World, string Community, string After, long Life, DateTimeOffset Floor, KeysMemory Keys,
-        Dictionary<string, DateTimeOffset?> Banned, List<string> Gone, string[]? By = null, Dictionary<string, long>? Locked = null);
+        Dictionary<string, DateTimeOffset?> Banned, List<string> Gone, string[]? By = null, Dictionary<string, long>? Locked = null, Dictionary<string, SeatUsed>? Seats = null);
 
     /// <summary>The door of a city: decides without a network who comes in (PASS-2 to 10). One thread at a time.</summary>
     public sealed class CityGate
@@ -22,6 +24,7 @@ namespace Online.Contract
         readonly string openKey;
         HashSet<string> gone;
         Dictionary<string, long> locked;
+        readonly Dictionary<string, SeatUsed> seats;               // what happened here, not what we said: asking anew leaves it alone
         GateMemory m;
         string asked = "";                                         // the random word of the newest question
         long askedAt, floorAt, saidAt;
@@ -33,7 +36,7 @@ namespace Online.Contract
         public CityGate(GateMemory memory, TimeProvider clock, string openKey, IReadOnlyList<string> roots) : this(memory, clock, openKey, new KeyBook(memory.World, roots, memory.Keys)) { }
         CityGate(GateMemory memory, TimeProvider clock, string openKey, KeyBook keys)
         {
-            this.openKey = openKey; this.keys = keys;
+            this.openKey = openKey; this.keys = keys; seats = new Dictionary<string, SeatUsed>(memory.Seats ?? new Dictionary<string, SeatUsed>());
             m = memory with { Banned = new Dictionary<string, DateTimeOffset?>(memory.Banned) }; pc = clock; floorAt = pc.GetTimestamp(); gone = new HashSet<string>(memory.Gone); locked = new Dictionary<string, long>(memory.Locked ?? new Dictionary<string, long>());
         }
         public static GateMemory Fresh(string world, string community) =>
@@ -52,7 +55,7 @@ namespace Online.Contract
             return now;
         }
         DateTimeOffset? Said() => said is { } s ? s + pc.GetElapsedTime(saidAt) : (DateTimeOffset?)null;
-        public GateMemory Memory() { Now(); return m with { Keys = keys.Memory(), Gone = gone.ToList(), Locked = new Dictionary<string, long>(locked), Banned = new Dictionary<string, DateTimeOffset?>(m.Banned) }; }
+        public GateMemory Memory() { Now(); return m with { Keys = keys.Memory(), Gone = gone.ToList(), Locked = new Dictionary<string, long>(locked), Seats = new Dictionary<string, SeatUsed>(seats), Banned = new Dictionary<string, DateTimeOffset?>(m.Banned) }; }
 
         /// <summary>After which number to ask. Was one of the keys withdrawn that signed what we know, somebody else may have written it: then everything is asked anew, and until the whole of it is here the old counts (KEY-6).</summary>
         public string After => Doubt ? anew == null || anew.Doubt ? "0" : anew.m.After : m.After;
@@ -153,11 +156,36 @@ namespace Online.Contract
             using var player = Paper.PublicKey(body.PlayerKey);
             var sig = Paper.Bytes(proof);
             if (!known || player == null || sig == null || !player.VerifyData(Paper.Proof(m.Community, challenge, openKey), sig, HashAlgorithmName.SHA256)) return Refusals.PassNotHolder;
-            if (gone.Contains(body.Person)) return Refusals.Gone;
-            if (locked.ContainsKey(body.Person)) return Refusals.BeingSettled;
-            if (m.Banned.TryGetValue(body.Person, out var end) && (end == null || end > (Said() ?? now - Slack))) return Refusals.Banned;   // a clock a little ahead of ours ends no ban early
+            if (NotHere(body.Person, now) is { } no) return no;
             person = body.Person;
             return null;
+        }
+        string? NotHere(string who, DateTimeOffset now) =>
+            gone.Contains(who) ? Refusals.Gone : locked.ContainsKey(who) ? Refusals.BeingSettled
+            : m.Banned.TryGetValue(who, out var end) && (end == null || end > (Said() ?? now - Slack)) ? Refusals.Banned : null;      // a clock a little ahead of ours ends no ban early
+
+        /// <summary>A second player with a seat pass (SEAT-3, 4). null = come in. The city writes its memory down before he plays: the number is used now.</summary>
+        /// <param name="pc">The mark of the PC on whose line he speaks.</param>
+        /// <param name="life">The city's own life. After it was put back from a copy it has another one, and no older seat pass counts.</param>
+        /// <param name="stands">His sitting under this number and this mark stands still (a cable was out): then the same number lets him in once more.</param>
+        public string? Sit(string pass, string challenge, string proof, string pc, string life, bool stands, out string? person)
+        {
+            person = null; challenge ??= ""; proof ??= "";
+            var now = Now(); var known = open.Remove(challenge, out var until) && until >= now;
+            bool withdrawn = false, unknown = false;
+            var b = keys.Open(pass, Kinds.Seat, Json.Default.SeatBody, m.Community, out var why, kid => { withdrawn = keys.Withdrawn(kid); unknown = keys.Of(Kinds.Seat, kid) == null; });
+            if (b == null) return why == Refusals.OtherCity ? Refusals.PassOtherServer : why != Refusals.WrongKey ? Refusals.PassBad : withdrawn ? Refusals.PassKeyWithdrawn : unknown ? Refusals.PassKeyUnknown : Refusals.PassBad;
+            if (b.Who == null || b.PlayerKey == null || b.At > Last || b.Until <= 0) return Refusals.PassBad;
+            if (now.ToUnixTimeSeconds() >= b.Until) return Refusals.PassOld;
+            if (now + Slack < DateTimeOffset.FromUnixTimeSeconds(b.At)) return Refusals.PassEarly;
+            using var player = Paper.PublicKey(b.PlayerKey); var sig = Paper.Bytes(proof);
+            if (!known || b.Pc != pc || player == null || sig == null || !player.VerifyData(Paper.Proof(m.Community, challenge, openKey), sig, HashAlgorithmName.SHA256)) return Refusals.PassNotHolder;
+            // made before we were put back: we may not know his number any more, and no ban would reach him
+            if (b.Life != life || b.Number >> 32 < m.Life) return Refusals.SeatPassOver;
+            if (seats.TryGetValue(b.Who, out var used) && (b.Number < used.Number || b.Number == used.Number && !stands)) return Refusals.SeatPassOver;
+            if (NotHere(b.Who, now) is { } no) return no;
+            foreach (var old in seats.Where(s => s.Value.Until + 86_400 < now.ToUnixTimeSeconds()).Select(s => s.Key).ToList()) seats.Remove(old);
+            seats[b.Who] = new SeatUsed(b.Number, b.Until); person = b.Who; return null;
         }
     }
 }
