@@ -52,7 +52,7 @@ public sealed class PretendShop(TillSettings set, byte[] key) : IShop, IDisposab
     public async Task<bool> PayBack(long order) => (await Send<Did>(HttpMethod.Post, "/shop/pay-back", new { order = order.ToString() })).Done;
     public async Task<ShopOrder> Ask(long order)
     {
-        var a = await Send<ShopOrder>(HttpMethod.Get, "/shop/order?order=" + order); return a.Order == order.ToString() ? a : throw new ShopAway("an answer about another order");
+        var a = await Send<ShopOrder>(HttpMethod.Get, "/shop/order?order=" + order); return a.Order == order.ToString() && a.State != null ? a : throw new ShopAway("an answer about another order");
     }
     public async Task<ShopOrder[]> Report(DateTimeOffset since, int most) => [.. (await Send<JsonElement[]>(HttpMethod.Get, $"/shop/report?since={Uri.EscapeDataString(since.UtcDateTime.ToString("O"))}&most={most}")).Select(One)];
     /// <summary>Line by line: one that is not whole goes to staff and hides none after it.</summary>

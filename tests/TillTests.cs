@@ -134,7 +134,8 @@ public sealed class TillBack(TillShared s) : IClassFixture<TillShared>
     [Fact] public async Task WordThatDoesNotFitFreesNothing()
     {
         var kim = Guid.NewGuid(); var o = await T.Bought(kim); await T.Bank(o, 100); await TillShared.Until(async () => (await T.Purse(kim)).Frozen == 500, "the lot is frozen"); var was = (await T.Sales()).Single(x => x.Order == o);
-        await T.Lie(was with { Cents = 999, BackCents = 200 }); Say.Is(Refusals.Frozen, await T.Send<Yes>("/staff/till/release", new ReleaseAsk(Guid.NewGuid().ToString(), o, 100, "tester"))); Assert.Equal(500, (await T.Purse(kim)).Frozen); await T.Lie(was); await TillShared.Sound(T);
+        await T.Lie(was with { Cents = 999, BackCents = 200 }); Say.Is(Refusals.Frozen, await T.Send<Yes>("/staff/till/release", new ReleaseAsk(Guid.NewGuid().ToString(), o, 100, "tester"))); Assert.Equal(500, (await T.Purse(kim)).Frozen);
+        await T.Lie(was with { State = "back", BackCents = 0 }); await TillShared.Until(async () => (await T.State()).Strange.Count(x => x.Order == o) > 1, "a person reads it"); Assert.Equal(500, (await T.Purse(kim)).Frozen); await T.Lie(was); await TillShared.Sound(T);
     }
     [Fact] public async Task TwentyAskAtOnce()
     {
@@ -213,6 +214,13 @@ public sealed class TillTrouble
         await using var o = await OwnTill.Make(new() { ["ShopSeconds"] = "3" }); var t = o.T; var kim = Guid.NewGuid(); var id = await t.Bought(kim); var was = (await t.Sales()).Single();
         await t.Mood(new { denies = true, late = 1.0, lateBy = 1500, only = "pay-back" }); var ask = t.GiveBack(kim, id); await Task.Delay(700, Stop); await t.Lie(was with { Cents = 999 }); await ask; Assert.Equal(500, (await t.Purse(kim)).Frozen);
         await t.Lie(was); await t.Mood(new { }); await TillShared.Until(async () => (await t.Purse(kim)).Orders.Single().State == "back", "the wish goes on"); await TillShared.Sound(t);
+    }
+    /// <summary>TILL-7: staff ask once more while the shop still thinks about his own wish: its no to the first ends the second not.</summary>
+    [Fact] public async Task LateNoEndsNoNewerWish()
+    {
+        await using var o = await OwnTill.Make(new() { ["ShopSeconds"] = "3" }); var t = o.T; var kim = Guid.NewGuid(); var id = await t.Bought(kim);
+        await t.Mood(new { denies = true, late = 1.0, lateBy = 1500, only = "pay-back" }); var ask = t.GiveBack(kim, id); await Task.Delay(700, Stop); Say.Yes(await t.Send<Yes>("/staff/till/give-back", new StaffOrderAsk(Guid.NewGuid().ToString(), id, "tester"))); await ask; Assert.Equal(500, (await t.Purse(kim)).Frozen);
+        await t.Mood(new { }); await TillShared.Until(async () => (await t.Purse(kim)).Orders.Single().State == "back", "the wish of staff goes on"); await TillShared.Sound(t);
     }
     /// <summary>TILL-9: the sales shut while somebody stands before the shop's window: his money is not taken. Open again, it goes on.</summary>
     [Fact] public async Task ShutTakesNoMoney()
