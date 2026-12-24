@@ -1,7 +1,7 @@
 #!/bin/bash
 # run-alloy.sh [command names]: one process per command. s_/i_ must hold, f_ must be broken, seen must exist.
 cd "$(dirname "$0")"; E=${E:-$PWD/../run/models}; O=$E/logs/alloy; mkdir -p $O
-one() { s=$SECONDS; d=$O/$1; f=$(grep -lE "^$1:" *.als); rm -rf "$d"
+one() { s=$SECONDS; d=$O/$1; f=$(grep -lE "^$1:" *.als); rm -rf "$d"; [ $(echo "$f" | grep -c .) = 1 ] || { echo "WRONG  no or several files have a command $1"; return; }
   timeout ${LIMIT:-600} java -jar $E/tools/alloy.jar exec -f -s glucose -c $1 -o "$d" $f > "$d.log" 2>&1; r=$?
   if [ $r = 124 ]; then got=TIME; elif grep -qiE "error|exception" "$d.log"; then got=FAILED; elif grep -q "UNSAT" "$d.log"; then got=none; elif grep -q "SAT" "$d.log"; then got=found; else got=FAILED; fi
   case $1 in s_*|i_*) w=none;; *) w=found;; esac

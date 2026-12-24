@@ -6,7 +6,7 @@ module till {
   // at us, for each order: none, asked (written, the shop may know it), paid, back
   type Lot = { state: str, left: int, wish: bool }
   type Spent = { thing: int, from: int -> int }
-  type Db = { lots: int -> Lot, spent: Set[Spent] }
+  type Db = { lots: int -> Lot, spent: Set[Spent], had: Set[int] }      // had: requests for a thing that were carried out, also when it ended since
   // the second log, at another place. It only grows
   type Log = { asked: Set[int], paid: Set[int], spent: Set[Spent], wish: Set[int], denied: Set[int], back: Set[int] }
   // what he was told: these coins are yours, this thing is yours, this thing ended, we give it back
@@ -26,7 +26,7 @@ module till {
   val Size = 2
   def price(t) = if (t == 1) 3 else 1
   val New: Lot = { state: "none", left: 0, wish: false }
-  val Empty: Db = { lots: Orders.mapBy(_ => New), spent: Set() }
+  val Empty: Db = { lots: Orders.mapBy(_ => New), spent: Set(), had: Set() }
   action init = all {
     db' = Empty, copy' = Empty, log' = { asked: Set(), paid: Set(), spent: Set(), wish: Set(), denied: Set(), back: Set() },
     shop' = Orders.mapBy(_ => "none"), refunds' = 0, road2' = Set(), open' = true, times' = 0,
@@ -55,11 +55,11 @@ module till {
   // 2. a thing for coins, oldest lot first
   def free(o) = if (st(o) == "paid" and (not(db.lots.get(o).wish) or Fault == "spendsFrozen")) db.lots.get(o).left else 0
   action spend(t) = all {
-    open, not(t.in(told.thing)), db.spent.forall(s => s.thing != t), free(1) + free(2) >= price(t),
+    open, not(t.in(db.had)), free(1) + free(2) >= price(t),
     val a = if (free(1) > price(t)) price(t) else free(1)
     val s = { thing: t, from: Map(1 -> a, 2 -> price(t) - a) }
     all {
-      db' = { spent: db.spent.union(Set(s)), lots: Orders.mapBy(o => { ...db.lots.get(o), left: db.lots.get(o).left - s.from.get(o) }) },
+      db' = { spent: db.spent.union(Set(s)), had: db.had.union(Set(t)), lots: Orders.mapBy(o => { ...db.lots.get(o), left: db.lots.get(o).left - s.from.get(o) }) },
       log' = if (Fault == "spendNotLogged") log else { ...log, spent: log.spent.union(Set(s)) },
       told' = { ...told, thing: told.thing.union(Set(t)), late: told.late or Orders.exists(o => s.from.get(o) > 0 and db.lots.get(o).wish) },
     }, quiet, still,
@@ -69,7 +69,9 @@ module till {
     open, st(o) == "paid", not(db.lots.get(o).wish), not(o.in(log.denied)), db' = lay(db, o, { ...db.lots.get(o), wish: true }),
     log' = if (Fault == "wishNotLogged") log else { ...log, wish: log.wish.union(Set(o)) }, told' = { ...told, wish: told.wish.union(Set(o)) }, quiet, still,
   }
-  action call(o) = all { open, db.lots.get(o).wish, shop.get(o) == "charged", shop' = shop.set(o, "back"), refunds' = refunds + 1, db' = db, log' = log, told' = told, road2' = road2, still }
+  // the answer may be lost, then the same call comes again. Assumed of the shop: under the number of the order it pays back once
+  action call(o) = all { open, db.lots.get(o).wish, shop.get(o).in(Set("charged", "back")), refunds < 4, shop' = shop.set(o, "back"),
+    refunds' = if (shop.get(o) == "charged" or Fault == "newNumber") refunds + 1 else refunds, db' = db, log' = log, told' = told, road2' = road2, still }
   action otherRoad(o) = all { Fault == "secondRoad", open, db.lots.get(o).wish, not(o.in(road2)), road2' = road2.union(Set(o)), db' = db, log' = log, shop' = shop, refunds' = refunds, told' = told, still }
   // the shop says no, for good: the coins are free again
   action deny(o) = all {
@@ -81,7 +83,7 @@ module till {
   // the rest of the lot goes, what it helped to buy ends, other lots get back their part
   def undo(d, o) = {
     val hit = d.spent.filter(s => s.from.get(o) > 0)
-    { spent: d.spent.exclude(hit), lots: Orders.mapBy(p => {
+    { spent: d.spent.exclude(hit), had: d.had, lots: Orders.mapBy(p => {
         val l = d.lots.get(p)
         if (p == o) { ...l, state: "back", left: 0, wish: false }
         else if (l.state != "paid" or Fault == "othersLose") l
@@ -102,7 +104,8 @@ module till {
     val base = Orders.mapBy(o =>
       if (o.in(log.paid)) { state: "paid", left: Size - log.spent.fold(0, (n, s) => n + s.from.get(o)), wish: o.in(log.wish) and not(o.in(log.denied)) }
       else if (o.in(log.asked)) { ...New, state: "asked" } else db.lots.get(o))
-    db' = log.back.fold({ lots: base, spent: log.spent }, (e, o) => undo(e, o)),
+    val all1 = log.back.fold({ lots: base, spent: log.spent, had: log.spent.map(s => s.thing) }, (e, o) => undo(e, o))
+    db' = if (Fault == "forgetsRequests") { ...all1, had: all1.spent.map(s => s.thing) } else all1,
     copy' = copy, times' = times, log' = log, told' = told, quiet,
   }
   action step = any {
@@ -143,3 +146,5 @@ module othersLose { import till(Fault = "othersLose").* }
 module keepsTheThing { import till(Fault = "keepsTheThing").* }
 module backNotLogged { import till(Fault = "backNotLogged").* }
 module opensAtOnce { import till(Fault = "opensAtOnce").* }
+module newNumber { import till(Fault = "newNumber").* }
+module forgetsRequests { import till(Fault = "forgetsRequests").* }
