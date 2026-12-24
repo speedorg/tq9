@@ -20,7 +20,7 @@ public sealed class Refuse(string refusal, int status = 400) : Exception(refusal
 }
 
 /// <summary>One transaction. All acts of one request go through it.</summary>
-public sealed class Tx(NpgsqlConnection c, NpgsqlTransaction t, DateTimeOffset now, Chance chance)
+public sealed class Tx(NpgsqlConnection c, NpgsqlTransaction t, DateTimeOffset now, Chance chance, string books)
 {
     public DateTimeOffset Now => now;
     public Chance Chance => chance;
@@ -39,20 +39,20 @@ public sealed class Tx(NpgsqlConnection c, NpgsqlTransaction t, DateTimeOffset n
     {
         if (Replaying) return;
         Entry = id ?? chance.Id();
-        await Do("insert into shell.journal (id, at, kind, body) values (@Entry, @now, @kind, @body::jsonb)",
+        await Do($"insert into {books}.journal (id, at, kind, body) values (@Entry, @now, @kind, @body::jsonb)",
             new { Entry, now, kind, body = JsonSerializer.Serialize(body, body.GetType(), JournalFile.Form) });
     }
     /// <summary>Was this request done already? Asked in the journal, which forgets nothing. The same number for something else is a mistake of the asker.</summary>
     public async Task<bool> Did(Guid id, string kind, string of, Guid whom)
     {
-        if (await One<(string Kind, string? Whom)?>("select kind, body ->> @of from shell.journal where id = @id", new { id, of }) is not { } r) return false;
+        if (await One<(string Kind, string? Whom)?>($"select kind, body ->> @of from {books}.journal where id = @id", new { id, of }) is not { } r) return false;
         if (r.Kind != kind || r.Whom != whom.ToString()) throw new Refuse("bad-request");
         Entry = id; return true;
     }
     public void Replays(Guid id) => Entry = id;
 }
 
-public sealed class Work(NpgsqlDataSource db, TimeProvider clock, Chance chance)
+public sealed class Work(NpgsqlDataSource db, TimeProvider clock, Chance chance, Settings set)
 {
     public static readonly ActivitySource Trace = new("Online");
     static Work() { SqlMapper.RemoveTypeMap(typeof(DateTimeOffset)); SqlMapper.RemoveTypeMap(typeof(DateTimeOffset?)); SqlMapper.AddTypeHandler(new Utc()); }
@@ -72,7 +72,7 @@ public sealed class Work(NpgsqlDataSource db, TimeProvider clock, Chance chance)
             {
                 await using var c = await db.OpenConnectionAsync(stop);
                 await using var t = await c.BeginTransactionAsync(IsolationLevel.ReadCommitted, stop);
-                var r = await act(new Tx(c, t, clock.GetUtcNow(), chance) { Replaying = replaying });
+                var r = await act(new Tx(c, t, clock.GetUtcNow(), chance, set.Books) { Replaying = replaying });
                 using (Trace.StartActivity("commit")) await t.CommitAsync(CancellationToken.None);
                 return r;
             }

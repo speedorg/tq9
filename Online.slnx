@@ -1,5 +1,6 @@
 <Solution>
   <Project Path="src/Contract/Contract.csproj" />
+  <Project Path="src/Shell/Shell.csproj" />
   <Project Path="src/Door/Door.csproj" />
   <Project Path="src/Kit/Kit.csproj" />
   <Project Path="src/Vo/Vo.csproj" />

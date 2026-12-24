@@ -13,7 +13,6 @@ using OpenIddict.Server;
 using OpenIddict.Server.AspNetCore;
 using Online.Contract;
 using Online.Shell;
-using Settings = Online.Shell.Settings;
 using static OpenIddict.Abstractions.OpenIddictConstants;
 
 namespace Online.Door;
@@ -24,7 +23,7 @@ public static class Sessions
     public const string StampClaim = "stamp", Path = "/v1/token";
     public static readonly TimeSpan Way = TimeSpan.FromMinutes(15), Whole = TimeSpan.FromDays(30), Grace = TimeSpan.FromSeconds(60);
 
-    public static void Add(IServiceCollection s, Settings set, KeyFolder keys)
+    public static void Add(IServiceCollection s, DoorSettings set, KeyFolder keys)
     {
         s.AddIdentityCore<Account>().AddEntityFrameworkStores<Tables>();
         s.AddOpenIddict()
@@ -79,7 +78,7 @@ public static class Sessions
         await using var t = await db.Database.BeginTransactionAsync();
         http.Items[typeof(IDbContextTransaction)] = t;
         await http.RequestServices.GetRequiredService<Gate>().Same(new Tx((NpgsqlConnection)db.Database.GetDbConnection(), (NpgsqlTransaction)t.GetDbTransaction(),
-            http.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow(), http.RequestServices.GetRequiredService<Chance>()));
+            http.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow(), http.RequestServices.GetRequiredService<Chance>(), http.RequestServices.GetRequiredService<DoorSettings>().Books));
         if (form["grant_type"] == Grants.Refresh && form["refresh_token"].ToString() is { Length: > 0 and < 4096 } token) await AskedAgain(http, db, token);
         await next(http);
     }
@@ -105,11 +104,11 @@ public static class Sessions
 
     /// <summary>POST /v1/token, after OpenIddict has checked the form and, for a refresh, the token.</summary>
     public static async Task<IResult> Token(HttpContext http, Tables db, UserManager<Account> users, Accounts accounts, Challenges challenges,
-        ITicketOpener opener, Settings set, TimeProvider clock, Chance chance)
+        ITicketOpener opener, DoorSettings set, TimeProvider clock, Chance chance)
     {
         var ask = http.GetOpenIddictServerRequest()!;
         var c = db.Database.GetDbConnection(); var t = db.Database.CurrentTransaction!.GetDbTransaction();
-        var tx = new Tx((NpgsqlConnection)c, (NpgsqlTransaction)t, clock.GetUtcNow(), chance);
+        var tx = new Tx((NpgsqlConnection)c, (NpgsqlTransaction)t, clock.GetUtcNow(), chance, set.Books);
         try
         {
             Caller who;
@@ -144,7 +143,7 @@ public static class Sessions
         Guid.TryParse(p.GetClaim(Claims.Subject), out var a) && p.GetClaim(StampClaim) is { } s && p.GetAuthorizationId() is { } i ? new(a, s, i) : null;
 
     /// <summary>DOOR-2, 3: no call to Store. Cheap checks first, the database last.</summary>
-    static async Task<string> Store(Tx t, OpenIddictRequest ask, Challenges challenges, ITicketOpener opener, Settings set)
+    static async Task<string> Store(Tx t, OpenIddictRequest ask, Challenges challenges, ITicketOpener opener, DoorSettings set)
     {
         var k = opener.Open((string?)ask["ticket"] ?? "") ?? throw new Refuse(Refusals.TicketBad);
         if (k.App != set.App || !k.Owns) throw new Refuse(Refusals.WrongGame);

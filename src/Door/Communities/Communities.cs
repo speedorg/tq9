@@ -7,7 +7,7 @@ using Online.Shell;
 
 namespace Online.Communities;
 
-public sealed class Places(TimeProvider clock, Settings set)
+public sealed class Places(TimeProvider clock, DoorSettings set)
 {
     public const int Most = 3, ListSeconds = 5;
     public static readonly TimeSpan Silent = TimeSpan.FromSeconds(90);
