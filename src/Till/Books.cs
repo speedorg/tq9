@@ -14,6 +14,9 @@ public sealed record DoubtEntry(string Order, string Word);
 public sealed record FreeEntry(string Order, bool Denied, string? By);
 public sealed record BackEntry(string Order, string How);
 public sealed record GiftEntry(string Lot, Guid Account, long Coins, string By, string Reason);
+public sealed record ExtraEntry(string Order, string Campaign, string Lot, Guid Account, long Coins);
+public sealed record VoucherEntry(string Code, long Coins, string By);
+public sealed record UsedEntry(string Code, Guid Account, string Lot, long Coins);
 public sealed record SalesEntry(string Till, bool Open, string By);
 public sealed record LetEntry(string Till, string By);
 
@@ -73,7 +76,7 @@ public sealed class Books(TillSettings set)
 
     /// <summary>TILL-3 to 5, 9: what the shop says now becomes true here, once. Every road ends here: its answer, our question, its report.</summary>
     /// <returns>True when it is a word about money that fits our order. Nothing may be freed after any other word.</returns>
-    public async Task<bool> Hear(Tx t, ShopOrder said)
+    public async Task<bool> Hear(Tx t, ShopOrder said, long life)
     {
         if (!long.TryParse(said.Order, out var id) || await Held(t, id) is not { } o) { await Strange(t, said.Order, $"{said.State} {said.Cents}: an order we do not know"); return false; }
         if (said.State is "charged" && (said.Cents, said.BackCents) != (o.Cents, 0) || said.State is "back" && (said.Cents, said.BackCents) != (o.Cents, o.Cents) || said.State is "part" && (said.Cents != o.Cents || said.BackCents < 1 || said.BackCents >= o.Cents)) return await Odd(t, o, said);
@@ -85,7 +88,7 @@ public sealed class Books(TillSettings set)
             case "failed" when o.State == "asked":
                 await t.Do("update till.orders set state = 'failed', ask_at = null where id = @id", new { id }); return false;      // charged later all the same? then it still counts
             case "none" or "begun" or "failed": if (o.State == "paid" && (said.State != "begun" || o.Made < t.Now.AddHours(-1))) await Strange(t, said.Order, said.State + ", but it is paid for here"); return false;
-            case "charged": await Paid(t, o); break;
+            case "charged": await Paid(t, o); await Extra(t, o, life); break;
             case "part":
                 await Paid(t, o);
                 if (said.BackCents > o.PartCents && await LotOf(t, id) is { Gone: false } l)
@@ -208,7 +211,7 @@ public sealed class Books(TillSettings set)
         var lot = await LotOf(t, o.Id); var how = lot?.Hold == "wish" ? "wish" : "shop";
         if (lot is { Gone: false } && how == "shop")
         {
-            await t.Do("select one from till.sales for update");           // counted one after the other
+            await t.Do("select one from till.sales for share");            // counted one after the other; staff may read meanwhile
             if (await t.One<bool>("select (let_until is null or let_until <= @Now) and (@waits or (select count(*) from till.orders where back_how = 'shop' and back_at > @from) >= @MostBacks) from till.sales", new { waits = lot.HoldWhy == "many-backs", t.Now, from = t.Now.AddHours(-1), set.MostBacks }))
             {
                 if (lot.HoldWhy != "many-backs") { var h = new HoldEntry(o.Id.ToString(), "staff", "many-backs", o.PartCents, null); await t.Journal("hold", h); await SetHold(t, h); }
@@ -227,6 +230,48 @@ public sealed class Books(TillSettings set)
         await t.Do("update till.spending set ended = @at where id = any(@hit)", new { hit = hit.ToArray(), at });
         await t.Do("update till.lot set free = 0, gone = true, hold = null, hold_why = null where id = @id", new { id });
     }
+
+    // ---------------------------------------------------------------- extras
+
+    /// <summary>While a campaign runs, a share of the pack comes on top. Campaigns are named by day and all days are those of UTC. A broken coin counts in his favour.</summary>
+    static async Task Extra(Tx t, Order o, long life)
+    {
+        var today = DateOnly.FromDateTime(t.Now.LocalDateTime);
+        if (await t.One<(string Name, int Share)?>("select name, share from till.campaign where @today between from_day and to_day order by share desc limit 1", new { today }) is not { } c) return;
+        var coins = o.Coins / 100 * c.Share; if (coins == 0) return;
+        var e = new ExtraEntry(o.Id.ToString(), c.Name, Fresh(t, life, gift: true).ToString(), o.Account, coins); await t.Journal("extra", e); await SetExtra(t, e, t.Now);
+    }
+    static async Task SetExtra(Tx t, ExtraEntry e, DateTimeOffset made)
+    {
+        await SetLot(t, e.Lot, e.Account, e.Coins, made);
+        await t.Do("insert into till.extra (order_id, campaign, lot, coins) values (@order, @Campaign, @lot, @Coins)", new { order = long.Parse(e.Order), e.Campaign, lot = long.Parse(e.Lot), e.Coins });
+    }
+    static Task<int> SetLot(Tx t, string lot, Guid account, long coins, DateTimeOffset made) =>
+        t.Do("insert into till.lot (id, account, bought, size, free, made) values (@id, @account, false, @coins, @coins, @made)", new { id = long.Parse(lot), account, coins, made });
+
+    /// <summary>Staff write a voucher; whoever brings the code first gets its coins.</summary>
+    public async Task Write(Tx t, string code, long coins, string by, Guid request)
+    {
+        if (await t.Did(request, "voucher", "code", code)) return;
+        if (coins < 1 || coins > set.MostCoins) throw new Refuse(Refusals.BadRequest);
+        var e = new VoucherEntry(code, coins, by); await t.Journal("voucher", e, request); await SetVoucher(t, e, t.Now);
+    }
+    static Task<int> SetVoucher(Tx t, VoucherEntry e, DateTimeOffset made) => t.Do("insert into till.voucher (code, coins, made) values (@Code, @Coins, @made)", new { e.Code, e.Coins, made });
+    public async Task<long> Use(Tx t, Guid account, string code, long life)
+    {
+        await Hold(t, account);
+        if (await t.One<long?>("select coins from till.voucher where code = @code", new { code }) is not { } coins) throw new Refuse(Refusals.NoSuchWare, 404);
+        if (await t.One<(Guid Account, long Lot)?>("select account, lot from till.voucher_use where code = @code", new { code }) is { } had) return had.Account == account ? coins : throw new Refuse(Refusals.NoSuchWare, 404);
+        if (await Has(t, account) + coins > set.MostCoins) throw new Refuse(Refusals.PurseFull);
+        var e = new UsedEntry(code, account, Fresh(t, life, gift: true).ToString(), coins); await t.Journal("used", e); await SetUsed(t, e, t.Now); return coins;
+    }
+    static async Task SetUsed(Tx t, UsedEntry e, DateTimeOffset at)
+    {
+        await Hold(t, e.Account); await SetLot(t, e.Lot, e.Account, e.Coins, at);
+        await t.Do("insert into till.voucher_use (code, account, lot, at) values (@Code, @Account, @lot, @at)", new { e.Code, e.Account, lot = long.Parse(e.Lot), at });
+    }
+    /// <summary>What he got on top, order by order, newest first.</summary>
+    public async Task<ExtrasAnswer> Extras(Tx t, Guid account) => new([.. (await t.Many<(long Order, string Campaign, long Coins)>("select x.order_id, x.campaign, x.coins from till.extra x join till.lot l on l.id = x.lot where l.account = @account order by l.made desc limit 100", new { account })).Select(x => new ExtraCoins(x.Order.ToString(), x.Campaign, x.Coins))]);
 
     // ---------------------------------------------------------------- staff
 
@@ -330,6 +375,9 @@ public sealed class Books(TillSettings set)
             case "doubt": { var e = Of<DoubtEntry>(); if (await Known(e.Order)) await SetDoubt(t, e); break; }
             case "free": { var e = Of<FreeEntry>(); if (await Known(e.Order)) await SetFree(t, e); break; }
             case "back": { var e = Of<BackEntry>(); if (await Known(e.Order)) await SetBack(t, e, a.At); break; }
+            case "extra": { var e = Of<ExtraEntry>(); if (await Known(e.Order)) { await Hold(t, e.Account); await SetExtra(t, e, a.At); } break; }
+            case "voucher": await SetVoucher(t, Of<VoucherEntry>(), a.At); break;
+            case "used": await SetUsed(t, Of<UsedEntry>(), a.At); break;
             case "sales": await SetSales(t, Of<SalesEntry>()); break;
             case "let": break;                                                   // an hour that is over; whoever still wants it says so again
             case "gift": await SetGift(t, Of<GiftEntry>(), a.At); break;

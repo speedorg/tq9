@@ -117,6 +117,8 @@ Class dangerous. A program of its own with a database user, keys and a journal o
 | TILL-13 | The till believes only the door about who is asking, and only staff may give coins. Its database user sees nothing of the door, the door's nothing of the till. A community's server can do nothing here | `lots.als`, 5 faults | `TillSpend.OnlyDoorAndStaff`, `TillSpend.NobodyElsesOrder`, `TillSpend.Gift` |
 | TILL-14 | The player asks the door, the door asks the till in his name. Who pays is written into the journal with the keyed hash of his login first: after a restore that forgets his account he gets the same number, and with it his coins | | `TillDoor.BuysAsHimself`, `TillDoorAlone.PayingKeepsTheNumber`, `TillDoorAlone.TillAway` |
 
+| TILL-15 | Extra coins: while a campaign runs, each paid order brings a share of its pack on top, once. Days are days of UTC, a broken coin counts for the player. A voucher is used once, by whoever brings it first | | |
+
 Refusals: `sales-shut`, `shop-away`, `price-changed`, `no-such-ware`, `purse-full`, `not-enough`, `no-such-order`, `not-paid`, `frozen`, `too-late`, `has-coins`, `too-many`, `journal-away`.
 
 **Checked on 23 December 2026:** `till` 35,730 states and 13 planted faults, `lots` up to 4 of each and 6 steps and 5 planted faults, all caught. **What the models do not say:** more than two orders and two things, part paybacks, two copies of the program at once.

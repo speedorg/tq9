@@ -37,7 +37,8 @@ public sealed class Passes(Places places, KeyFolder folder, Settings set)
     public PassAnswer Sign(PassAsk a, Guid person, long life, DateTimeOffset now, Chance chance)
     {
         var r = ring ?? throw new Refuse(Refusals.TryAgain, 503) { RetryAfter = 5 };
-        var until = now + Life;
+        // passes of one day end together at midnight, so that a server can forget a whole day at once
+        var until = new DateTimeOffset((now + Life).UtcDateTime.Date.AddDays(1), TimeSpan.Zero);
         var body = new PassBody(set.World, Guid.Parse(a.Community).ToString(), person.ToString(), now.ToUnixTimeSeconds(), until.ToUnixTimeSeconds(), chance.Id().ToString("N"), life, a.PlayerKey);
         lock (r) return new(Paper.Write(body, r.Kid, r.Key), person.ToString(), until);
     }

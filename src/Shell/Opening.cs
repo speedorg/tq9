@@ -42,7 +42,9 @@ public sealed class Opening(Work work, JournalFile file, Settings set, IReplay o
             await t.Do($"update {b}.journal set written = (id = any(@ids))", new { ids = acts.Select(a => a.Id).ToArray() });
             await own.NewLife(t, life);
             var known = (await t.Many<Guid>($"select id from {b}.journal")).ToHashSet(); var n = 0;
-            foreach (var a in acts.Where(a => !known.Contains(a.Id)))
+            // in portions, so that a long journal is not one long wait; the marks tell the log how far we are
+            var open = acts.Where(a => !known.Contains(a.Id)).ToList(); const int portion = 500;
+            for (var from = 0; from < open.Count - 1; from += portion) foreach (var a in open.GetRange(from, Math.Min(portion, open.Count - 1 - from)))
             {
                 // two rows can wait for one number: the older copy gave it to somebody else after an earlier restore
                 await t.Do($"insert into {b}.journal (id, at, kind, body, written, no) values (@Id, @At, @Kind, @body::jsonb, true, @No)", new { a.Id, a.At, a.Kind, body = a.Body.GetRawText(), a.No });

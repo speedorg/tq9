@@ -47,7 +47,7 @@ static class Purse
 {
     public static void Map(WebApplication app, Func<HttpContext, Task<Caller>> who)
     {
-        foreach (var (path, buys) in new[] { ("/v1/purse", false), ("/v1/purse/wares", false), ("/v1/purse/buy", true), ("/v1/purse/finish", false), ("/v1/purse/spend", false), ("/v1/purse/give-back", false) })
+        foreach (var (path, buys) in new[] { ("/v1/purse", false), ("/v1/purse/wares", false), ("/v1/purse/buy", true), ("/v1/purse/finish", false), ("/v1/purse/spend", false), ("/v1/purse/give-back", false), ("/v1/purse/voucher", false), ("/v1/purse/extras", false) })
             app.MapPost(path, async (HttpContext h) =>
             {
                 var me = await who(h); using var r = new StreamReader(h.Request.Body); var body = await r.ReadToEndAsync(h.RequestAborted);

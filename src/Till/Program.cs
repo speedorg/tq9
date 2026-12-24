@@ -87,6 +87,10 @@ static class Requests
             return new(a.Order, await Safely(h, t => Books.StateOf(t, id, who)));
         });
 
+        app.Door<VoucherAsk, VoucherAnswer>("/v1/purse/voucher", async (h, who, a) => { var code = Short(a.Code); return new(await Safely(h, t => h.Of<Books>().Use(t, who, code, h.Of<Gate>().Life))); });
+        // staff look at somebody's extras with the same question
+        app.Door<ExtrasAsk, ExtrasAnswer>("/v1/purse/extras", (h, who, a) => Safely(h, t => h.Of<Books>().Extras(t, a.Account is { } other ? Id(other) : who)));
+        app.Staff<WriteAsk, Yes>("/staff/till/voucher", async (h, t, a) => { await h.Of<Books>().Write(t, Short(a.Code), a.Coins, Short(a.By), Id(a.Request)); return new(); });
         app.Staff<GiftAsk, OrderAnswer>("/staff/till/gift", async (h, t, a) => new(await h.Of<Books>().Gift(t, Id(a.Account), Id(a.Request), a.Coins, Short(a.By), Short(a.Reason, 200), h.Of<Gate>().Life), "given"));
         app.Staff<StaffOrderAsk, Yes>("/staff/till/give-back", async (h, t, a) => { await h.Of<Books>().Wish(t, Order(a.Order), null, Short(a.By), Id(a.Request)); return new(); });
         // what he saw may be old: the shop is asked first, then the sums are compared
@@ -103,7 +107,7 @@ public sealed class Counter(Work work, Gate gate, IShop shop, Books books, TillS
 {
     Task<T> In<T>(Func<Tx, Task<T>> act, CancellationToken stop = default) => work.In(async t => { await gate.Same(t); return await act(t); }, stop: stop);
     public async Task<bool> Look(long id) => await Hear(await shop.Ask(id));
-    public Task<bool> Hear(ShopOrder said) => In(t => books.Hear(t, said));
+    public Task<bool> Hear(ShopOrder said) => In(t => books.Hear(t, said, gate.Life));
     /// <summary>TILL-10: nothing is freed unless the shop's word fits. An order we do not know is no question for the shop, and a release that is done needs none.</summary>
     public async Task BeforeRelease(long id, Guid request)
     {

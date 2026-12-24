@@ -86,6 +86,13 @@ namespace Online.Contract
     public sealed record PurseOrder(string Order, string Pack, long Coins, long Cents, string State, string? Hold, DateTimeOffset Made);
     public sealed record PurseAnswer(long Coins, long Frozen, PurseThing[] Things, PurseOrder[] Orders);
     public sealed record GiftAsk(string Request, string Account, long Coins, string By, string Reason);
+    /// <param name="Account">Left out = his own.</param>
+    public sealed record ExtrasAsk(string? Account);
+    public sealed record ExtraCoins(string Order, string Campaign, long Coins);
+    public sealed record ExtrasAnswer(ExtraCoins[] Extras);
+    public sealed record VoucherAsk(string Code);
+    public sealed record VoucherAnswer(long Coins);
+    public sealed record WriteAsk(string Request, string Code, long Coins, string By);
     public sealed record StaffOrderAsk(string Request, string Order, string By);
     /// <param name="Back">The cents that had gone back when he looked.</param>
     /// <param name="Doubts">The odd words he saw and has judged.</param>
@@ -106,7 +113,7 @@ namespace Online.Contract
     [JsonSerializable(typeof(AliveAnswer)), JsonSerializable(typeof(NewsAnswer)), JsonSerializable(typeof(KeysAnswer)), JsonSerializable(typeof(ServersAnswer))]
     [JsonSerializable(typeof(WellAnswer)), JsonSerializable(typeof(BanAsk)), JsonSerializable(typeof(StaffAsk)), JsonSerializable(typeof(UnbanAsk)), JsonSerializable(typeof(WithdrawAsk))]
     [JsonSerializable(typeof(DeleteAsk)), JsonSerializable(typeof(WaresAnswer)), JsonSerializable(typeof(BuyAsk)), JsonSerializable(typeof(OrderAsk)), JsonSerializable(typeof(OrderAnswer)), JsonSerializable(typeof(SpendAsk)), JsonSerializable(typeof(SpendAnswer))]
-    [JsonSerializable(typeof(PurseAnswer)), JsonSerializable(typeof(GiftAsk)), JsonSerializable(typeof(StaffOrderAsk)), JsonSerializable(typeof(SalesAsk)), JsonSerializable(typeof(LetAsk)), JsonSerializable(typeof(ReleaseAsk)), JsonSerializable(typeof(TillAnswer))]
+    [JsonSerializable(typeof(PurseAnswer)), JsonSerializable(typeof(GiftAsk)), JsonSerializable(typeof(ExtrasAsk)), JsonSerializable(typeof(ExtrasAnswer)), JsonSerializable(typeof(VoucherAsk)), JsonSerializable(typeof(VoucherAnswer)), JsonSerializable(typeof(WriteAsk)), JsonSerializable(typeof(StaffOrderAsk)), JsonSerializable(typeof(SalesAsk)), JsonSerializable(typeof(LetAsk)), JsonSerializable(typeof(ReleaseAsk)), JsonSerializable(typeof(TillAnswer))]
     [JsonSerializable(typeof(PassHead)), JsonSerializable(typeof(PassBody)), JsonSerializable(typeof(GateMemory))]
     public sealed partial class Json : JsonSerializerContext { }
 }
