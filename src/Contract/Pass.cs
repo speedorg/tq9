@@ -30,12 +30,7 @@ namespace Online.Contract
             catch (FormatException) { return null; }
         }
 
-        public static string Write(PassBody body, string kid, ECDsa key)
-        {
-            var open = Text(JsonSerializer.SerializeToUtf8Bytes(new PassHead(Method, kid, Kind), Json.Default.PassHead)) + "." +
-                       Text(JsonSerializer.SerializeToUtf8Bytes(body, Json.Default.PassBody));
-            return open + "." + Text(key.SignData(Encoding.ASCII.GetBytes(open), HashAlgorithmName.SHA256));
-        }
+        public static string Write(PassBody body, string kid, ECDsa key) => Signed.Write(Kinds.Pass, kid, key, JsonSerializer.SerializeToUtf8Bytes(body, Json.Default.PassBody));
 
         /// <summary>null = not from us. The method is fixed here and never taken from the paper; the head only names the key.</summary>
         public static PassBody? Read(string pass, Func<string, ECDsa?> keyOf, out string refusal)
@@ -57,8 +52,8 @@ namespace Online.Contract
             catch (JsonException) { return null; }
         }
 
-        /// <summary>What a player signs to show that the key in the pass is his.</summary>
-        public static byte[] Proof(string community, string challenge) => Encoding.UTF8.GetBytes("join\n" + community + "\n" + challenge);
+        /// <summary>What a player signs to show that the key in the pass is his. In it is the key of the city he sees: whoever stands in between cannot use it with the real city (PASS-4).</summary>
+        public static byte[] Proof(string community, string challenge, string cityKey) => Encoding.UTF8.GetBytes("join\n" + community + "\n" + challenge + "\n" + cityKey);
 
         public static ECDsa? PublicKey(string text)
         {

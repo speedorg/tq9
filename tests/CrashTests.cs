@@ -16,11 +16,11 @@ public sealed class Journal(Shared s) : Backend(s)
         try
         {
             Say.Is(Refusals.JournalAway, await c.Ban(p.Account, null, request)); Say.Is(Refusals.Banned, await c.Me(p));             // it counts at once
-            Assert.Empty((await city.News("0")).Ok.Items); Say.Is(Refusals.JournalAway, await c.Ban(p.Account, null, request));          // but nobody is told a number that a restore could give away again
+            Assert.Empty((await city.Read("0")).Orders); Say.Is(Refusals.JournalAway, await c.Ban(p.Account, null, request));          // but nobody is told a number that a restore could give away again
             Say.Yes(await c.TryEnter(new Person(Name())));                                                                              // everything else goes on
         }
         finally { o.Stack.JournalAway(false); }
-        Say.Yes(await c.Ban(p.Account, null, request)); Assert.Single((await city.News("0")).Ok.Items); Assert.Single(o.Stack.File.Read().Lines, l => l.Act?.Kind == "ban");
+        Say.Yes(await c.Ban(p.Account, null, request)); Assert.Single((await city.Read("0")).Orders); Assert.Single(o.Stack.File.Read().Lines, l => l.Act?.Kind == "ban");
     }
     [Fact] public async Task GoneIsNoYes()
     {
@@ -64,14 +64,14 @@ public sealed class Restore : RestoreBase
     [Fact] public async Task WholeStory()
     {
         await using var o = await Own.Make(); var (c, s) = (o.C, o.Stack);
-        var owner = await c.Enter(N("owner")); var city = await c.NewCity(owner); var closed = await c.NewCity(owner); await city.Listen();
+        var owner = await c.Enter(N("owner")); var city = await c.NewCity(owner); var closed = await c.NewCity(owner); var moved = await c.NewCity(owner); var movedTo = City.NewKey(); await city.Listen();
         var kim = await c.Enter(N("kim")); var lee = await c.Enter(N("lee")); var ann = await c.Enter(N("ann")); var bob = await c.Enter(N("bob"));
         var kims = (await c.Pass(kim, city.Id)).Ok.Pass; var lees = (await c.Pass(lee, city.Id)).Ok.Pass; var anns = (await c.Pass(ann, city.Id)).Ok.Pass; _ = (await c.Pass(bob, city.Id)).Ok;
         Say.Yes(await c.Ban(bob.Account)); await city.Listen(); s.KillAll(); await s.Backup(); await s.StartAgain();
 
         // after the copy: Kim is banned, freed, banned again; Lee deletes himself; Ann is banned and freed; Bob is freed; the server key changes; the other city closes; Dan is new and comes in
         Say.Yes(await c.Ban(kim.Account)); Say.Yes(await c.Unban(kim.Account)); Say.Yes(await c.Ban(kim.Account)); Say.Yes(await c.As<Yes>(lee, "/v1/me/delete")); Say.Yes(await c.Ban(ann.Account)); Say.Yes(await c.Unban(ann.Account)); Say.Yes(await c.Unban(bob.Account));
-        var oldKey = city.Key; city.Key = (await c.NewKey(owner, city.Id)).Ok.Key!; Say.Yes(await c.As<Yes>(owner, "/v1/communities/close", new CommunityAsk(closed.Id)));
+        var oldKey = city.Key; city.Key = (await c.NewKey(owner, city.Id)).Ok.Key!; Say.Yes(await c.As<Yes>(owner, "/v1/communities/close", new CommunityAsk(closed.Id))); _ = (await c.NewKey(owner, moved.Id, open: movedTo.Open)).Ok;
         var dan = await c.Enter(N("dan")); await city.Listen(); var dans = (await c.Pass(dan, city.Id)).Ok.Pass; Assert.Null(city.Join(dan, dans)); var heard = long.Parse(city.Gate.After);
 
         // the copy is put back while the programs run: they notice within a second or two; and at a start
@@ -80,18 +80,19 @@ public sealed class Restore : RestoreBase
         await s.Restore(); await Later.Until(async () => await s.StateOf() == "shut, old-copy", 8); foreach (var copy in Stack.Copies) await Later.Until(async () => (await c.Me(owner, copy)).Refusal == Refusals.Shut, 8);
         await s.StartAgain(); Say.Is(Refusals.Shut, await c.TryEnter(kim)); Say.Is(Refusals.Shut, await c.Get<string>("/v1/servers")); Say.Is(Refusals.Shut, await c.Ban(ann.Account)); Assert.False((await c.Get<WellAnswer>("/v1/well")).Ok.Open);
 
-        await OpenAgain(o, 9);
+        await OpenAgain(o, 10);
         Say.Is(Refusals.TicketBad, await c.WithTicket(used));                                        // the copy does not know that it was used
         Say.Is(Refusals.SessionOver, await c.Me(owner)); Say.Is(Refusals.SessionOver, await c.Again(ann.Refresh)); Say.Yes(await c.TryEnter(owner));                  // everybody logs in again
+        Assert.Equal(movedTo.Open, (await c.Pass(owner, moved.Id)).Ok.City);
         Say.Is(Refusals.Banned, await c.TryEnter(kim)); Say.Yes(await c.TryEnter(ann)); Say.Yes(await c.TryEnter(bob)); Assert.NotEqual(lee.Account, (await c.Enter(lee.Login)).Account);   // the last word counts
         var key = city.Key; city.Key = oldKey; Say.Is(Refusals.BadKey, await city.Alive()); city.Key = key; Say.Yes(await city.Alive()); Say.Is(Refusals.BadKey, await closed.Alive());
-        var news = await city.Listen(); Assert.All(news.Items, n => Assert.True(long.Parse(n.N) > heard)); Assert.Equal(7, news.Items.Length);
+        var news = await city.Listen(); Assert.All(news.Orders, n => Assert.True(n.N > heard)); Assert.Equal(7, news.Orders.Length);
         Assert.Equal(Refusals.PassRenew, city.Join(dan, dans)); Assert.Equal(Refusals.PassRenew, city.Join(ann, anns)); Say.Yes(await c.TryEnter(dan)); Assert.Null(city.Join(dan, (await c.Pass(dan, city.Id)).Ok.Pass)); Assert.Null(city.Join(ann, (await c.Pass(ann, city.Id)).Ok.Pass));
 
         // the same copy a second time, and the number beside the keys is gone: a higher life again, nothing lost, also not what happened since
         Say.Yes(await c.Ban(ann.Account)); await city.Listen(); heard = long.Parse(city.Gate.After); s.KillAll(); await s.Restore(); await s.StartAgain(); Assert.Equal("shut, old-copy", await s.StateOf());
         File.Delete(Path.Combine(s.Keys, "life.txt")); await OpenAgain(o, 10); Say.Is(Refusals.Banned, await c.TryEnter(ann)); Say.Is(Refusals.Banned, await c.TryEnter(kim)); Say.Yes(await c.TryEnter(bob)); Assert.Equal(2, (await c.Get<WellAnswer>("/v1/well")).Ok.Life);
-        news = await city.Listen(); Assert.Equal(8, news.Items.Length); Assert.All(news.Items, n => Assert.True(long.Parse(n.N) > heard));
+        news = await city.Listen(); Assert.Equal(8, news.Orders.Length); Assert.All(news.Orders, n => Assert.True(n.N > heard));
         // and opening twice without need does no harm
         await OpenAgain(o, 0); Say.Is(Refusals.Banned, await c.TryEnter(ann));
     }
@@ -102,8 +103,8 @@ public sealed class RestoreOld : RestoreBase
     {
         await using var o = await Own.Make(); var (c, s) = (o.C, o.Stack); var owner = await c.Enter(N("owner")); var city = await c.NewCity(owner); var lee = await c.Enter(N("lee")); s.KillAll(); await s.Backup(); await s.StartAgain();
         // after the copy: Lee gets his first number there and deletes himself; a new signing key comes and the old one goes
-        var number = (await c.Pass(lee, city.Id)).Ok.Person; Say.Yes(await c.As<Yes>(lee, "/v1/me/delete")); await s.NewPassKey("k2"); Say.Yes(await c.Post<Yes>("/staff/withdraw-key", new WithdrawAsk("k1", "tester"))); s.KillAll(); await s.Restore(); await OpenAgain(o, 2);
-        Assert.Contains((await city.News("0")).Ok.Items, n => n.Kind == NewsKinds.Gone && n.Person == number); Say.Yes(await c.TryEnter(owner)); await city.Listen(); Assert.Null(city.Join(owner, (await c.Pass(owner, city.Id)).Ok.Pass));
+        var number = (await c.Pass(lee, city.Id)).Ok.Person; Say.Yes(await c.As<Yes>(lee, "/v1/me/delete")); s.NewKey(Kinds.Pass, "k2"); s.WithdrawKey("k1"); s.KillAll(); await s.Restore(); await OpenAgain(o, 1);
+        Assert.Contains((await city.Read("0")).Orders, n => n.Kind == NewsKinds.Gone && n.Who == number); Say.Yes(await c.TryEnter(owner)); await city.Listen(); Assert.Null(city.Join(owner, (await c.Pass(owner, city.Id)).Ok.Pass));
     }
     [Fact] public async Task BanFindsTheAccountTheCopyKnows()
     {
@@ -190,10 +191,10 @@ public sealed class Crash : RestoreBase
 {
     [Fact] public async Task DatabaseAway()
     {
-        await using var o = await Own.Make(); var c = o.C; var p = await c.Enter(N("kim")); var city = await c.NewCity(p); Say.Yes(await city.Alive()); await Later.Until(async () => { var n = 0; foreach (var x in Stack.Copies) n += (await c.Get<ServersAnswer>("/v1/servers", null, x)).Ok.Servers.Length; return n == 2; });
+        await using var o = await Own.Make(); var c = o.C; var p = await c.Enter(N("kim")); var city = await c.NewCity(p); Say.Yes(await city.Alive()); await Later.Until(async () => { var n = 0; foreach (var x in Stack.Copies) n += (await c.Cities(x)).Length; return n == 2; });
         await o.Stack.DatabaseAway(true); c = new Client(o.Stack);
         for (var i = 0; i < 4; i++) { var a = await c.Me(p); Say.Is(Refusals.TryAgain, a); Assert.NotNull(a.No!.RetryAfter); Say.Is(Refusals.TryAgain, await c.TryEnter(p)); Say.Is(Refusals.TryAgain, await c.Ban(p.Account)); }
-        Assert.Single((await c.Get<ServersAnswer>("/v1/servers")).Ok.Servers); Say.Yes(await c.Get<KeysAnswer>("/v1/keys")); Say.Yes(await c.Post<ChallengeAnswer>("/v1/challenge"));       // the list costs the database nothing (COMM-6)
+        Assert.Single(await c.Cities()); Say.Yes(await c.Get<KeysAnswer>("/v1/keys")); Say.Yes(await c.Post<ChallengeAnswer>("/v1/challenge"));       // the list costs the database nothing (COMM-6)
         await o.Stack.DatabaseAway(false); Say.Yes(await c.Me(p)); Say.Yes(await c.TryEnter(p)); Say.Yes(await c.Ban(p.Account)); Assert.Equal("open", await o.Stack.StateOf());
     }
     [Fact] public async Task DatabaseHangs()
@@ -248,12 +249,12 @@ public abstract class KillBase : RestoreBase
         Volatile.Write(ref stop, true); await Task.WhenAll(lives); Assert.Empty(wrong); Assert.True(broken >= kills / 3, $"only {broken} requests were cut");
 
         // everything we said yes to
-        var news = new List<NewsItem>(); for (var after = "0"; ;) { var n = (await town.News(after)).Ok; news.AddRange(n.Items); if (n.Next == after) break; after = n.Next; }
-        Assert.Equal(Enumerable.Range(1, news.Count).Select(i => i.ToString()), news.Select(n => n.N));
+        var news = new List<Order>(); for (var after = 0L; ;) { var n = await town.Read(after.ToString()); news.AddRange(n.Orders); if (n.Next == after) break; after = n.Next; }
+        Assert.Equal(Enumerable.Range(1, news.Count).Select(i => (long)i), news.Select(n => n.N));
         await Parallel.ForEachAsync(people, new ParallelOptions { MaxDegreeOfParallelism = 8 }, async (k, _) =>
         {
-            if (k.Banned) { Say.Is(Refusals.Banned, await c.Me(k.P)); Say.Is(Refusals.Banned, await c.TryEnter(k.P)); Assert.Single(news, n => n.Person == k.Number && n.Kind == NewsKinds.Banned); }
-            else if (k.Gone) { Say.Is(Refusals.SessionOver, await c.Me(k.P)); Assert.Single(news, n => n.Person == k.Number && n.Kind == NewsKinds.Gone); Assert.NotEqual(k.P.Account, (await c.Enter(k.P.Login)).Account); }
+            if (k.Banned) { Say.Is(Refusals.Banned, await c.Me(k.P)); Say.Is(Refusals.Banned, await c.TryEnter(k.P)); Assert.Single(news, n => n.Who == k.Number && n.Kind == NewsKinds.Banned); }
+            else if (k.Gone) { Say.Is(Refusals.SessionOver, await c.Me(k.P)); Assert.Single(news, n => n.Who == k.Number && n.Kind == NewsKinds.Gone); Assert.NotEqual(k.P.Account, (await c.Enter(k.P.Login)).Account); }
             else { Say.Yes(await c.Me(k.P)); Assert.Equal(k.Number, (await c.Pass(k.P, town.Id)).Ok.Person); Assert.Equal(k.City, (await c.Register(k.P, "City", k.Request)).Ok.Community); }
         });
         Assert.Equal(0, await s.Ask<long>("select count(*) from (select owner from communities.community where owner is not null group by owner having count(*) > 1) x"));

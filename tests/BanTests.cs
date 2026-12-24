@@ -86,10 +86,10 @@ public sealed class Bans(Shared s) : Backend(s)
     {
         // for good, then a day for something else: the longer one counts, and the servers hear that one; also when the day was put on his old number
         var name = Name(); var one = await C.Enter(name); Say.Yes(await C.As<Yes>(one, "/v1/me/delete")); var two = await C.Enter(name); var city = await C.NewCity(await Somebody()); _ = (await C.Pass(two, city.Id)).Ok; var day = Stack.Now.AddDays(1);
-        Say.Yes(await C.Ban(two.Account)); Say.Yes(await C.Ban(two.Account, day)); Say.Yes(await C.Ban(one.Account, day)); Assert.Null((await C.TryEnter(two)).No!.Until); Assert.All((await city.News("0")).Ok.Items, n => Assert.Null(n.Until));
+        Say.Yes(await C.Ban(two.Account)); Say.Yes(await C.Ban(two.Account, day)); Say.Yes(await C.Ban(one.Account, day)); Assert.Null((await C.TryEnter(two)).No!.Until); Assert.All((await city.Read("0")).Orders, n => Assert.Null(n.Until));
         // the long one is lifted: the day on the old number still holds him
-        Say.Yes(await C.Unban(two.Account)); Assert.Equal(day.ToUnixTimeSeconds(), (await C.TryEnter(two)).No!.Until!.Value.ToUnixTimeSeconds()); var last = (await city.News("0")).Ok.Items[^1]; Assert.Equal(NewsKinds.Banned, last.Kind); Assert.NotNull(last.Until);
-        Say.Yes(await C.Unban(one.Account)); Say.Yes(await C.TryEnter(two)); Assert.Equal(NewsKinds.Unbanned, (await city.News("0")).Ok.Items[^1].Kind);
+        Say.Yes(await C.Unban(two.Account)); Assert.Equal(day.ToUnixTimeSeconds(), (await C.TryEnter(two)).No!.Until!.Value.ToUnixTimeSeconds()); var last = (await city.Read("0")).Orders[^1]; Assert.Equal(NewsKinds.Banned, last.Kind); Assert.NotNull(last.Until);
+        Say.Yes(await C.Unban(one.Account)); Say.Yes(await C.TryEnter(two)); Assert.Equal(NewsKinds.Unbanned, (await city.Read("0")).Orders[^1].Kind);
     }
     [Fact] public async Task LateBan()
     {
@@ -121,7 +121,7 @@ public sealed class Bans(Shared s) : Backend(s)
     }
     [Fact] public async Task Owner()
     {
-        var p = await Somebody(); var city = await C.NewCity(p); Say.Yes(await city.Alive()); async Task<bool> Listed() => (await C.Get<ServersAnswer>("/v1/servers", null, "a")).Ok.Servers.Any(r => r.Community == city.Id);
+        var p = await Somebody(); var city = await C.NewCity(p); Say.Yes(await city.Alive()); async Task<bool> Listed() => (await C.Cities("a")).Any(r => r.Community == city.Id);
         await Later.Until(Listed); Say.Yes(await C.Ban(p.Account)); await Later.Until(async () => !await Listed()); Say.Yes(await city.News());
     }
 }
@@ -134,7 +134,7 @@ public sealed class Deletion(Shared s) : Backend(s)
         var own = await C.NewCity(p); Say.Yes(await C.As<Yes>(p, "/v1/communities/close", new CommunityAsk(own.Id))); _ = await C.Again(p.Refresh);
         Say.Yes(await C.As<Yes>(p, "/v1/me/delete")); Say.Yes(await C.As<Yes>(p, "/v1/me/delete"));            // twice is yes twice
         Say.Is(Refusals.SessionOver, await C.Me(p)); Say.Is(Refusals.SessionOver, await C.Again(p.Refresh));
-        await one.Listen(); Assert.Equal(Refusals.Gone, one.Join(p, pass.Pass)); Assert.Contains((await two.News("0")).Ok.Items, n => n.Kind == NewsKinds.Gone && n.Person == there.Person);
+        await one.Listen(); Assert.Equal(Refusals.Gone, one.Join(p, pass.Pass)); Assert.Contains((await two.Read("0")).Orders, n => n.Kind == NewsKinds.Gone && n.Who == there.Person);
         foreach (var t in await Stack.Tables())
         {
             Assert.True(await Stack.Ask<long>($"select count(*) from {t} x where strpos(x::text, '{p.Login}') > 0") == 0, "his login lies in " + t);
@@ -161,8 +161,8 @@ public sealed class Rights(Shared s) : Backend(s)
         object? Body(string path) => path switch
         {
             "/v1/challenge" or "/v1/me" or "/v1/logout" or "/v1/logout-all" or "/v1/me/delete" => null,
-            "/v1/communities/register" => new RegisterAsk(Guid.NewGuid().ToString(), "City"), "/v1/communities/new-key" => new NewKeyAsk(Guid.NewGuid().ToString(), city.Id), "/v1/communities/close" => new CommunityAsk(city.Id), "/v1/pass" => new PassAsk(city.Id, key),
-            "/v1/alive" => new AliveAsk(1, 1, 1, "1"), "/staff/ban" => new BanAsk(Guid.NewGuid().ToString(), victim, "other", null, "t", null), "/staff/unban" => new UnbanAsk(Guid.NewGuid().ToString(), victim, "t"), "/staff/delete" => new StaffAsk(victim, "t"), "/staff/withdraw-key" => new WithdrawAsk("none", "t"),
+            "/v1/communities/register" => new RegisterAsk(Guid.NewGuid().ToString(), "City", key), "/v1/communities/new-key" => new NewKeyAsk(Guid.NewGuid().ToString(), city.Id), "/v1/communities/close" => new CommunityAsk(city.Id), "/v1/pass" => new PassAsk(city.Id, key),
+            "/v1/alive" => new AliveAsk(1, 1, 1, "1"), "/staff/ban" => new BanAsk(Guid.NewGuid().ToString(), victim, "other", null, "t", null), "/staff/unban" => new UnbanAsk(Guid.NewGuid().ToString(), victim, "t"), "/staff/delete" => new StaffAsk(victim, "t"),
             "/v1/purse" or "/v1/purse/wares" or "/v1/purse/buy" or "/v1/purse/finish" or "/v1/purse/spend" or "/v1/purse/give-back" => null,
             "/v1/trips/leave" or "/v1/trips/reserve" or "/v1/trips/return" or "/v1/trips/work" or "/v1/trips/done" or "/v1/trips/permission" or "/v1/trips/know" or "/v1/trips/home" or "/v1/trips/where" or "/staff/trips/open" => null,
             _ => throw new InvalidOperationException("Rights does not know " + path),
@@ -206,7 +206,7 @@ public sealed class Contract(Shared s) : Backend(s)
     [Fact] public async Task TooOldAndTooMany()
     {
         await using var o = await Own.Make(new() { ["OldestWords"] = "2", ["PerMinute"] = "20", ["TripsPerMinute"] = "20" });
-        using var h = new HttpClient(); h.DefaultRequestHeaders.Add(Heads.Words, "1"); Say.Is(Refusals.TooOld, await new Client(o.Stack, h).Get<string>("/v1/servers")); Say.Yes(await o.C.Get<string>("/v1/servers"));
+        using var h = new HttpClient(); h.DefaultRequestHeaders.Add(Heads.Words, "1"); Say.Is(Refusals.OtherWords, await new Client(o.Stack, h).Get<string>("/v1/servers")); Say.Yes(await o.C.Get<string>("/v1/servers"));
         var all = new List<Said<ChallengeAnswer>>(); for (var i = 0; i < 25; i++) all.Add(await o.C.Post<ChallengeAnswer>("/v1/challenge", copy: "a"));
         Assert.Equal(20, all.Count(a => a.No == null)); Say.Is(Refusals.SlowDown, all[^1]); Assert.InRange(all[^1].No!.RetryAfter!.Value, 1, 61); Say.Yes(await o.C.Get<string>("/v1/servers"));
         // trips: each community by itself, however it writes its number

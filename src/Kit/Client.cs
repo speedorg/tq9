@@ -36,7 +36,8 @@ public sealed class Person(string login)
         }
     }
     public string PublicKey(string community) { using var k = Key(community); return Paper.Text(k.ExportSubjectPublicKeyInfo()); }
-    public string Prove(string community, string challenge) { using var k = Key(community); return Paper.Text(k.SignData(Paper.Proof(community, challenge), HashAlgorithmName.SHA256)); }
+    /// <param name="cityKey">The open key of whoever he is talking to.</param>
+    public string Prove(string community, string challenge, string cityKey) { using var k = Key(community); return Paper.Text(k.SignData(Paper.Proof(community, challenge, cityKey), HashAlgorithmName.SHA256)); }
 }
 
 /// <summary>Speaks to one backend, to both copies in turn. This is what the game and its servers will do.</summary>
@@ -110,9 +111,11 @@ public sealed class Client(Stack s, HttpClient? own = null)
     public Task<Said<T>> As<T>(Person p, string path, object? body = null, string? copy = null) => Post<T>(path, body, Bearer(p), copy);
 
     // ---- communities
-    public Task<Said<RegisterAnswer>> Register(Person p, string name, Guid? request = null) => As<RegisterAnswer>(p, "/v1/communities/register", new RegisterAsk((request ?? Guid.NewGuid()).ToString(), name));
-    public Task<Said<NewKeyAnswer>> NewKey(Person p, string community, Guid? request = null) => As<NewKeyAnswer>(p, "/v1/communities/new-key", new NewKeyAsk((request ?? Guid.NewGuid()).ToString(), community));
-    public async Task<City> NewCity(Person owner, string name = "Test city") { var r = (await Register(owner, name)).Ok; return new City(this, r.Community, r.Key!); }
+    public Task<Said<RegisterAnswer>> Register(Person p, string name, Guid? request = null, string? open = null) => As<RegisterAnswer>(p, "/v1/communities/register", new RegisterAsk((request ?? Guid.NewGuid()).ToString(), name, open ?? City.NewKey().Open));
+    public Task<Said<NewKeyAnswer>> NewKey(Person p, string community, Guid? request = null, string? open = null) => As<NewKeyAnswer>(p, "/v1/communities/new-key", new NewKeyAsk((request ?? Guid.NewGuid()).ToString(), community, open));
+    /// <summary>The list as a player's program takes it: the keys from the roots, then the list with the key for it.</summary>
+    public async Task<CityRow[]> Cities(string? copy = null) { var b = s.Book; _ = b.Take((await Get<KeysAnswer>("/v1/keys", null, copy)).Ok.Keys); var a = await Get<ServersAnswer>("/v1/servers", null, copy); return (b.Open(a.Ok.Cities, Kinds.Cities, Json.Default.CitiesBody, null, out var why) ?? throw new InvalidOperationException("the list of cities: " + why)).Cities; }
+    public async Task<City> NewCity(Person owner, string name = "Test city") { var k = City.NewKey(); var r = (await Register(owner, name, null, k.Open)).Ok; return new City(this, r.Community, r.Key!, k.Secret); }
     public Task<Said<PassAnswer>> Pass(Person p, string community) => As<PassAnswer>(p, "/v1/pass", new PassAsk(community, p.PublicKey(community)));
 
     // ---- staff
@@ -123,17 +126,24 @@ public sealed class Client(Stack s, HttpClient? own = null)
 }
 
 /// <summary>A community's server: reports, reads its news, lets people in.</summary>
-public sealed class City(Client c, string id, string key, GateMemory? memory = null, TimeProvider? clock = null)
+public sealed class City(Client c, string id, string key, string secret, GateMemory? memory = null, TimeProvider? clock = null)
 {
     public string Id => id;
     public string Key { get; set; } = key;
+    /// <summary>The city's own key pair. The secret half stays on its machine.</summary>
+    public static (string Secret, string Open) NewKey() { using var e = ECDsa.Create(ECCurve.NamedCurves.nistP256); return (Convert.ToBase64String(e.ExportPkcs8PrivateKey()), Paper.Text(e.ExportSubjectPublicKeyInfo())); }
+    static string OpenOf(string secret) { using var e = ECDsa.Create(); e.ImportPkcs8PrivateKey(Convert.FromBase64String(secret), out _); return Paper.Text(e.ExportSubjectPublicKeyInfo()); }
+    public string Secret => secret;
+    public string Open { get; } = OpenOf(secret);
     public string Auth => $"Server {id}.{Key}";
-    public CityGate Gate { get; private set; } = new(memory ?? CityGate.Fresh(c.Stack.World, id), clock ?? TimeProvider.System);
+    public CityGate Gate { get; private set; } = new(memory ?? CityGate.Fresh(c.Stack.World, id), clock ?? TimeProvider.System, OpenOf(secret), c.Stack.Roots);
     /// <summary>The program of the city ends and starts again from what it kept.</summary>
-    public void Restart(TimeProvider? with = null) => Gate = new CityGate(JsonSerializer.Deserialize(JsonSerializer.Serialize(Gate.Memory(), Json.Default.GateMemory), Json.Default.GateMemory)!, with ?? clock ?? TimeProvider.System);
-    public Task<Said<AliveAnswer>> Alive(int port = 7777, int players = 1) => c.Post<AliveAnswer>("/v1/alive", new AliveAsk(port, players, 64, "0.1"), Auth);
+    public void Restart(TimeProvider? with = null) => Gate = new CityGate(JsonSerializer.Deserialize(JsonSerializer.Serialize(Gate.Memory(), Json.Default.GateMemory), Json.Default.GateMemory)!, with ?? clock ?? TimeProvider.System, Open, c.Stack.Roots);
+    public Task<Said<AliveAnswer>> Alive(int port = 7777, int players = 1, string? relay = null) => c.Post<AliveAnswer>("/v1/alive", new AliveAsk(port, players, 64, "0.1", relay), Auth);
     public Task<Said<NewsAnswer>> News(string? after = null) => c.Get<NewsAnswer>("/v1/news?after=" + (after ?? Gate.After), Auth);
-    public async Task<NewsAnswer> Listen() { var n = (await News()).Ok; Gate.Take(n); return n; }
+    public async Task<OrdersBody> Listen() { var n = (await News()).Ok; Gate.Take(n); return c.Stack.Read(n); }
+    /// <summary>The news in clear, checked as the city does.</summary>
+    public async Task<OrdersBody> Read(string? after = null) => c.Stack.Read((await News(after)).Ok);
     /// <summary>null = he is in.</summary>
-    public string? Join(Person p, string pass) { var q = Gate.Challenge(); return Gate.Check(pass, q, p.Prove(id, q), out _); }
+    public string? Join(Person p, string pass) { var q = Gate.Challenge(); return Gate.Check(pass, q, p.Prove(id, q, Open), out _); }
 }

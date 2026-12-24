@@ -16,7 +16,7 @@ sealed class Notes
     public Dictionary<string, Someone> People { get; set; } = [];
     public Dictionary<string, Town> Cities { get; set; } = [];
     public sealed record Someone(string Access, string Refresh, string Account, Dictionary<string, string> Keys, Dictionary<string, string> Passes);
-    public sealed record Town(string Id, string Key, GateMemory Memory);
+    public sealed record Town(string Id, string Key, string Secret, GateMemory Memory);
 }
 
 sealed class Commands
@@ -35,7 +35,7 @@ sealed class Commands
     /// <summary>What a copy said at its start; anything but READY is a failure of this call.</summary>
     static void Started(params string[] all) { foreach (var said in all) { Console.WriteLine(said); if (!said.StartsWith("READY")) Environment.ExitCode = 1; } }
     static Person Who(Notes n, string name) => n.People.TryGetValue(name, out var p) ? new Person(name) { Access = p.Access, Refresh = p.Refresh, Account = p.Account, Keys = p.Keys } : throw new InvalidOperationException($"{name} is not logged in: vo login {name}");
-    static City Town(Notes n, Client c, string city) => n.Cities.TryGetValue(city, out var t) ? new City(c, t.Id, t.Key, t.Memory) : throw new InvalidOperationException($"no city {city}: vo register <who> {city}");
+    static City Town(Notes n, Client c, string city) => n.Cities.TryGetValue(city, out var t) ? new City(c, t.Id, t.Key, t.Secret, t.Memory) : throw new InvalidOperationException($"no city {city}: vo register <who> {city}");
     static string Account(Notes n, string who) => Guid.TryParse(who, out _) ? who : Who(n, who).Account;
 
     /// <summary>Starts everything: PostgreSQL, the database, two copies of the door, two of the till, the pretend shop, the keeper of the journals. The first time it also makes them.</summary>
@@ -101,14 +101,14 @@ sealed class Commands
     /// <param name="city">Its name.</param>
     public async Task Register([Argument] string who, [Argument] string city)
     {
-        var c = new Client(Here()); var n = Read(); var a = await c.Register(Who(n, who), city); Show(a.Value == null ? a : a with { Value = a.Value with { Key = "(kept)" } });
-        if (a.Value is { } v) { n.Cities[city] = new(v.Community, v.Key!, CityGate.Fresh(c.Stack.World, v.Community)); Keep(n); }
+        var c = new Client(Here()); var n = Read(); var k = Online.Kit.City.NewKey(); var a = await c.Register(Who(n, who), city, null, k.Open); Show(a.Value == null ? a : a with { Value = a.Value with { Key = "(kept)" } });
+        if (a.Value is { } v) { n.Cities[city] = new(v.Community, v.Key!, k.Secret, CityGate.Fresh(c.Stack.World, v.Community)); Keep(n); }
     }
     /// <summary>Plays a city's server: says "I live" once and reads its news.</summary>
     /// <param name="city">A city of ours.</param>
     public async Task City([Argument] string city)
     {
-        var c = new Client(Here()); var n = Read(); var t = Town(n, c, city); Show(await t.Alive()); var news = await t.News(); Show(news);
+        var c = new Client(Here()); var n = Read(); var t = Town(n, c, city); Show(await t.Alive()); var news = await t.News(); if (news.Value is { } what) Console.WriteLine(JsonSerializer.Serialize(c.Stack.Read(what), Json.Default.OrdersBody)); else Show(news);
         if (news.Value != null) { t.Gate.Take(news.Value); n.Cities[city] = n.Cities[city] with { Memory = t.Gate.Memory() }; Keep(n); }
     }
     /// <summary>Gets a pass and shows it to the city; with --offline an old pass is shown and the backend is not asked.</summary>
@@ -213,9 +213,14 @@ sealed class Commands
         foreach (var till in s.Till ? new[] { false, true } : [false]) { var (code, said) = await s.Open(till ? tillJournalIsLost : journalIsLost, till); Console.WriteLine((till ? "till: " : "door: ") + said); if (code != 0) Environment.ExitCode = code; }
         s.KillAll(); Started(await s.StartAll());          // the keeper too: it starts first and together with the others
     }
-    /// <summary>Makes a further pass key; it is used from the next round on, without a restart.</summary>
+    /// <summary>Makes a further signing key and a new list of keys, signed by the first root; it is used from the next round on, without a restart.</summary>
+    /// <param name="kind">pass, orders or cities.</param>
     /// <param name="kid">Its name, for example k2.</param>
-    public async Task NewKey([Argument] string kid) { await Here().NewPassKey(kid); Console.WriteLine("made " + kid); }
+    public void NewKey([Argument] string kind, [Argument] string kid) { Here().NewKey(kind, kid); Console.WriteLine("made " + kid); }
+    /// <summary>Withdraws a signing key for ever.</summary>
+    public void WithdrawKey([Argument] string kid) { Here().WithdrawKey(kid); Console.WriteLine("withdrawn: " + kid); }
+    /// <summary>The list of cities, checked as a player's program does it.</summary>
+    public async Task Cities() { foreach (var r in await new Client(Here()).Cities()) Console.WriteLine($"{r.Name,-20} {r.Players,4}/{r.Places,-4} {string.Join(" ", r.Addresses)}  {r.Community}  key {r.Key[^12..]}"); }
     /// <summary>Moves the clock of everybody forward.</summary>
     public async Task Clock([Argument] double hours) { var s = Here(); var by = TimeSpan.FromHours(hours); if (s.Till) { await new Shopping(s).MoveClock(by); s.Ahead -= by; } await new Client(s).MoveClock(by); Console.WriteLine($"{hours} hours later"); }
     /// <summary>Runs all tests, or those whose name contains the text.</summary>

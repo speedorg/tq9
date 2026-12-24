@@ -170,7 +170,7 @@ public sealed class Later(Later.Place place) : IClassFixture<Later.Place>
         await Until(async () => await Listed(city.Id)); await C.MoveClock(TimeSpan.FromSeconds(80)); await Task.Delay(TimeSpan.FromSeconds(5.5)); Assert.True(await Listed(city.Id));
         await C.MoveClock(TimeSpan.FromSeconds(20)); await Until(async () => !await Listed(city.Id));
     }
-    async Task<bool> Listed(string id) { foreach (var copy in Stack.Copies) if ((await C.Get<ServersAnswer>("/v1/servers", null, copy)).Ok.Servers.Any(r => r.Community == id) is var x && copy == "b") return x; return false; }
+    async Task<bool> Listed(string id) { foreach (var copy in Stack.Copies) if ((await C.Cities(copy)).Any(r => r.Community == id) is var x && copy == "b") return x; return false; }
     internal static async Task Until(Func<Task<bool>> what, int seconds = 15) { var w = Stopwatch.StartNew(); while (!await what()) { Assert.True(w.Elapsed.TotalSeconds < seconds, "did not happen in time"); await Task.Delay(100); } }
     [Fact] public async Task KeptHashIsForgotten()
     {

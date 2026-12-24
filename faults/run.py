@@ -5,7 +5,7 @@ Each fault is made in a copy of the sources, built there, and the named tests mu
 import os, re, shutil, subprocess, sys, time, glob
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
-D = 'src/Door/'; T = 'src/Till/'; V = 'src/Door/Travel/'
+D = 'src/Door/'; T = 'src/Till/'; V = 'src/Door/Travel/'; S = 'src/Contract/Signed.cs'
 FAULTS = [  # line of SPEC, name, tests that must fail, [(file, old, new)]
  ('-', 'nothing', ['Restore', 'Kill1.', 'Replay1.', 'Bans.', 'Door.', 'Pass.'], []),   # the same way without a fault: nothing may fail
  ('SHELL-1', 'yesBeforeCommit', ['Kill1.'], [('src/Shell/Work.cs', 'await using var c = await db', 'var c = await db'), ('src/Shell/Work.cs', 'await using var t = await c.Begin', 'var t = await c.Begin'),
@@ -16,13 +16,24 @@ FAULTS = [  # line of SPEC, name, tests that must fail, [(file, old, new)]
  ('SHELL-4', 'opensAnyway', ['Restore.WholeStory'], [('src/Shell/Journal.cs', 'var why = wrong ?? await Misfit(c, t, row);', 'var why = wrong ?? await Misfit(c, t, row); if (why == "old-copy") why = null;')]),
  ('SHELL-4', 'looksOnlyAtTheBeat', ['RestoreQuiet.ActsThat'], [('src/Shell/Journal.cs', 'if (both < inFile.Count) return', 'if (both < 0) return')]),
  ('SHELL-5', 'opensWithACutJournal', ['Restore'], [('src/Shell/Opening.cs', 'if (counted > beat + 1 && !journalIsLost)', 'if (counted < 0)')]),
- ('PASS-7', 'withdrawnComesBack', ['Pass.LateNews'], [('src/Contract/CityGate.cs', 'm.Keys.Concat(a.Keys).Where(', 'a.Keys.Where(')]),
+ ('KEY-3', 'withdrawnComesBack', ['Signs.OnlyARoot'], [('src/Contract/Signed.cs', '!withdrawn.Contains(kid) && rows.TryGetValue(kid, out var k)', 'rows.TryGetValue(kid, out var k) && !k.Withdrawn')]),
  ('SHELL-5', 'countsTwice', ['RestoreQuiet.ActsThat'], [('src/Shell/Opening.cs', 'set written = (id = any(@ids))"', 'set written = false where id <> all(@ids)"')]),
  ('BAN-4', 'unbanTakesTheLoginsBan', ['Bans.UnbanOf', 'Bans.ShorterBan'], [(D+'Door/Accounts.cs', 'select distinct hash from door.shut_by where account = @account', 'select hash from door.gone_account where account = @account union select hash from door.shut_by where account = @account'), (D+'Door/Accounts.cs', 'delete from door.shut_by where hash = @hash and account = @account', 'delete from door.shut_by where hash = @hash and @account is not null')]),
  ('BAN-4', 'banCountsAgain', ['Bans.LateBan'], [(D+'Bans/Cases.cs', 'if (await t.Did(c, "ban", "account", account)) return new();', 'if (await t.One<Guid?>("select id from bans.ban_case where id = @c", new { c }) != null) return new(); if (await t.Did(c, "ban", "account", account)) c = Guid.NewGuid();')]),
  ('BAN-5', 'shorterBanWins', ['Bans.ShorterBan'], [(D+'Door/Accounts.cs', 'order by until desc, case_id', 'order by until, case_id')]),
  ('PASS-5', 'forgetsOldKeys', ['Pass.NewKeyKeeps'], [(D+'Pass/Passes.cs', '// every key he ever showed: passes with an older one are still good for 72 hours', 'await t.Do("delete from pass.player_key where person = @mine", new { mine });')]),
- ('PASS-9', 'olderListWins', ['Pass.LateKeys'], [('src/Contract/CityGate.cs', ' || long.Parse(a.Next) == read && a.Now < m.Heard', '')]),
+ ('KEY-2', 'olderListWins', ['Signs.OnlyARoot'], [(S, 'if (body.Number <= Number) return Refusals.NotNewer;', '')]),
+ ('KEY-3', 'olderListSaysNothing', ['Signs.OnlyARoot', 'Pass.LateNews'], [(S, 'foreach (var k in body.Keys.Where(k => k.Withdrawn)) withdrawn.Add(k.Kid);', 'if (body.Number > Number) foreach (var k in body.Keys.Where(k => k.Withdrawn)) withdrawn.Add(k.Kid);')]),
+ ('KEY-2', 'anyKeyMakesLists', ['Signs.OnlyARoot'], [(S, 'roots.TryGetValue(kid, out var r) ? r : null', 'roots.TryGetValue(kid, out var r) ? r : Of(Kinds.Orders, kid)')]),
+ ('KEY-1', 'anyKind', ['Signs.EachKind'], [(S, ' && k.Kind == kind ?', ' ?')]),
+ ('KEY-1', 'doubleNames', ['Signs.BrokenTexts'], [(S, 'if (!Once(h) || !Once(b)) return null;', '')]),
+ ('KEY-1', 'othersText', ['Signs.EachKind', 'Pass.NothingMissing'], [(S, 'return aud == community ? body : null;', 'return body;')]),
+ ('KEY-1', 'anyMethod', ['Signs.BrokenTexts'], [(S, ' || head.Alg != Paper.Method) return null;', ') return null;')]),
+ ('KEY-4', 'signsWithADeadKey', ['Keys.NewAnd'], [(D+'Door/Signers.cs', ' && !book.Withdrawn(k.Kid)))', '))')]),
+ ('KEY-4', 'keyNotCompared', ['Keys.NewAnd'], [(D+'Door/Signers.cs', 'if (Paper.Text(key.ExportSubjectPublicKeyInfo()) != k.Public)', 'if (key.KeySize == 0)')]),
+ ('KEY-5', 'restoreForgetsTheCityKey', ['Restore.WholeStory'], [(D+'Communities/Communities.cs', 'coalesce(@Open, open_key)', 'open_key')]),
+ ('COMM-7', 'skipsAHole', ['Pass.NothingMissing'], [('src/Contract/CityGate.cs', 'if (o.After > read) return Refusals.OrdersMissing;', '')]),
+ ('PASS-4', 'noCityKey', ['Pass.FalseCity'], [('src/Contract/Pass.cs', ' + "\\n" + cityKey)', ')')]),
  ('SHELL-4', 'answersFromAnyCopy', ['RestoreOld.OldCopyUnder'], [('src/Shell/Web.cs', 'await h.Of<Gate>().Same(t); ', '')]),
  ('SHELL-6', 'silentAboutDamage', ['Journal.Torn'], [('src/Shell/Opening.cs', 'if (bad.New > 0 && !journalIsLost)', 'if (bad.New < 0 && !journalIsLost)')]),
  ('DEL-1', 'forgetsTheNewNumber', ['RestoreOld.WhatTheCopy'], [(D+'Deletion/Forgetting.cs', 'foreach (var k in e.Known.OrderBy(k => k.Community)) await places.Tell(t, k.Community, NewsKinds.Gone, k.Person, null);', 'await passes.Tell(t, e.Account, NewsKinds.Gone, null);')]),
@@ -47,8 +58,8 @@ FAULTS = [  # line of SPEC, name, tests that must fail, [(file, old, new)]
  ('SHELL-6', 'losesTheLastLine', ['Large.OpenedBehind'], [('src/Shell/Opening.cs', '{ See(whole, tail); tail = ""; }', '{ tail = ""; }')]),
  ('SHELL-6', 'silentAboutATornLine', ['Large.OpenedBehind'], [('src/Shell/Opening.cs', 'if (tail != "")', 'if (tail == "x")')]),
  ('SHELL-5', 'takesTheBeginning', ['Large.Reading'], [('src/Shell/Opening.cs', 'if (end < 0) return', 'if (end < -1) return')]),
- ('PASS-8', 'believesAnOldAnswer', ['Pass.ClockAhead'], [('src/Contract/CityGate.cs', 'ran > a.Now ? ran : a.Now', 'ran > a.Now ? a.Now : a.Now')]),
- ('PASS-8', 'sameAnswerAgain', ['Pass.ClockAhead'], [('src/Contract/CityGate.cs', 'if (long.Parse(a.Next) > read || a.Now > m.Heard)', '')]),
+ ('PASS-8', 'believesAnOldAnswer', ['Pass.ClockAhead'], [('src/Contract/CityGate.cs', 'ran > now ? ran : now', 'ran > now ? now : now')]),
+ ('PASS-8', 'sameAnswerAgain', ['Pass.ClockAhead'], [('src/Contract/CityGate.cs', 'if (o.Next > read || now > m.Heard)', '')]),
  ('DOOR-2', 'ticketTwice', ['Door.TicketUsed', 'Replay1.DoorWalks'], [(D+'Door/Sessions.cs', 'until }) == 0)', 'until }) == -1)')]),
  ('DOOR-5', 'graceForBoth', ['Door.ThiefWithinGrace', 'Door.RefreshAtOnce'], [(D+'Door/Sessions.cs', 'if (!ReferenceEquals(other, mine) && !await tokens.HasStatusAsync(other, Statuses.Revoked)) await tokens.TryRevokeAsync(other);', '_ = other;')]),
  ('DOOR-5', 'keepsChain', ['Door.ThiefWithinGrace'], [(D+'Door/Sessions.cs', 'await all.TryRevokeAsync(a);', '')]),

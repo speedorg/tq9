@@ -1,3 +1,4 @@
+using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -7,9 +8,10 @@ using Online.Shell;
 
 namespace Online.Communities;
 
-public sealed record CommunityEntry(Guid Id, Guid Owner, Guid Request, string Name, byte[] Hash, DateTimeOffset Made);
+public sealed record CommunityEntry(Guid Id, Guid Owner, Guid Request, string Name, byte[] Hash, string Open, DateTimeOffset Made);
+public sealed record KeyEntry(Guid Community, byte[] Hash, string? Open);
 
-public sealed class Places(TimeProvider clock, DoorSettings set)
+public sealed class Places(TimeProvider clock, DoorSettings set, Signers signers)
 {
     public const int Most = 3, ListSeconds = 5;
     public static readonly TimeSpan Silent = TimeSpan.FromSeconds(90);
@@ -24,17 +26,18 @@ public sealed class Places(TimeProvider clock, DoorSettings set)
         var name = a.Name?.Trim() ?? "";
         if (name.Length is < 3 or > 40 || name.Any(char.IsControl)) throw new Refuse(Refusals.BadName);
         if (!Guid.TryParse(a.Request, out var request)) throw new Refuse(Refusals.BadRequest);
+        if (!IsKey(a.Open)) throw new Refuse(Refusals.BadKey);
         if (await t.One<Guid?>("select id from communities.community where owner = @Account and request = @request", new { me.Account, request }) is { } had) return new(had.ToString(), null, true);
         if (await t.One<int>("select count(*)::int from communities.community where owner = @Account and not closed", me) >= Most) throw new Refuse(Refusals.TooMany, 409);
         var (id, key) = (t.Chance.Id(), NewSecret(t.Chance));
-        var e = new CommunityEntry(id, me.Account, request, name, Hash(key), t.Now); await t.Journal("community", e); await Set(t, e, await t.One<long>("select life from shell.gate"));
+        var e = new CommunityEntry(id, me.Account, request, name, Hash(key), a.Open, t.Now); await t.Journal("community", e); await Set(t, e, await t.One<long>("select life from shell.gate"));
         return new(id.ToString(), key, false);
     }
     /// <summary>In the journal: a community made after the copy that was put back is still there, and its owner comes back with his number (COMM-11).</summary>
     public Task Set(Tx t, CommunityEntry e, long life) => t.Do("""
-        insert into communities.community (id, owner, request, name, key_hash, key_no, news, made)
-        values (@Id, @Owner, @Request, @Name, @Hash, 1, @news, @Made) on conflict do nothing
-        """, new { e.Id, e.Owner, e.Request, e.Name, e.Hash, e.Made, news = life << 32 });
+        insert into communities.community (id, owner, request, name, key_hash, key_no, open_key, news, made)
+        values (@Id, @Owner, @Request, @Name, @Hash, 1, @Open, @news, @Made) on conflict do nothing
+        """, new { e.Id, e.Owner, e.Request, e.Name, e.Hash, e.Open, e.Made, news = life << 32 });
     public Task Disown(Tx t, Guid owner) => t.Do("update communities.community set owner = null where owner = @owner", new { owner });
     /// <summary>TRIP: only between open communities of one owner.</summary>
     public Task<bool> SameOwner(Tx t, Guid a, Guid b) => t.One<bool>("select exists (select from communities.community a join communities.community b on b.owner = a.owner where a.id = @a and b.id = @b)", new { a, b });
@@ -49,15 +52,17 @@ public sealed class Places(TimeProvider clock, DoorSettings set)
     public async Task<NewKeyAnswer> NewKey(Tx t, Caller me, NewKeyAsk a)
     {
         if (!Guid.TryParse(a.Request, out var request)) throw new Refuse(Refusals.BadRequest);
+        if (a.Open != null && !IsKey(a.Open)) throw new Refuse(Refusals.BadKey);
         var r = await Mine(t, me, a.Community);
         if (r.Closed) throw new Refuse(Refusals.NotYours, 403);
         if (await t.Did(request, "key", "community", r.Id)) return new(null, true);
-        var key = NewSecret(t.Chance); var hash = Hash(key);
-        await t.Journal("key", new { community = r.Id, hash }, request);
-        await SetKey(t, r.Id, hash);
+        var key = NewSecret(t.Chance); var e = new KeyEntry(r.Id, Hash(key), a.Open);
+        await t.Journal("key", e, request);
+        await SetKey(t, e);
         return new(key, false);
     }
-    public Task SetKey(Tx t, Guid id, byte[] hash) => t.Do("update communities.community set key_hash = @hash, key_no = key_no + 1 where id = @id", new { id, hash });
+    public Task SetKey(Tx t, KeyEntry e) => t.Do("update communities.community set key_hash = @Hash, key_no = key_no + 1, open_key = coalesce(@Open, open_key) where id = @Community", e);
+    static bool IsKey(string? open) { using var k = Paper.PublicKey(open ?? ""); return k != null; }
     public async Task<Yes> Close(Tx t, Caller me, CommunityAsk a)
     {
         var r = await Mine(t, me, a.Community);
@@ -71,6 +76,8 @@ public sealed class Places(TimeProvider clock, DoorSettings set)
         await t.Do("delete from communities.alive where community = @id", new { id });
     }
     public Task<List<string>> LivingOf(Tx t, Guid account) => t.Many<string>("select id::text from communities.community where owner = @account and not closed", new { account });
+    /// <summary>The open key of an open community; null = there is none.</summary>
+    public Task<string?> KeyOf(Tx t, Guid id) => t.One<string?>("select open_key from communities.community where id = @id and not closed", new { id });
     public Task<bool> Open(Tx t, Guid id) => t.One<bool>("select exists (select from communities.community where id = @id and not closed)", new { id });
 
     /// <summary>A server shows "Server number.secret". One hash, compared in constant time.</summary>
@@ -83,47 +90,52 @@ public sealed class Places(TimeProvider clock, DoorSettings set)
         throw new Refuse(Refusals.BadKey, 401);
     }
 
-    /// <summary>COMM-4, 5: into the table without log; the address is the caller's own.</summary>
-    public async Task<AliveAnswer> Alive(Tx t, Guid id, AliveAsk a, string address)
+    /// <summary>COMM-4, 5: into the table without log; the network address is the caller's own, an address at a relay is what it says: whoever answers there under another key is not this city.</summary>
+    public async Task<AliveAnswer> Alive(Tx t, Guid id, AliveAsk a, IPAddress from)
     {
-        if (a.Port is < 1 or > 65535 || a.Players < 0 || a.Places is < 1 or > 1000 || a.Version is not { Length: > 0 and <= 40 }) throw new Refuse(Refusals.BadRequest);
+        if (a.Port is < 0 or > 65534 || a.Port == 0 && a.Relay == null || a.Relay != null && !Relay(a.Relay) || a.Players < 0 || a.Places is < 1 or > 1000 || a.Version is not { Length: > 0 and <= 40 }) throw new Refuse(Refusals.BadRequest);
         await t.Do("""
-            insert into communities.alive (community, address, port, players, places, version, at) values (@id, @address, @Port, @Players, @Places, @Version, @Now)
-            on conflict (community) do update set address = @address, port = @Port, players = @Players, places = @Places, version = @Version, at = @Now
-            """, new { id, address, a.Port, Players = Math.Min(a.Players, a.Places), a.Places, a.Version, t.Now });
+            insert into communities.alive (community, addresses, players, places, version, at) values (@id, @addresses, @Players, @Places, @Version, @Now)
+            on conflict (community) do update set addresses = @addresses, players = @Players, places = @Places, version = @Version, at = @Now
+            """, new { id, addresses = new[] { a.Port == 0 ? null : Ip(from, a.Port), a.Relay }.OfType<string>().ToArray(), Players = Math.Min(a.Players, a.Places), a.Places, a.Version, t.Now });
         return new(set.NextAlive, (await t.One<long>("select news from communities.community where id = @id", new { id })).ToString(), t.Now);
     }
+
+    static string Ip(IPAddress a, int port) { if (a.IsIPv4MappedToIPv6) a = a.MapToIPv4(); return "ip:" + new IPEndPoint(new IPAddress(a.GetAddressBytes()), port); }
+    bool Relay(string s) => s.Split(':') is [var kind, var n] && set.Relays.Split(',').Contains(kind) && kind != "" && ulong.TryParse(n, out var v) && v > 0 && v.ToString() == n;
 
     /// <summary>COMM-7: the number is taken by changing the community's own row, which stays held until the commit. So no higher one is ever seen first.</summary>
     public async Task Tell(Tx t, Guid community, string kind, Guid person, DateTimeOffset? until)
     {
         var n = await t.One<long>("update communities.community set news = news + 1 where id = @community returning news", new { community });
         if (n == 0) return;                                        // the copy that was put back is older than the community
-        await t.Do("insert into communities.news (community, n, kind, person, until, entry) values (@community, @n, @kind, @person, @until, @Entry)", new { community, n, kind, person, until, t.Entry });
+        await t.Do("insert into communities.news (community, n, kind, person, until, entry, at) values (@community, @n, @kind, @person, @until, @Entry, @Now)", new { community, n, kind, person, until, t.Entry, t.Now });
     }
     /// <summary>COMM-10: never past a piece whose journal line is not written.</summary>
-    public async Task<(NewsItem[] Items, string Next)> News(Tx t, Guid community, string? after)
+    public async Task<OrdersBody> News(Tx t, Guid community, string? after, string world, long life)
     {
         if (!long.TryParse(after ?? "0", out var from) || from < 0) throw new Refuse(Refusals.BadRequest);
-        var rows = await t.Many<(long N, string Kind, Guid Person, DateTimeOffset? Until)>("""
-            select n, kind, person, until from communities.news where community = @community and n > @from
+        var rows = await t.Many<(long N, string Kind, Guid Person, DateTimeOffset? Until, DateTimeOffset At)>("""
+            select n, kind, person, until, at from communities.news where community = @community and n > @from
               and n < coalesce((select min(w.n) from communities.news w join shell.journal j on j.id = w.entry where w.community = @community and not j.written), 9223372036854775807)
             order by n limit 500
             """, new { community, from });
-        return (rows.Select(r => new NewsItem(r.N.ToString(), r.Kind, r.Person.ToString(), r.Until)).ToArray(), (rows.Count == 0 ? from : rows[^1].N).ToString());
+        var next = rows.Count == 0 ? from : rows[^1].N;
+        // an end within a second counts to the end of that second: no ban ends early
+        return new(world, community.ToString(), Math.Max(next, 1), t.Now.ToUnixTimeSeconds(), life, from, next, t.Now.ToUnixTimeMilliseconds(), [.. rows.Select(r => new Order(r.N, r.Kind, r.Person.ToString(), r.At.ToUnixTimeSeconds(), r.Until?.AddTicks(TimeSpan.TicksPerSecond - 1).ToUnixTimeSeconds()))]);
     }
     public Task NewLife(Tx t, long life) => t.Do("update communities.community set news = @first", new { first = life << 32 });
 
     // ---- the list: made ready every few seconds, asked for from memory (COMM-6)
-    volatile byte[] list = JsonSerializer.SerializeToUtf8Bytes(new ServersAnswer(DateTimeOffset.MinValue, []), Json.Default.ServersAnswer);
-    public byte[] List => list;
+    volatile string? list;
+    public string List => list ?? throw new Refuse(Refusals.TryAgain, 503) { RetryAfter = 2 };
     public async Task MakeList(Tx t)
     {
-        var rows = await t.Many<ServerRow>("""
-            select c.id::text as community, c.name, a.address, a.port, a.players, a.places, a.version from communities.alive a join communities.community c on c.id = a.community
+        var rows = await t.Many<(string Id, string Name, string Key, string Addresses, int Players, int Places, string Version)>("""
+            select c.id::text, c.name, c.open_key, array_to_string(a.addresses, ' '), a.players, a.places, a.version from communities.alive a join communities.community c on c.id = a.community
             left join door.account o on o."Id" = c.owner where a.at > @from and not c.closed and coalesce(o."ShutUntil" <= @Now, true)
               and not exists (select from door.buyer b join door.shut_by s on s.hash = b.hash where b.account = c.owner and s.until > @Now) order by a.players desc, c.id
             """, new { from = clock.GetUtcNow() - Silent, t.Now });
-        list = JsonSerializer.SerializeToUtf8Bytes(new ServersAnswer(t.Now, rows.ToArray()), Json.Default.ServersAnswer);
+        list = signers.Sign(Kinds.Cities, JsonSerializer.SerializeToUtf8Bytes(new CitiesBody(set.World, t.Now.ToUnixTimeMilliseconds(), t.Now.ToUnixTimeSeconds(), [.. rows.Select(r => new CityRow(r.Id, r.Name, r.Key, r.Addresses.Split(' '), r.Players, r.Places, r.Version))]), Json.Default.CitiesBody));
     }
 }

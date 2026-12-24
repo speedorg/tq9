@@ -12,7 +12,7 @@ Class dangerous. **Not here:** backups themselves (hosting).
 | Line | What must be true | Paper | Test |
 |---|---|---|---|
 | SHELL-1 | Yes is said after the commit, never before. What was answered survives a kill at any moment | `door.qnt` | `Kill1.*` to `Kill4.*` (25 kills each) |
-| SHELL-2 | Ban, end of a ban, deletion, closed community, changed server key and withdrawn pass key are written to the **journal** too: a file at another place that only grows. The row for it is part of the transaction, the file follows. The asker hears "done" only when the file has it; until then `journal-away`: the act counts, but a restore could still forget it | `restore.qnt`, fault `yesBeforeJournal` | `Journal.*` |
+| SHELL-2 | Ban, end of a ban, deletion, closed community and changed server key are written to the **journal** too: a file at another place that only grows. The row for it is part of the transaction, the file follows. The asker hears "done" only when the file has it; until then `journal-away`: the act counts, but a restore could still forget it | `restore.qnt`, fault `yesBeforeJournal` | `Journal.*` |
 | SHELL-3 | The journal holds only our numbers and keyed hashes, never a name or a store number of a person. The name of a community is in it: it stands in the public list anyway | | `Journal.NoStoreNumber` |
 | SHELL-4 | The program opens only when database and journal fit: no journal line the database does not know, no written row that is gone from the file, no beat in the file that is newer than the database's. It looks at the start and every second, and every request asks in its own transaction whether this is still the database that was looked at (its number, and when its PostgreSQL started). A journal with a line nobody can read is `journal-damaged`: shut until a person opens. A folder that is away for a moment is no lost journal. The two are first made by hand, once (`vo start` does it for the test place): no file = **shut** | `restore.qnt`, faults `opensAnyway`, `trustsEmptyFile` | `Restore.WholeStory`, `RestoreQuiet.ActsThatCommittedInTheOtherOrder`, `RestoreJournal.*`, `RestoreOld.OldCopyUnderARunningRequest`, `RestoreOld.JournalFolderAwayForAMoment` |
 | SHELL-5 | Opening after a restore, in this order: write "life k" to the journal, k one higher than any there; then in one transaction take k, replay the journal, end all sessions; then open. Twice, or the same copy again, does no harm. If the journal itself is short or damaged, a person must say so by name; then k comes from the clock, because nobody knows how many lives there were. Pass keys made since the copy are found again in the key folder | `restore.qnt`, faults `forgetsToReplay`, `sameLife`, `lifeFromCopy`, `keepsSessions` | `Restore.*`, `RestoreOld.*` |
@@ -55,9 +55,9 @@ Class normal.
 | COMM-2 | The same request number twice makes one community. The second answer says so and shows no key; who lost it asks for a new one | | `Communities.SameRequest` |
 | COMM-3 | Only the owner changes the key or closes it. The old key is dead at once, also for a question that is on its way. A change carries a request number: asked twice, it makes one key, and only the first answer shows it | `rights.als` | `Rights.CellByCell`, `Communities.NewKey*` |
 | COMM-4 | A server reports every 30 seconds or as we tell it; 90 seconds silent and it leaves the list. Signs of life lie in one table without log that both copies of the program read; the lasting tables are never written | | `Later.SilentServerLeavesTheList` |
-| COMM-5 | The address in the list is the one the report came from, only the port is told. So nobody can point players at a stranger's machine | | `Communities.AddressIsTheirs` |
-| COMM-6 | The list is made ready every 5 seconds; asking for it costs the database nothing | | `Crash.DatabaseAway` |
-| COMM-7 | **News** for a community (banned, ban over, gone) carry a number that only rises. "Everything after N" never skips one, also when two are written at once: the community's row is held from taking the number to the commit | `pass.qnt` NothingSkipped, fault `sequence` | `News.*`, `Pass.LateNews` |
+| COMM-5 | Addresses in the list have their kind in front: `ip:203.0.113.7:7777`, `ip:[2001:db8::1]:7777`. The network address is the one the report came from, only the port is told, so nobody can point players at a stranger's machine that way. An address at a relay (kinds in the setting `Relays`) is what the server says; there KEY-5 protects. A kind a program does not know it leaves alone | | `Communities.AddressIsTheirs`, `Pass.AddressesHaveAKind` |
+| COMM-6 | The list is made ready every 5 seconds; asking for it costs the database nothing. It is one signed text, for everybody the same; until the first one is made: `try-again` | | `Crash.DatabaseAway` |
+| COMM-7 | **News** for a community (banned, ban over, gone) carry a number that only rises. "Everything after N" never skips one, also when two are written at once: the community's row is held from taking the number to the commit. Numbers jump after a restore (COMM-8), so the signed text itself says after which number it begins, and a server that has not read so far does not take it (`orders-missing`) | `pass.qnt` NothingSkipped, faults `sequence`, `skipsAHole` | `News.*`, `Pass.LateNews`, `Pass.NothingMissing` |
 | COMM-10 | News leave us only when their journal line is written, and never past one that is not. Else a restore gives the same number to other news, and the server never asks for it again (found by the model) | `restore.qnt` NewsGoOn, fault `newsBeforeJournal` | `Journal.AwaySaysSoAndNewsWait` |
 | COMM-8 | After a restore the next news number is higher than any ever given | `restore.qnt`, faults `sameLife`, `lifeFromCopy` | `Restore.WholeStory` |
 | COMM-11 | A new community is in the journal with its owner. A restore from an older copy brings it back under the same number and key, and its owner gets his number back when he logs in | | `TripsAlone.StormWithRestore` |
@@ -71,13 +71,24 @@ Class dangerous. **For the player:** he joins for 72 hours although our backend 
 | PASS-1 | Each community knows a person by another number, fully random, for ever the same one there. The server never sees the account number or the store number | `rights.als` NoLink | `Pass.TwoCommunities`, `Pass.TwoHundredAtOnce` |
 | PASS-2 | A pass names one community, one person number, one key of the player, start and end (72 hours). For another community it is worthless: `pass-other-server` | `pass.qnt`, fault `anyServer` | `Pass.*` |
 | PASS-3 | The server checks it with no network: only ES256, never what the pass itself says; unknown or withdrawn key is no | | `Pass.Oracle` |
-| PASS-4 | The player proves that he holds his key by signing a fresh random number of the server. A copied pass is worthless. He may show his own as often as he likes for 72 hours | `pass.qnt` OnlyTheHolder, fault `noProof` | `Pass.CopiedPass` |
+| PASS-4 | The player proves that he holds his key by signing a fresh random number of the server **together with the key of the city he sees**: a false city cannot use his proof at the real one. A copied pass is worthless. He may show his own as often as he likes for 72 hours | `pass.qnt` OnlyTheHolder, faults `noProof`, `noCityKey` | `Pass.CopiedPass`, `Pass.FalseCityPassesOn` |
 | PASS-5 | The player's key is made for this community alone, so two owners cannot match people by it. One key for two communities is refused: `key-used-elsewhere`; also a key he has changed since | `rights.als` NoLink, fault | `Pass.KeyPerCommunity`, `Pass.NewKeyKeepsTheNumber` |
 | PASS-6 | Whoever is banned or gone gets no pass, and every community that ever gave him a number hears of it, also when pass and ban come at the same moment | `pass.qnt` EverybodyHears, fault `noLock` | `Bans.PassDuringBan` |
 | PASS-7 | A server that reads the news refuses him from then on; one that is cut off can be wrong for 72 hours at most. The news of a ban carries its end, and the server lifts it itself; "ban over" is only sent when staff lift it early | `pass.qnt` AtMost72 | `Bans.OldPass`, `Later.BanEndsByItself` |
 | PASS-8 | A server's clock set back does not make old passes good: the latest time it ever knew, moved on by the time its program runs and saved, counts as the least. A clock that ran ahead is put right by the next news, and once we told the time no clock far ahead of it is believed. **Limit:** machine off, clock wrong and no contact with us, all three, is not caught | `pass.qnt`, fault `believesClock` | `Pass.Clock*` |
 | PASS-10 | A pass names our life (the number of our restores). A server that has heard of a newer life wants a fresh pass: `pass-renew`. Else a player whose number we forgot in the restore could never be reached by a ban | `pass.qnt` EverybodyHears, fault `oldLife` | `Restore.WholeStory` |
-| PASS-9 | Two pass keys are valid at once; a new one works without a restart of anything. The list of keys, withdrawn ones marked, comes with every answer to `news`; a withdrawn one is dead as soon as the server hears of it. An older or empty list never takes the place of a newer one | | `Keys.*`, `Pass.LateKeys` |
+| PASS-9 | Two pass keys are valid at once; a new one works without a restart of anything. The signed list of keys comes with every answer to `news`; a withdrawn one is dead as soon as the server hears of it, see KEY-3 | | `Keys.*`, `Pass.LateKeys` |
+
+### KEYS: what we have signed
+Class dangerous. **For the player:** nobody but us can say who is banned, which cities there are and what key they have; not even who has broken into one of our programs, once we withdraw its keys.
+
+| Line | What must be true | Paper | Test |
+|---|---|---|---|
+| KEY-1 | Every text we sign has one form (JWS, ES256 only; kind in the head; our name, receiver, number, time in the body). Each kind has keys of its own: the key for orders cannot sign a pass or a list. No name may stand in a text twice. Checked in one order, and the first that fits is said: `too-large`, `broken-text`, `unknown-kind`, `wrong-key`, `other-city`, `not-newer`. A field nobody knows changes nothing | faults `anyKind`, `doubleNames`, `othersText` | `Signs.*`, also with the examples of the other side |
+| KEY-2 | Which keys count says only a list signed by one of our two roots. The open roots stand in the program of the city and the player; the secret ones never lie on the server, and our program never sees them. An older list never takes the place of a newer one | faults `anyKeyMakesLists`, `olderListWins` | `Signs.OnlyARootSaysWhichKeysCount`, `Pass.LateKeys` |
+| KEY-3 | A withdrawn key stays withdrawn for ever, also when a later list leaves it out, over a restart, and when we hear of it from an older list | faults `withdrawnComesBack`, `olderListSaysNothing` | `Signs.OnlyARoot*`, `Pass.LateNews` |
+| KEY-4 | We sign with the first key of the list that is not withdrawn and whose other half lies with us and fits. A list that is broken or not from a root changes nothing. No key for a kind: we are not ready, and say `try-again` | faults `signsWithADeadKey`, `keyNotCompared` | `Keys.NewAndWithdrawn` |
+| KEY-5 | Each city has a key pair of its own; the secret half never leaves its machine. The open one is told at `register`, stands in the signed list of cities and in the answer to `pass`. Whoever answers under another one is not this city. The owner can change it together with the secret (`new-key`); the restore knows it | | `Pass.FalseCityPassesOn`, `Pass.NewOpenKey`, `Restore.WholeStory` |
 
 ### BANS and DELETION
 Class dangerous.
@@ -155,7 +166,7 @@ Class dangerous. Part of the door (`src/Door/Travel`). We are the *centre*: we a
 
 Everything is `POST` with JSON under `/v1/`. Two exceptions: what only reads is `GET` (`servers`, `keys`, `well`, `news`), and `token` is a form in the usual OAuth language (grant types `urn:game:ticket`, `urn:game:test`, `refresh_token`), because OpenIddict speaks it. Words are only added. Numbers and ids are text. Each may be sent twice.
 
-| Request | Who may | Refusals besides `bad-request`, `slow-down`, `try-again`, `shut`, `too-old` |
+| Request | Who may | Refusals besides `bad-request`, `slow-down`, `try-again`, `shut`, `other-words` (update the program; nothing is decided) |
 |---|---|---|
 | `challenge` | anybody | |
 | `token` (Store ticket, test login, refresh) | anybody | `ticket-bad`, `ticket-old`, `ticket-used`, `wrong-game`, `banned`, `session-over` |
@@ -165,8 +176,8 @@ Everything is `POST` with JSON under `/v1/`. Two exceptions: what only reads is 
 | `purse/buy` | player | `sales-shut`, `price-changed`, `no-such-ware`, `purse-full`, `too-many`, `shop-away`, `journal-away` |
 | `purse/finish`, `purse/give-back` | player | `no-such-order`, `not-paid`, `frozen`, `too-late`, `shop-away`, `journal-away` |
 | `purse/spend` | player | `price-changed`, `no-such-ware`, `not-enough`, `journal-away` |
-| `communities/register` | player | `too-many`, `bad-name`, `journal-away` |
-| `communities/new-key` (with a request number), `communities/close` | the owner | `not-yours`, `journal-away` |
+| `communities/register` | player | `too-many`, `bad-name`, `bad-key`, `journal-away` |
+| `communities/new-key` (with a request number), `communities/close` | the owner | `not-yours`, `bad-key`, `journal-away` |
 | `pass` | player | `no-such-community`, `key-used-elsewhere`, `bad-key` |
 | `alive` | server | `bad-key` |
 | `news?after=N` | server | `bad-key` |
@@ -174,12 +185,12 @@ Everything is `POST` with JSON under `/v1/`. Two exceptions: what only reads is 
 | `trips/home`, `trips/where` | player | `session-over`, `banned`, `trips-shut`, `journal-away` |
 | `staff/trips/open` | staff port with staff key | `too-early`, `journal-away` |
 | `servers`, `keys`, `well` | anybody | |
-| `staff/ban`, `staff/unban`, `staff/delete`, `staff/withdraw-key` | staff port with staff key | `no-such-account`, `journal-away` |
+| `staff/ban`, `staff/unban`, `staff/delete` | staff port with staff key | `no-such-account`, `journal-away` |
 | at the till: `staff/till`, `staff/till/gift`, `staff/till/give-back`, `staff/till/release`, `staff/till/let`, `staff/till/sales` | staff port of the till with its own staff key | `no-such-order`, `purse-full`, `frozen`, `amount-changed`, `shop-away`, `journal-away` |
 
 A banned player cannot delete himself (`banned`); he writes to us and staff do it.
 
-**Checked by the server itself, without us:** `pass-bad`, `pass-old`, `pass-early`, `pass-other-server`, `pass-key-unknown`, `pass-key-withdrawn`, `pass-not-holder`, `pass-renew`, `banned`, `gone`.
+**Checked by the server itself, without us:** `pass-bad`, `pass-old`, `pass-early`, `pass-other-server`, `pass-key-unknown`, `pass-key-withdrawn`, `pass-not-holder`, `pass-renew`, `banned`, `gone`. By whoever opens a signed text: `too-large`, `broken-text`, `unknown-kind`, `wrong-key`, `other-city`, `not-newer`, `orders-missing`. `too-old` is kept for a call older than we keep answers: final, never "update".
 
 **Locks, always in this order:** account, then communities by number, then travellers. Two acts can wait for each other, never for ever.
 
@@ -199,8 +210,8 @@ A banned player cannot delete himself (`banned`); he writes to us and staff do i
 
 | Attack | Answer |
 |---|---|
-| **S**poofing: ticket of another game, copied ticket, copied pass, false server | DOOR-2, PASS-2, 4, COMM-3 |
-| **T**ampering: changed pass, "alg none", another key | PASS-3 |
+| **S**poofing: ticket of another game, copied ticket, copied pass, false server | DOOR-2, PASS-2, 4, COMM-3, KEY-5 |
+| **T**ampering: changed pass, "alg none", another key, a list of ours that is not from us | PASS-3, KEY-1, 2 |
 | **R**epudiation: "I never banned him" | BAN-2, SHELL-2 |
 | **I**nformation: two owners compare lists; stolen database; tokens in traces | PASS-1, 5, DOOR-8, SHELL-11 |
 | **D**enial: flood at the login, 200 communities, a list that costs | cheap checks first, COMM-1, 6, limits per address |
@@ -220,7 +231,7 @@ A banned player cannot delete himself (`banned`); he writes to us and staff do i
 | two owners lay their lists side by side | same player | different numbers, different keys |
 
 ## 7. Smallest version and what stays out
-Built: all lines above. **Not built:** the real store ticket (the stand-in has the same form), staff logins, handing a community over, asking a server whether it answers, a root key that signs the pass keys, provisional numbers adopted after an outage, a second place for the journal (**now a folder on the same machine: whoever loses the machine loses the bans since the last copy**; must move before the first real player), export of one's data.
+Built: all lines above. **Not built:** the real store ticket (the stand-in has the same form), staff logins, handing a community over, asking a server whether it answers, provisional numbers adopted after an outage, a second place for the journal (**now a folder on the same machine: whoever loses the machine loses the bans since the last copy**; must move before the first real player), export of one's data.
 
 ## 8. Assumed, not decided
 15 minutes, 30 days, 60 seconds, 5 minutes, 72 hours (given), 30 and 90 seconds, 3 communities, list every 5 seconds, 5 minutes of clock difference.

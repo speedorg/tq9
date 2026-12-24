@@ -4,7 +4,7 @@ using System.Security.Cryptography;
 namespace Online.Contract
 {
     /// <summary>What a city keeps on its disk about us, so that it can go on alone after a restart.</summary>
-    public sealed record GateMemory(string World, string Community, string After, long Life, DateTimeOffset Floor, PassKey[] Keys,
+    public sealed record GateMemory(string World, string Community, string After, long Life, DateTimeOffset Floor, KeysMemory Keys,
         Dictionary<string, DateTimeOffset?> Banned, List<string> Gone, DateTimeOffset Heard = default);
 
     /// <summary>The door of a city: decides without a network who comes in (PASS-2 to 10). One thread at a time.</summary>
@@ -14,18 +14,22 @@ namespace Online.Contract
         const int MostOpenChallenges = 1000;
         readonly TimeProvider pc;
         readonly Dictionary<string, DateTimeOffset> open = new Dictionary<string, DateTimeOffset>();
-        readonly Dictionary<string, ECDsa> keys = new Dictionary<string, ECDsa>();
         readonly HashSet<string> gone;
+        readonly KeyBook keys;
+        readonly string openKey;
         GateMemory m;
         long floorAt, saidAt;
         DateTimeOffset? said;                                      // the backend's own time, heard while this program runs
 
-        public CityGate(GateMemory memory, TimeProvider clock)
+        /// <param name="openKey">The city's own open key, as its players see it.</param>
+        /// <param name="roots">Our two root keys, as they stand in the program.</param>
+        public CityGate(GateMemory memory, TimeProvider clock, string openKey, IReadOnlyList<string> roots)
         {
-            m = memory with { Banned = new Dictionary<string, DateTimeOffset?>(memory.Banned) }; pc = clock; floorAt = pc.GetTimestamp(); gone = new HashSet<string>(memory.Gone); Load();
+            this.openKey = openKey; keys = new KeyBook(memory.World, roots, memory.Keys);
+            m = memory with { Banned = new Dictionary<string, DateTimeOffset?>(memory.Banned) }; pc = clock; floorAt = pc.GetTimestamp(); gone = new HashSet<string>(memory.Gone);
         }
         public static GateMemory Fresh(string world, string community) =>
-            new GateMemory(world, community, "0", 0, DateTimeOffset.MinValue, Array.Empty<PassKey>(), new Dictionary<string, DateTimeOffset?>(), new List<string>());
+            new GateMemory(world, community, "0", 0, DateTimeOffset.MinValue, KeysMemory.None, new Dictionary<string, DateTimeOffset?>(), new List<string>());
 
         /// <summary>Never earlier than anything known before; between two looks the running time of the program counts (PASS-8).</summary>
         public DateTimeOffset Now()
@@ -39,43 +43,38 @@ namespace Online.Contract
             m = m with { Floor = now }; floorAt = pc.GetTimestamp();
             return now;
         }
-        public GateMemory Memory() { Now(); return m with { Gone = gone.ToList(), Banned = new Dictionary<string, DateTimeOffset?>(m.Banned) }; }
+        public GateMemory Memory() { Now(); return m with { Keys = keys.Memory(), Gone = gone.ToList(), Banned = new Dictionary<string, DateTimeOffset?>(m.Banned) }; }
         public string After => m.After;
 
-        /// <summary>Takes over an answer to "everything after N". The same one twice changes nothing, and neither does an older one that arrives late.</summary>
-        public void Take(NewsAnswer a)
+        /// <summary>Takes over an answer to "everything after N". The same one twice changes nothing, and neither does an older one that arrives late. null = taken over; else why not, and then nothing in it counts but the list of keys.</summary>
+        public string? Take(NewsAnswer a)
         {
             Now();
-            if (a.Now > m.Floor) { m = m with { Floor = a.Now }; floorAt = pc.GetTimestamp(); }
-            var read = long.Parse(m.After);
-            // once withdrawn, for ever withdrawn; that counts in an old answer too
-            var dead = m.Keys.Concat(a.Keys).Where(k => k.Withdrawn).GroupBy(k => k.Kid).Select(g => g.First()).ToArray();
-            PassKey[] Without(IEnumerable<PassKey> all) => all.Where(k => !dead.Any(d => d.Kid == k.Kid)).Concat(dead).ToArray();
-            var late = long.Parse(a.Next) < read || a.Life < m.Life || long.Parse(a.Next) == read && a.Now < m.Heard;
-            if (late) { m = m with { Keys = Without(m.Keys), Life = Math.Max(a.Life, m.Life) }; Load(); return; }
+            keys.Take(a.Keys);                                     // an older list, or a broken one, leaves the one we have
+            var o = keys.Open(a.Orders, Kinds.Orders, Json.Default.OrdersBody, m.Community, out var why);
+            if (o == null) return why;
+            if (o.Orders == null || o.Orders.Any(i => i?.Who == null || i.Until <= 0)) return Refusals.BrokenText;
+            var now = DateTimeOffset.FromUnixTimeMilliseconds(o.Now); var read = long.Parse(m.After);
+            if (now > m.Floor) { m = m with { Floor = now }; floorAt = pc.GetTimestamp(); }
+            if (o.Next < read || o.Life < m.Life || o.Next == read && now < m.Heard) { m = m with { Life = Math.Max(o.Life, m.Life) }; return Refusals.NotNewer; }
+            if (o.After > read) return Refusals.OrdersMissing;
             // the newest word of the backend also puts right a clock that had run ahead
             // (not the same answer once more: its time is long past)
-            if (long.Parse(a.Next) > read || a.Now > m.Heard) 
+            if (o.Next > read || now > m.Heard)
             {
                 // it may have been long on its way: never earlier than what we were told before and the time since
-                var right = said is { } s && s + pc.GetElapsedTime(saidAt) is var ran && ran > a.Now ? ran : a.Now;
-                said = right; saidAt = floorAt = pc.GetTimestamp(); m = m with { Floor = right, Heard = a.Now };
+                var right = said is { } s && s + pc.GetElapsedTime(saidAt) is var ran && ran > now ? ran : now;
+                said = right; saidAt = floorAt = pc.GetTimestamp(); m = m with { Floor = right, Heard = now };
             }
-            foreach (var i in a.Items.Where(i => long.Parse(i.N) > read))
+            foreach (var i in o.Orders.Where(i => i.N > read))
                 switch (i.Kind)
                 {
-                    case NewsKinds.Banned: m.Banned[i.Person] = i.Until; break;
-                    case NewsKinds.Unbanned: m.Banned.Remove(i.Person); break;
-                    case NewsKinds.Gone: m.Banned.Remove(i.Person); gone.Add(i.Person); break;
+                    case NewsKinds.Banned: m.Banned[i.Who] = i.Until is { } end ? DateTimeOffset.FromUnixTimeSeconds(end) : (DateTimeOffset?)null; break;
+                    case NewsKinds.Unbanned: m.Banned.Remove(i.Who); break;
+                    case NewsKinds.Gone: m.Banned.Remove(i.Who); gone.Add(i.Who); break;
                 }
-            m = m with { After = a.Next, Life = Math.Max(a.Life, m.Life), Keys = Without(a.Keys.Length > 0 ? a.Keys : m.Keys) };
-            Load();
-        }
-        void Load()
-        {
-            foreach (var k in keys.Values) k.Dispose();
-            keys.Clear();
-            foreach (var k in m.Keys) if (!k.Withdrawn && Paper.PublicKey(k.Public) is { } e) keys[k.Kid] = e;
+            m = m with { After = o.Next.ToString(), Life = Math.Max(o.Life, m.Life) };
+            return null;
         }
 
         /// <summary>For one who connects. The caller limits how many one address may ask for; here only the memory is limited.</summary>
@@ -94,8 +93,8 @@ namespace Online.Contract
             person = null;
             var now = Now();
             var asked = open.Remove(challenge, out var until) && until >= now;      // each number counts once, also when the rest is wrong
-            var withdrawn = false;
-            var body = Paper.Read(pass, kid => { withdrawn = m.Keys.Any(k => k.Kid == kid && k.Withdrawn); return keys.TryGetValue(kid, out var k) ? k : null; }, out var why);
+            var withdrawn = false; ECDsa? ours = null;
+            var body = Paper.Read(pass, kid => { withdrawn = keys.Withdrawn(kid); return ours = keys.Of(Kinds.Pass, kid) is { } k ? Paper.PublicKey(k) : null; }, out var why); ours?.Dispose();
             if (body == null) return withdrawn ? Refusals.PassKeyWithdrawn : why;
             if (body.World != m.World) return Refusals.PassBad;
             if (body.Community != m.Community) return Refusals.PassOtherServer;
@@ -104,7 +103,7 @@ namespace Online.Contract
             if (body.Life < m.Life) return Refusals.PassRenew;
             using var player = Paper.PublicKey(body.PlayerKey);
             var sig = Paper.Bytes(proof);
-            if (!asked || player == null || sig == null || !player.VerifyData(Paper.Proof(m.Community, challenge), sig, HashAlgorithmName.SHA256)) return Refusals.PassNotHolder;
+            if (!asked || player == null || sig == null || !player.VerifyData(Paper.Proof(m.Community, challenge, openKey), sig, HashAlgorithmName.SHA256)) return Refusals.PassNotHolder;
             if (gone.Contains(body.Person)) return Refusals.Gone;
             if (m.Banned.TryGetValue(body.Person, out var end) && (end == null || end > now)) return Refusals.Banned;
             person = body.Person;
