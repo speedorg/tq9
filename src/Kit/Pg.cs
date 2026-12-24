@@ -93,7 +93,7 @@ public static class Pg
             var template = "online_template_" + sum;
             await using var c = new NpgsqlConnection(With(a, "postgres")); await c.OpenAsync();
             await Do("select pg_advisory_lock(7100)");
-            await Do($"do $$ begin create role door login; exception when duplicate_object then null; end $$; alter role door password '{Password("door")}'");
+            foreach (var who in new[] { "door", "till" }) await Do($"do $$ begin create role {who} login; exception when duplicate_object then null; end $$; alter role {who} password '{Password(who)}'");
             if (!(bool)(await Ask($"select exists (select from pg_database where datname = '{template}' and datistemplate)"))!)
             {
                 await Do($"drop database if exists {template} with (force)"); await Do($"create database {template}");

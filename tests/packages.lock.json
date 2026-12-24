@@ -518,12 +518,24 @@
           "OpenIddict.EntityFrameworkCore": "[7.10.1, )"
         }
       },
+      "Online.Keeper": {
+        "type": "Project",
+        "dependencies": {
+          "Online.Shell": "[1.0.0, )"
+        }
+      },
       "Online.Kit": {
         "type": "Project",
         "dependencies": {
           "Online.Door": "[1.0.0, )",
+          "Online.Keeper": "[1.0.0, )",
+          "Online.PretendShop": "[1.0.0, )",
+          "Online.Till": "[1.0.0, )",
           "dbup-postgresql": "[7.0.1, )"
         }
+      },
+      "Online.PretendShop": {
+        "type": "Project"
       },
       "Online.Shell": {
         "type": "Project",
@@ -535,6 +547,13 @@
           "OpenTelemetry.Exporter.OpenTelemetryProtocol": "[1.22.0, )",
           "OpenTelemetry.Extensions.Hosting": "[1.22.0, )",
           "OpenTelemetry.Instrumentation.AspNetCore": "[1.22.0, )"
+        }
+      },
+      "Online.Till": {
+        "type": "Project",
+        "dependencies": {
+          "Online.Contract": "[1.0.0, )",
+          "Online.Shell": "[1.0.0, )"
         }
       },
       "Dapper": {

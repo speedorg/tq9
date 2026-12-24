@@ -1,0 +1,179 @@
+using Npgsql;
+using Online.Contract;
+using Online.Shell;
+using Online.Till;
+using static Online.Shell.Web;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+
+// Till                             serves the door and the staff; nobody else reaches it
+// Till open [--journal-is-lost]    opens after a restore
+TillKeys keys = null!;
+if (Web.Begin<TillSettings>((_, x) =>
+{
+    var k = KeyFile.Read(x.Keys, TillKeys.Names); keys = new(k[0], k[1], k[2]);
+    if (x.Address != "127.0.0.1") throw new InvalidOperationException("the till is only reached from inside: Address stays 127.0.0.1");
+}) is not var (b, set)) return 3;
+b.Common(set, "till", opening: args is ["open", ..]);
+b.Services.AddSingleton(set).AddSingleton(keys).AddSingleton<Books>().AddSingleton<IReplay, Replay>().AddSingleton<Opening>().AddSingleton<Counter>().AddHostedService<Rounds>();
+b.Services.AddSingleton<IShop>(set.Real ? new NoShop() : new PretendShop(set, keys.Shop));
+var app = b.Build();
+if (args is ["open", ..])
+{
+    var said = await app.Services.GetRequiredService<Opening>().Open(args.Contains("--journal-is-lost"));
+    Console.WriteLine(said); return said.StartsWith("open") ? 0 : 4;
+}
+if (set.Port == 0 || set.StaffPort == 0) return Refused("Port or StaffPort is not set");
+app.Use((h, n) => Outer(h, n));
+app.UseRouting();
+Requests.Map(app, set);
+await Serve(app, set);
+return 0;
+
+/// <summary>Who may send what. The door says for whom, and we believe only the door (TILL-13).</summary>
+static class Requests
+{
+    static void Door<TAsk, TAnswer>(this WebApplication app, string path, Func<HttpContext, Guid, TAsk, Task<TAnswer>> act) => app.MapPost(path, async (HttpContext h) =>
+    {
+        Inside(h, h.Of<TillSettings>().Port, "Door", h.Of<TillKeys>().Door);
+        if (!Guid.TryParse(h.Request.Headers[Heads.Account], out var who)) throw new Refuse(Refusals.BadRequest);
+        return Say(await act(h, who, typeof(TAsk) == typeof(Yes) ? (TAsk)(object)new Yes() : await Body<TAsk>(h)));
+    });
+    static void Staff<TAsk, TAnswer>(this WebApplication app, string path, Func<HttpContext, Tx, TAsk, Task<TAnswer>> act) => app.MapPost(path, async (HttpContext h) =>
+    {
+        Inside(h, h.Of<TillSettings>().StaffPort, "Staff", h.Of<TillKeys>().Staff); var ask = await Body<TAsk>(h); return Say(await Safely(h, t => act(h, t, ask)));
+    });
+    static Guid Id(string? s) => Guid.TryParse(s, out var g) ? g : throw new Refuse(Refusals.BadRequest);
+    static long Order(string? s) => long.TryParse(s, out var n) && n > 0 ? n : throw new Refuse(Refusals.NoSuchOrder, 404);
+    static string Short(string? s, int most = 40) => s is { Length: > 0 } && s.Length <= most ? s : throw new Refuse(Refusals.BadRequest);
+    static Refuse Away => new(Refusals.ShopAway, 503) { RetryAfter = 5 };
+
+    public static void Map(WebApplication app, TillSettings set)
+    {
+        app.MapGet("/v1/well", (Gate g) => Say(new WellAnswer(g.Open, g.Life, set.Copy)));
+        app.Door<Yes, WaresAnswer>("/v1/purse/wares", (h, _, _) => Act(h, t => h.Of<Books>().Wares(t)));
+        app.Door<Yes, PurseAnswer>("/v1/purse", (h, who, _) => Safely(h, t => h.Of<Books>().Purse(t, who)));
+        app.Door<BuyAsk, OrderAnswer>("/v1/purse/buy", async (h, who, a) =>
+        {
+            var buyer = Short(h.Request.Headers[Heads.Buyer]); var request = Id(a.Request); var pack = Short(a.Pack);
+            var o = await Safely(h, t => h.Of<Books>().Buy(t, who, request, pack, a.Cents, h.Of<Gate>().Life));       // in the file too, before the shop hears of it
+            if (o.State != "asked") return new(o.Id.ToString(), o.State);
+            try { await h.Of<IShop>().Begin(o.Id, buyer, o.Pack, o.Cents); } catch (ShopAway) { throw Away; }            // he asks again with the same number
+            return new(o.Id.ToString(), o.State);
+        });
+        // he said yes in the window of the shop; now the money is taken
+        app.Door<OrderAsk, OrderAnswer>("/v1/purse/finish", async (h, who, a) =>
+        {
+            var id = Order(a.Order); var state = await Act(h, t => Books.StateOf(t, id, who));
+            if (state is "paid" or "back") return new(a.Order, state);
+            var shop = h.Of<IShop>();
+            try { await shop.Charge(id); } catch (ShopAway) { }        // perhaps it worked: we ask what is true
+            try { await h.Of<Counter>().Look(id); } catch (ShopAway) { throw Away; }
+            return new(a.Order, await Safely(h, t => Books.StateOf(t, id, who)));
+        });
+        app.Door<SpendAsk, SpendAnswer>("/v1/purse/spend", (h, who, a) => { var request = Id(a.Request); var thing = Short(a.Thing); return Safely(h, t => h.Of<Books>().Spend(t, who, request, thing, a.Most)); });
+        app.Door<OrderAsk, OrderAnswer>("/v1/purse/give-back", async (h, who, a) =>
+        {
+            var id = Order(a.Order); await Safely(h, async t => { await h.Of<Books>().Wish(t, id, who, null); return 0; });
+            try { await h.Of<Counter>().Settle(id); } catch (ShopAway) { }        // the wish stands and is carried on without him
+            return new(a.Order, await Safely(h, t => Books.StateOf(t, id, who)));
+        });
+
+        app.Staff<GiftAsk, OrderAnswer>("/staff/till/gift", async (h, t, a) => new(await h.Of<Books>().Gift(t, Id(a.Account), Id(a.Request), a.Coins, Short(a.By), Short(a.Reason, 200), h.Of<Gate>().Life), "given"));
+        app.Staff<StaffOrderAsk, Yes>("/staff/till/give-back", async (h, t, a) => { await h.Of<Books>().Wish(t, Order(a.Order), null, Short(a.By)); return new(); });
+        app.Staff<StaffOrderAsk, Yes>("/staff/till/release", async (h, t, a) => { await h.Of<Books>().Release(t, Order(a.Order), Short(a.By)); return new(); });
+        app.Staff<Yes, Yes>("/staff/till/let", async (h, t, _) => { await h.Of<Books>().Let(t); return new(); });
+        app.Staff<SalesAsk, Yes>("/staff/till/sales", async (h, t, a) => { Short(a.By); await t.Do("update till.sales set until = null, checked = null, why = case when @Open then 'opened' else 'staff' end", new { a.Open }); return new(); });
+        app.Staff<Yes, TillAnswer>("/staff/till", (h, t, _) => Books.State(t));
+        if (!set.Real) app.MapPost("/staff/clock", (HttpContext h, int seconds) => { Inside(h, set.StaffPort, "Staff", h.Of<TillKeys>().Staff); ((Clock)h.Of<TimeProvider>()).Move(TimeSpan.FromSeconds(seconds)); return Say(new Yes()); });
+    }
+}
+
+/// <summary>Asks the shop and writes down what it says. Never holds a connection of the database while the shop thinks.</summary>
+public sealed class Counter(Work work, Gate gate, IShop shop, Books books)
+{
+    Task<T> In<T>(Func<Tx, Task<T>> act, CancellationToken stop = default) => work.In(async t => { await gate.Same(t); return await act(t); }, stop: stop);
+    public async Task Look(long id) { var said = await shop.Ask(id); await Hear(said); }
+    public Task Hear(ShopOrder said) => In(async t => { await books.Hear(t, said); return 0; });
+
+    /// <summary>TILL-7: carries out a wish. The call goes out only when the wish is in the journal; silence means the same call again, later.</summary>
+    public async Task Settle(long id)
+    {
+        if (!await In(t => t.One<bool>("select exists (select from till.lot where id = @id and hold = 'wish')", new { id })) || !await gate.Push()) { await Look(id); return; }
+        var taken = await shop.PayBack(id); var said = await shop.Ask(id);
+        if (!taken && said.State == "charged") await In(async t => { await books.Deny(t, id); return 0; }); else await Hear(said);
+    }
+
+    /// <summary>What is due: orders without an answer and wishes. Taking one moves its next time on, so two copies never do the same, and one that dies loses nothing.</summary>
+    public Task<List<long>> Due(CancellationToken stop) => In(t => t.Many<long>("""
+        update till.orders set asks = asks + 1, ask_at = @Now + make_interval(secs => least(3600, 2 ^ least(asks, 12)))
+        where id in (select id from till.orders where ask_at <= @Now order by ask_at limit 20 for update skip locked) returning id
+        """, new { t.Now }), stop);
+
+    /// <summary>TILL-4: the shop's own report, read again and again with an overlap: it finds what no question of ours finds.</summary>
+    public async Task Report(TimeSpan overlap, CancellationToken stop)
+    {
+        const int page = 500;
+        // read on by the clock of the shop, never by ours: what it told last is where we go on
+        var last = await In(t => t.One<DateTimeOffset>("select coalesce(report_to, @from) from till.sales", new { from = t.Now.AddDays(-30) }), stop);
+        var since = last - overlap; var most = page; var seen = last;
+        for (; !stop.IsCancellationRequested;)
+        {
+            var got = await shop.Report(since, most); foreach (var o in got) { await Hear(o); if (o.At > seen) seen = o.At; }
+            if (got.Length < most) break;
+            if (got[^1].At > since) { since = got[^1].At; most = page; } else most = checked(most * 2);      // a whole page of one moment
+        }
+        await In(t => t.Do("update till.sales set report_to = greatest(report_to, @seen)", new { seen }), stop);
+    }
+
+    /// <summary>TILL-9: the sales are a permission that ends by itself after 36 hours; only books that add up renew it.</summary>
+    public Task<string?> Check(CancellationToken stop) => In(async t =>
+    {
+        await t.Do("set local statement_timeout = '60s'"); var wrong = await Books.Check(t);
+        await t.Do("""
+            update till.sales set checked = @Now, until = case when @wrong::text is null and why is distinct from 'staff' then @until else null end,
+              why = case when why = 'staff' then why when @wrong::text is null then null else 'books: ' || @wrong end
+            """, new { t.Now, wrong, until = t.Now.AddHours(36) });
+        return wrong;
+    }, stop);
+}
+
+/// <summary>What every copy does again and again.</summary>
+sealed class Rounds(Counter counter, Work work, Gate gate, TillSettings set, ILogger<Rounds> log) : BackgroundService
+{
+    protected override Task ExecuteAsync(CancellationToken stop) => Task.WhenAll(Loop("orders", set.RoundMilliseconds, Orders, stop), Loop("report", set.ReportSeconds * 1000, Report, stop), Loop("check", 1000, Check, stop));
+    int reports;
+    async Task Loop(string name, int pause, Func<CancellationToken, Task> act, CancellationToken stop)
+    {
+        while (!stop.IsCancellationRequested)
+        {
+            try { if (gate.Open) await act(stop); }
+            catch (Exception e) when (e is NpgsqlException or TimeoutException or IOException or ShopAway or Refuse) { log.LogWarning("{Name}: {Why}", name, e.Message); }
+            catch (OperationCanceledException) when (stop.IsCancellationRequested) { return; }
+            catch (Exception e) { log.LogError(e, "{Name}", name); }              // our mistake: loud, but the other rounds go on
+            try { await Task.Delay(gate.Open ? pause : 200, stop); } catch (OperationCanceledException) { return; }
+        }
+    }
+    async Task Orders(CancellationToken stop)
+    {
+        for (; ; )
+        {
+            var due = await counter.Due(stop);
+            await Parallel.ForEachAsync(due, new ParallelOptions { MaxDegreeOfParallelism = 5, CancellationToken = stop }, async (id, _) =>
+            {
+                try { await counter.Settle(id); } catch (Exception e) when (e is ShopAway or NpgsqlException or TimeoutException) { log.LogInformation("order {Id}: {Why}", id, e.Message); }
+            });
+            if (due.Count < 20) return;
+        }
+    }
+    Task Report(CancellationToken stop) => counter.Report(reports++ % 60 == 0 ? TimeSpan.FromDays(7) : TimeSpan.FromHours(1), stop);
+    async Task Check(CancellationToken stop)
+    {
+        if (!await work.In(t => t.One<bool>("select checked is null or checked < @before from till.sales", new { before = t.Now.AddSeconds(-set.CheckSeconds) }), stop: stop)) return;
+        if (await counter.Check(stop) is { } wrong) log.LogError("SALES SHUT, the books do not add up: {Wrong}", wrong);
+    }
+}

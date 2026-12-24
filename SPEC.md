@@ -92,6 +92,33 @@ Class dangerous.
 | DEL-4 | Deleting twice says yes twice. Coming back later is a new person with new numbers | | `Deletion.EverywhereAndInNoTable` |
 | DEL-5 | A deleted person stays deleted after a restore | `restore.qnt` DeletedStaysOut | `Restore.WholeStory` |
 
+### TILL: coins for money, things for coins
+Class dangerous. A program of its own with a database user, keys and a journal of its own. Only the door and staff reach it. The shop that takes the money is a stand-in (`src/PretendShop`) with bad days on purpose; it shares no code with our books.
+**For the player:** what he paid for he gets, once, also when the shop, the network or we fall over in between. **Not here:** a real shop, taxes, other currencies, handing coins to somebody else (never), paying coins out (never).
+
+*Lot* = the coins of one order or one gift. *Spending* = a thing taken for coins, with the lots that paid for it.
+
+| Line | What must be true | Paper | Test |
+|---|---|---|---|
+| TILL-1 | One order is credited once, whoever tells us and however often: his own asking, our question, the shop's report. The same request number is the same order | `till.qnt` LotsAreWhole, fault `countsTwice` | `TillBuy.CoinsOnceHoweverOftenHeAsks` |
+| TILL-2 | Our row and the line in the journal stand before the shop hears of an order. So an order that was charged is always known to us, also after a restore | `till.qnt` NobodyPaysForNothing, fault `orderNotLogged` | `TillRestore.JournalAway`, `TillRestore.FromTheJournalAlone` |
+| TILL-3 | What the shop answers to an order to do something counts for nothing: afterwards we ask what is true. No answer means: ask again later, never "it failed" | `till.qnt` (answers may be lost) | `TillTrouble.ShopHasBadDays` |
+| TILL-4 | The shop's report is read again and again, by the shop's clock and with an overlap: it finds what no question of ours finds. An order we do not know, or another sum than ours, credits nothing and goes to staff | | `TillBuy.ShopSaysSomethingElse`, `TillBack.BankTakesItBack` |
+| TILL-5 | "Paid back" is the last word about an order. The rest of the lot goes, every thing it helped to pay ends whole, other lots get back what they had paid towards it. The old request does not take the thing a second time | `till.qnt` NothingForNothing, EndedStays, faults `othersLose`, `keepsTheThing` | `TillBack.UndoesTheWholeSpending`, `TillBack.BankTakesItBack` |
+| TILL-6 | A thing is paid whole or not at all, oldest lot first, once per request, also when 200 requests come at once. He says how much it may cost at most; for money he says the price he saw | `till.qnt` LotsAreWhole | `TillSpend.TwoHundredAtOnceSpendWhatIsThere`, `TillSpend.SameRequestIsOneThing`, `TillBuy.PriceHeSaw` |
+| TILL-7 | Giving back: the lot is frozen and the wish written, here and in the journal; then the shop is called. Silence = the same call later. There is no second road for the money. A "no" of the shop frees the coins, and he cannot ask again | `till.qnt` OnePayBack, FrozenIsFrozen, WishStays, faults `secondRoad`, `spendsFrozen`, `wishNotLogged` | `TillTrouble.WishWaitsForTheShop`, `TillTrouble.ShopSaysNo`, `TillBack.TwentyAskAtOnce` |
+| TILL-8 | The journal holds every order, credit, spending with its lots and how much of each, wish, no and payback. After a restore the books are the same as before, worked out from the copy and the journal alone, and what the shop did meanwhile is asked for | `till.qnt`, faults `yesBeforeLog`, `spendNotLogged`, `backNotLogged`, `opensAtOnce` | `TillRestore.FromTheJournalAlone` |
+| TILL-9 | The books are checked every hour in one question: each lot = what is free + what living things took of it. The sales are open for 36 hours after a clean check and shut by themselves when none comes, or at once when one is not clean | | `TillTrouble.SalesNeedCleanBooks` |
+| TILL-10 | More than 20 paybacks in an hour that nobody here asked for: the rest is frozen until a person looks. A payback in part always goes to a person | | `TillTrouble.FloodOfPaybacks`, `TillBack.PartGoesToAPerson` |
+| TILL-11 | Coins and cents are whole numbers. A sum too large stops the act, in the program and in the database; nothing wraps around, nothing falls below zero. One purse has a limit (50,000 coins, with what is under way) | | `TillTrouble.SumsNeverWrap`, `TillBuy.PurseHasALimit` |
+| TILL-12 | Nobody hears yes before the journal has it. Killed at any moment, what was answered stays true | `till.qnt` PaidStays, ThingStays | `TillRestore.KilledInTheMiddle`, `TillRestore.JournalAway` |
+| TILL-13 | The till believes only the door about who is asking, and only staff may give coins. Its database user sees nothing of the door, the door's nothing of the till. A community's server can do nothing here | `lots.als`, 4 faults | `TillSpend.OnlyDoorAndStaff`, `TillSpend.NobodyElsesOrder`, `TillSpend.Gift` |
+
+Refusals: `sales-shut`, `shop-away`, `price-changed`, `no-such-ware`, `purse-full`, `not-enough`, `no-such-order`, `not-paid`, `frozen`, `too-late`, `has-coins`, `too-many`, `journal-away`.
+
+**Checked on 23 December 2026:** `till` 35,730 states and 11 planted faults, `lots` up to 4 of each and 6 steps and 4 planted faults, all caught. **What the models do not say:** more than two orders and two things, part paybacks, two copies of the program at once.
+**Assumed, not decided:** 14 days to give back, 5 orders under way, 20 paybacks an hour, 36 hours, 50,000 coins.
+
 **Checked on 23 December 2026:** 3 Quint models (TLC, every state) and 1 Alloy model. The right design holds: `door` 1,228,002 states, `pass` 11,926,806, `restore` 2,640,927, `rights` up to 4 of each and 6 steps. 22 + 7 planted faults, all caught. Run: `models/run.sh all`, `models/run-alloy.sh`. **What the models do not say:** more than 2 requests at once in one login, more than 2 cities, more than 3 bans and deletions, anything about OpenIddict's own code or PostgreSQL's.
 
 ## 4. Requests
@@ -111,6 +138,7 @@ Everything is `POST` with JSON under `/v1/`. Two exceptions: what only reads is 
 | `news?after=N` | server | `bad-key` |
 | `servers`, `keys`, `well` | anybody | |
 | `staff/ban`, `staff/unban`, `staff/delete`, `staff/withdraw-key` | staff port with staff key | `no-such-account`, `journal-away` |
+| at the till: `staff/till`, `staff/till/gift`, `staff/till/give-back`, `staff/till/release`, `staff/till/let`, `staff/till/sales` | staff port of the till with its own staff key | `no-such-order`, `purse-full`, `journal-away` |
 
 A banned player cannot delete himself (`banned`); he writes to us and staff do it.
 

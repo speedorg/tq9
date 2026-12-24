@@ -28,9 +28,9 @@ public sealed class Shape(Shared s) : Backend(s)
     }
     [Fact] public void NoClockInRules()
     {
-        foreach (var (file, text) in Source("src/Door").Concat(Source("src/Shell")).Where(f => f.File is not ("src/Shell/Settings.cs" or "src/Shell/Journal.cs"))) Assert.False(Regex.IsMatch(text, @"\b(DateTime|DateTimeOffset)\.(Utc)?Now\b|Guid\.NewGuid|RandomNumberGenerator|TickCount|Stopwatch|new Random|\bnow\(\)|gen_random_uuid(?!\(\)::text)"), file + " asks for time or luck by itself");
+        foreach (var (file, text) in Source("src/Door").Concat(Source("src/Shell")).Concat(Source("src/Till")).Where(f => f.File is not ("src/Shell/Settings.cs" or "src/Shell/Journal.cs"))) Assert.False(Regex.IsMatch(text, @"\b(DateTime|DateTimeOffset)\.(Utc)?Now\b|Guid\.NewGuid|RandomNumberGenerator|TickCount|Stopwatch|new Random|\bnow\(\)|gen_random_uuid(?!\(\)::text)"), file + " asks for time or luck by itself");
     }
-    [Fact] public void NobodyIsCalled() { foreach (var (file, text) in Source("src/Door").Concat(Source("src/Shell"))) Assert.False(Regex.IsMatch(text, @"HttpClient|WebRequest|TcpClient"), file + " speaks to somebody"); }     // DOOR-3
+    [Fact] public void NobodyIsCalled() { foreach (var (file, text) in Source("src/Door").Concat(Source("src/Shell")).Concat(Source("src/Till")).Where(f => f.File is not ("src/Shell/Place.cs" or "src/Door/Front/Purse.cs" or "src/Till/Shop.cs"))) Assert.False(Regex.IsMatch(text, @"HttpClient|WebRequest|TcpClient"), file + " speaks to somebody"); }     // DOOR-3; only the keeper of the journal, the till and the till's shop are spoken to, each in one file
     [Fact] public void LoginTablesFitTheirModel()
     {
         using var m = new Online.Door.Tables(new DbContextOptionsBuilder<Online.Door.Tables>().UseNpgsql("Host=nowhere").Options);

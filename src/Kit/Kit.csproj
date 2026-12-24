@@ -7,6 +7,8 @@
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <ProjectReference Include="../Door/Door.csproj" />
+    <ProjectReference Include="../Till/Till.csproj" />
+    <ProjectReference Include="../PretendShop/PretendShop.csproj" />
     <PackageReference Include="dbup-postgresql" />
     <EmbeddedResource Include="../../db/*.sql" LogicalName="%(Filename)%(Extension)" />
   </ItemGroup>
