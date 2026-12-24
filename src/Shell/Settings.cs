@@ -9,7 +9,7 @@ public class Settings
     public bool Real { get; set; }                           // true = test logins, stand-in tickets and the movable clock do not exist
     public string Copy { get; set; } = "a";
     public string Database { get; set; } = "";
-    public string Journal { get; set; } = "";                // folder of the journal
+    public string Journal { get; set; } = "";                // folder of the journal, or the address of its keeper
     public string Keys { get; set; } = "";                   // folder of the keys
     public string Traces { get; set; } = "";
     public double TraceShare { get; set; } = 1;

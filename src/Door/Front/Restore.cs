@@ -25,6 +25,7 @@ public sealed class Restore(Accounts accounts, Places places, Passes passes, Cas
             case "key": await places.SetKey(t, a.Body.GetProperty("community").GetGuid(), a.Body.GetProperty("hash").GetBytesFromBase64()); break;
             case "close": await places.SetClosed(t, a.Body.GetProperty("community").GetGuid()); break;
             case "withdraw": await passes.SetWithdrawn(t, a.Body.GetProperty("kid").GetString()!); break;
+            case "buyer": await accounts.SetBuyer(t, Of<BuyerEntry>()); break;
             default: throw new InvalidOperationException($"the journal has an act this program does not know: {a.Kind}");
         }
     }

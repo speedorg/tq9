@@ -18,6 +18,7 @@ Class dangerous. **Not here:** backups themselves (hosting).
 | SHELL-5 | Opening after a restore, in this order: write "life k" to the journal, k one higher than any there; then in one transaction take k, replay the journal, end all sessions; then open. Twice, or the same copy again, does no harm. If the journal itself is short or damaged, a person must say so by name; then k comes from the clock, because nobody knows how many lives there were. Pass keys made since the copy are found again in the key folder | `restore.qnt`, faults `forgetsToReplay`, `sameLife`, `lifeFromCopy`, `keepsSessions` | `Restore.*`, `RestoreOld.*` |
 | SHELL-13 | Once a minute both sides are counted on by one (the beat), and both count the acts written, so an old copy is seen even when nobody was banned since. **Limit:** a copy younger than a minute, without any act of SHELL-2 since, passes for the real one: a logout of that minute is undone. While the journal cannot be written the beat stands still, and that minute lasts as long | `restore.qnt`, fault `noBeat` | `RestoreQuiet.QuietDay` |
 | SHELL-14 | A journal row gets its number while the account (or community) is held. Replay goes by number, never by place in the file. The last word about a person is the last word after a restore | `restore.qnt` LastWordCounts, fault `fileOrder` | `Restore.WholeStory` |
+| SHELL-15 | The journals can lie with the keeper, a small program on another machine. It can make a journal, add whole lines and read them out; it has no request that changes or removes one. Each journal has a key of its own: whoever holds the one of the door cannot write into the books of the till. A line that is no line of ours is refused, and one that stands there all the same is a damaged line, not a crash. "The keeper is away" and "its disk is away" never count as "the journal is lost" | | `Keeper.OnlyGrows`, `Keeper.AwayIsNotLost`, `Keeper.RestoreFromTheOtherMachine`, `Keeper.KilledInTheMiddle` |
 | SHELL-6 | A torn or doubled line in the journal harms nobody: each line carries a checksum and its number. A line that nobody can read and that does not stand whole further down is damage, and opening says so (SHELL-5) | | `Journal.TornAndDoubledLines` |
 | SHELL-7 | Time and random numbers are handed in. No rule asks the clock of the PC | | `Shape.NoClockInRules` |
 | SHELL-8 | Two copies of the program run from the first day; nothing lasting lives in memory | | all tests use both copies |
@@ -91,6 +92,7 @@ Class dangerous.
 | DEL-3 | Whoever owns a community closes it first: `owns-community` names them. When staff delete him, his communities are closed with him | | `Deletion.Owner` |
 | DEL-4 | Deleting twice says yes twice. Coming back later is a new person with new numbers | | `Deletion.EverywhereAndInNoTable` |
 | DEL-5 | A deleted person stays deleted after a restore | `restore.qnt` DeletedStaysOut | `Restore.WholeStory` |
+| DEL-6 | Who still has coins, or an order that may be paid already, is asked first (`has-coins`); he has to say that he knows they go with him. While the till is away nobody is deleted by himself | | `TillDoor.CoinsDoNotVanishUnasked`, `TillDoorAlone.TillAway` |
 
 ### TILL: coins for money, things for coins
 Class dangerous. A program of its own with a database user, keys and a journal of its own. Only the door and staff reach it. The shop that takes the money is a stand-in (`src/PretendShop`) with bad days on purpose; it shares no code with our books.
@@ -113,6 +115,7 @@ Class dangerous. A program of its own with a database user, keys and a journal o
 | TILL-11 | Coins and cents are whole numbers. A sum too large stops the act, in the program and in the database; nothing wraps around, nothing falls below zero. One purse has a limit (50,000 coins, with what is under way and with gifts) for what comes in; what comes back to him from a payback is never refused for it. An order given up after a day is not charged any more | | `TillTrouble.SumsNeverWrap`, `TillBuy.PurseHasALimit`, `TillTrouble.OldOrderIsNotCharged`, `TillSpend.Gift` |
 | TILL-12 | Nobody hears yes before the journal has it. Killed at any moment, what was answered stays true | `till.qnt` PaidStays, ThingStays | `TillRestore.KilledInTheMiddle`, `TillRestore.JournalAway` |
 | TILL-13 | The till believes only the door about who is asking, and only staff may give coins. Its database user sees nothing of the door, the door's nothing of the till. A community's server can do nothing here | `lots.als`, 5 faults | `TillSpend.OnlyDoorAndStaff`, `TillSpend.NobodyElsesOrder`, `TillSpend.Gift` |
+| TILL-14 | The player asks the door, the door asks the till in his name. Who pays is written into the journal with the keyed hash of his login first: after a restore that forgets his account he gets the same number, and with it his coins | | `TillDoor.BuysAsHimself`, `TillDoorAlone.PayingKeepsTheNumber`, `TillDoorAlone.TillAway` |
 
 Refusals: `sales-shut`, `shop-away`, `price-changed`, `no-such-ware`, `purse-full`, `not-enough`, `no-such-order`, `not-paid`, `frozen`, `too-late`, `has-coins`, `too-many`, `journal-away`.
 
@@ -131,7 +134,11 @@ Everything is `POST` with JSON under `/v1/`. Two exceptions: what only reads is 
 | `challenge` | anybody | |
 | `token` (Store ticket, test login, refresh) | anybody | `ticket-bad`, `ticket-old`, `ticket-used`, `wrong-game`, `banned`, `session-over` |
 | `me`, `logout`, `logout-all` | player | `session-over`, `banned` |
-| `me/delete` | player | `session-over`, `banned`, `owns-community`, `journal-away` |
+| `me/delete` | player | `session-over`, `banned`, `owns-community`, `has-coins`, `journal-away` |
+| `purse`, `purse/wares` | player | `sales-shut` |
+| `purse/buy` | player | `sales-shut`, `price-changed`, `no-such-ware`, `purse-full`, `too-many`, `shop-away`, `journal-away` |
+| `purse/finish`, `purse/give-back` | player | `no-such-order`, `not-paid`, `frozen`, `too-late`, `shop-away`, `journal-away` |
+| `purse/spend` | player | `price-changed`, `no-such-ware`, `not-enough`, `journal-away` |
 | `communities/register` | player | `too-many`, `bad-name` |
 | `communities/new-key` (with a request number), `communities/close` | the owner | `not-yours`, `journal-away` |
 | `pass` | player | `no-such-community`, `key-used-elsewhere`, `bad-key` |

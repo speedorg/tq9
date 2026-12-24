@@ -39,6 +39,8 @@ public sealed class Tables(DbContextOptions<Tables> o) : IdentityUserContext<Acc
 /// <summary>Who asks: taken from the signed token, never from the request.</summary>
 public sealed record Caller(Guid Account, string Stamp, string Session);
 
+public sealed record BuyerEntry(Guid Account, byte[] Hash);
+
 /// <summary>What the module Door does with accounts. Every other module reaches them only through here.</summary>
 public sealed class Accounts(KeyFolder keys)
 {
@@ -86,14 +88,35 @@ public sealed class Accounts(KeyFolder keys)
         if (await t.One<Guid?>("select now_account from door.login_hash where hash = @hash", new { hash }) is { } now) await Take(t, now);
         return await Login(t, hash);
     }
-    /// <summary>Holds an account for an act of the staff, or, when he deleted himself, whatever his kept number still leads to (DOOR-9). No logins = never heard of him.</summary>
+    /// <summary>Holds an account for an act of the staff, or, when he deleted himself, whatever his kept number still leads to (DOOR-9); also when a restore forgot the account of one who paid (TILL-14). No logins = never heard of him.</summary>
     public async Task<List<byte[]>> Reach(Tx t, Guid account)
     {
         if (await Take(t, account) != null) return await Hashes(t, account);
-        var kept = await t.Many<byte[]>("select hash from door.gone_account where account = @account and kept_until > @Now union select hash from door.shut_by where account = @account and until > @Now", new { account, t.Now });
+        var kept = await t.Many<byte[]>("select hash from door.gone_account where account = @account and kept_until > @Now union select hash from door.shut_by where account = @account and until > @Now union select hash from door.buyer where account = @account", new { account, t.Now });
         foreach (var hash in kept) await Held(t, hash);
         return kept;
     }
+    /// <summary>TILL-14: who pays is written down with his number, so that he gets the same one again if a restore forgets the account. Returns the name the shop knows him by.</summary>
+    public async Task<string> Buyer(Tx t, Guid account)
+    {
+        var logins = await t.Many<(string P, string K)>("""select "LoginProvider", "ProviderKey" from door.login where "UserId" = @account order by "LoginProvider" = 'store' desc, 1, 2""", new { account });
+        foreach (var hash in logins.Select(l => Hash(l.P, l.K)))
+            if (!await t.One<bool>("select exists (select from door.buyer where account = @account and hash = @hash)", new { account, hash })) { var e = new BuyerEntry(account, hash); await t.Journal("buyer", e); await SetBuyer(t, e); }
+        return logins.Count > 0 ? logins[0].K : throw new Refuse(Refusals.SessionOver, 401);
+    }
+    /// <summary>Has he ever paid? Known also when a restore forgot his account.</summary>
+    public Task<bool> Bought(Tx t, Guid account) => t.One<bool>("select exists (select from door.buyer where account = @account)", new { account });
+    /// <summary>An order goes to the till; the account is held. When the till has answered, <see cref="Ordered"/>. Without an answer it may still arrive for a while.</summary>
+    public async Task<Guid> Orders(Tx t, Guid account) { var id = t.Chance.Id(); await t.Do("insert into door.buying (id, account, began) values (@id, @account, clock_timestamp())", new { id, account }); return id; }
+    public Task Ordered(Tx t, Guid id) => t.Do("update door.buying set ended = clock_timestamp() where id = @id", new { id });
+    /// <summary>The clock of the database, the one that all copies share.</summary>
+    public Task<DateTimeOffset?> Clock(Tx t) => t.One<DateTimeOffset?>("select clock_timestamp()");
+    /// <summary>Could the till, asked at this moment, have missed an order of his? (DEL-6)</summary>
+    public Task<bool> Buying(Tx t, Guid account, DateTimeOffset asked) =>
+        t.One<bool>("select exists (select from door.buying where account = @account and (ended >= @asked or ended is null and began > @from))", new { account, asked, from = asked.AddSeconds(-40) });
+    public Task SetBuyer(Tx t, BuyerEntry e) => t.Do("insert into door.buyer (account, hash) values (@Account, @Hash) on conflict do nothing", e);
+    /// <summary>The number this login paid under, if that account is gone since a restore.</summary>
+    public Task<Guid?> Paid(Tx t, byte[] hash) => t.One<Guid?>("""select b.account from door.buyer b where b.hash = @hash and not exists (select from door.account a where a."Id" = b.account) limit 1""", new { hash });
     public async Task Now(Tx t, byte[] hash, Guid account)
     {
         if (await t.Do("update door.login_hash set now_account = @account where hash = @hash", new { hash, account }) != 1) throw new InvalidOperationException("the row of this login is not held");
@@ -142,6 +165,7 @@ public sealed class Accounts(KeyFolder keys)
             if (await Login(t, hash) == account) await t.Do("update door.login_hash set now_account = null where hash = @hash", new { hash });
             await t.Do("insert into door.gone_account (account, hash, kept_until) values (@account, @hash, @keep) on conflict do nothing", new { account, hash, keep });
         }
+        await t.Do("delete from door.buyer where account = @account", new { account }); await t.Do("delete from door.buying where account = @account", new { account });
         await t.Do("""delete from door."OpenIddictTokens" where "Subject" = @s""", new { s = account.ToString() });
         await t.Do("""delete from door."OpenIddictAuthorizations" where "Subject" = @s""", new { s = account.ToString() });
         await t.Do("""delete from door.account where "Id" = @account""", new { account });
@@ -153,6 +177,7 @@ public sealed class Accounts(KeyFolder keys)
         await t.Do("""
             delete from door.login_hash h where now_account is null and not exists (select from door.shut_by b where b.hash = h.hash) and not exists (select from door.gone_account g where g.hash = h.hash)
             """);
+        await t.Do("delete from door.buying where began < @old", new { old = t.Now - TimeSpan.FromHours(1) });
         await t.Do("delete from door.used_challenge where until < @now", new { now = t.Now });
         // a refresh token's row lives as long as the session could, also when it was used: a thief's late try must still be seen (DOOR-5)
         await t.Do("""delete from door."OpenIddictTokens" where "ExpirationDate" < @now""", new { now = t.Now });

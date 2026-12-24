@@ -32,7 +32,7 @@ public static class Web
             if (set.Database == "" || set.Journal == "") throw new InvalidOperationException("Database or Journal is not set");
             if (b.Configuration["Online:Real"] == null) throw new InvalidOperationException("Real is not set: true for the real place, false for a test place");
             if (set.Real && set.World.Contains("test")) throw new InvalidOperationException("the real place must not carry the name of a test place");
-            check(b, set); return (b, set);
+            check(b, set); if (set.Journal.StartsWith("http")) KeyFile.Read(set.Keys, "keeper.key"); return (b, set);
         }
         catch (InvalidOperationException e) { Refused(e.Message); return null; }
     }
@@ -56,7 +56,7 @@ public static class Web
             Options = $"-c statement_timeout={(opening ? 0 : 5000)} -c lock_timeout=3000 -c idle_in_transaction_session_timeout=10000",
         };
         var s = b.Services;
-        s.AddSingleton(set).AddSingleton<Chance>().AddSingleton<TimeProvider, Clock>().AddSingleton(NpgsqlDataSource.Create(line)).AddSingleton<Work>().AddSingleton(new JournalFile(set.Journal));
+        s.AddSingleton(set).AddSingleton<Chance>().AddSingleton<TimeProvider, Clock>().AddSingleton(NpgsqlDataSource.Create(line)).AddSingleton<Work>().AddSingleton(JournalFile.At(set));
         s.AddSingleton<Gate>().AddHostedService(p => p.GetRequiredService<Gate>()).AddRouting();
         if (set.Traces != "")
             s.AddOpenTelemetry().ConfigureResource(r => r.AddService(name, serviceInstanceId: set.Copy)).WithTracing(t =>

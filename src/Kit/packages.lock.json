@@ -395,6 +395,12 @@
           "OpenIddict.EntityFrameworkCore": "[7.10.1, )"
         }
       },
+      "Online.Keeper": {
+        "type": "Project",
+        "dependencies": {
+          "Online.Shell": "[1.0.0, )"
+        }
+      },
       "Online.PretendShop": {
         "type": "Project"
       },

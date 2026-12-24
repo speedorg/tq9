@@ -1,0 +1,66 @@
+using System.Net;
+using System.Text.Json;
+using Online.Contract;
+using Online.Door;
+using Online.Shell;
+using static Online.Shell.Web;
+
+namespace Online.Front;
+
+/// <summary>The way from a player to the till (TILL-13, 14). We look who he is, the till does the rest. Every question may be sent twice,
+/// so a copy of the till that does not answer is left for the other one.</summary>
+public sealed class TillLine : IDisposable
+{
+    readonly HttpClient http = new(new SocketsHttpHandler { ConnectTimeout = TimeSpan.FromSeconds(1), PooledConnectionLifetime = TimeSpan.FromMinutes(2), MaxConnectionsPerServer = 200 }) { Timeout = TimeSpan.FromSeconds(20) };
+    readonly Uri[] all; int turn;
+    public TillLine(DoorSettings set, KeyFolder keys)
+    {
+        all = [.. set.Till.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(a => new Uri(a))];
+        if (all.Length > 0) http.DefaultRequestHeaders.TryAddWithoutValidation("Authorization", "Door " + Convert.ToHexString(KeyFile.Read(keys.Folder, "till.key")[0]));
+    }
+    public bool There => all.Length > 0;
+    public async Task<(int Status, string Text, string? RetryAfter)> Ask(string path, string body, Guid account, string buyer, double seconds = 15)
+    {
+        if (!There) throw new Refuse(Refusals.SalesShut, 503) { RetryAfter = 3600 };
+        var first = Interlocked.Increment(ref turn) & int.MaxValue;
+        for (var i = 0; i < all.Length; i++)
+            try
+            {
+                using var end = new CancellationTokenSource(TimeSpan.FromSeconds(seconds));        // each copy its own: one that hangs does not use up the time of the other
+                using var q = new HttpRequestMessage(HttpMethod.Post, new Uri(all[(first + i) % all.Length], path)) { Content = new StringContent(body, null, "application/json") };
+                q.Headers.Add(Heads.Account, account.ToString()); if (buyer != "") q.Headers.Add(Heads.Buyer, Uri.EscapeDataString(buyer));
+                using var a = await http.SendAsync(q, end.Token); var text = await a.Content.ReadAsStringAsync();
+                if (a.StatusCode == HttpStatusCode.ServiceUnavailable && i + 1 < all.Length && JsonSerializer.Deserialize(text, Json.Default.No)?.Refusal is Refusals.Shut or Refusals.TryAgain) continue;      // it is just starting: the other one may be open
+                return ((int)a.StatusCode, text, a.Headers.RetryAfter?.ToString());
+            }
+            catch (Exception e) when (e is HttpRequestException or TaskCanceledException or JsonException) { }
+        throw new Refuse(Refusals.TryAgain, 503) { RetryAfter = 2 };
+    }
+    /// <summary>Would he lose something? Coins, free or frozen, or an order that may be paid already although nobody told us.</summary>
+    public async Task<bool> Owes(Guid account)
+    {
+        if (!There) return false;
+        var (status, text, _) = await Ask("/v1/purse", "{}", account, "", 5);
+        return status == 200 && JsonSerializer.Deserialize(text, typeof(PurseAnswer), Json.Default) is PurseAnswer p ? p.Coins > 0 || p.Frozen > 0 || p.Orders.Any(o => o.State == "asked") : throw new Refuse(Refusals.TryAgain, 503) { RetryAfter = 2 };
+    }
+    public void Dispose() => http.Dispose();
+}
+
+static class Purse
+{
+    public static void Map(WebApplication app, Func<HttpContext, Task<Caller>> who)
+    {
+        foreach (var (path, buys) in new[] { ("/v1/purse", false), ("/v1/purse/wares", false), ("/v1/purse/buy", true), ("/v1/purse/finish", false), ("/v1/purse/spend", false), ("/v1/purse/give-back", false) })
+            app.MapPost(path, async (HttpContext h) =>
+            {
+                var me = await who(h); using var r = new StreamReader(h.Request.Body); var body = await r.ReadToEndAsync(h.RequestAborted);
+                // the journal first: whoever pays keeps his number, also if a restore forgets his account
+                var (buyer, order) = buys ? await Safely(h, async t => { await h.Of<Accounts>().Hold(t, me); return (await h.Of<Accounts>().Buyer(t, me.Account), await h.Of<Accounts>().Orders(t, me.Account)); })
+                    : await Act(h, async t => { await h.Of<Accounts>().Hold(t, me); return ("", Guid.Empty); });
+                var (status, text, after) = await h.Of<TillLine>().Ask(path, body, me.Account, buyer);
+                if (buys) await Act(h, async t => { await h.Of<Accounts>().Ordered(t, order); return 0; });
+                if (after != null) h.Response.Headers.RetryAfter = after;
+                return Results.Text(text, "application/json", null, status);
+            }).WithMetadata(new May(Who.Player, path));
+    }
+}

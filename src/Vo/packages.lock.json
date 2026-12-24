@@ -702,10 +702,17 @@
           "OpenIddict.EntityFrameworkCore": "[7.10.1, )"
         }
       },
+      "Online.Keeper": {
+        "type": "Project",
+        "dependencies": {
+          "Online.Shell": "[1.0.0, )"
+        }
+      },
       "Online.Kit": {
         "type": "Project",
         "dependencies": {
           "Online.Door": "[1.0.0, )",
+          "Online.Keeper": "[1.0.0, )",
           "Online.PretendShop": "[1.0.0, )",
           "Online.Till": "[1.0.0, )",
           "dbup-postgresql": "[7.0.1, )"

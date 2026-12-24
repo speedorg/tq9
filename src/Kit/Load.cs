@@ -33,8 +33,8 @@ public static class Load
         return new(what, rate, all / clock.Elapsed.TotalSeconds, good, bad.ToDictionary(), P(.5), P(.95), P(.99), s.Length == 0 ? 0 : s[^1]);
     }
 
-    /// <summary>login = number + ticket + tokens (two requests); known = the same with people who exist; refresh; servers; pass; alive.</summary>
-    public static async Task<Result> Of(Client c, string what, double rate, int seconds)
+    /// <summary>login = number + ticket + tokens (two requests); known = the same with people who exist; refresh; servers; pass; alive; purse; spend = a thing for one coin; buy = order, his yes, finish (three requests).</summary>
+    public static async Task<Result> Of(Client c, string what, double rate, int seconds, Shopping? t = null)
     {
         var run = Guid.NewGuid().ToString("N")[..8];
         switch (what)
@@ -58,7 +58,21 @@ public static class Load
                 var p = await People(c, run, 200); var cities = new List<City>(); foreach (var x in p) for (var i = 0; i < 3; i++) cities.Add(await c.NewCity(x, $"City {run} {cities.Count}"));
                 return await Run(what, rate, seconds, async n => (await cities[n % cities.Count].Alive(7777, n % 64)).Refusal);
             }
-            default: throw new ArgumentException("load knows: login known refresh servers me pass alive");
+            case "purse" or "spend" when t != null:
+            {
+                var p = await People(c, run, 500); await Parallel.ForEachAsync(p, new ParallelOptions { MaxDegreeOfParallelism = 16 }, async (x, stop) => _ = (await t.Send<OrderAnswer>("/staff/till/gift", new GiftAsk(Guid.NewGuid().ToString(), x.Account, 40_000, "load", "load"))).Ok);
+                return await Run(what, rate, seconds, async n => what == "purse" ? (await c.As<PurseAnswer>(p[n % 500], "/v1/purse")).Refusal : (await c.As<SpendAnswer>(p[n % 500], "/v1/purse/spend", new SpendAsk(Guid.NewGuid().ToString(), "pin", 1))).Refusal);
+            }
+            case "buy" when t != null:
+            {
+                var p = await People(c, run, 500);
+                return await Run(what, rate, seconds, async n =>
+                {
+                    var a = await c.As<OrderAnswer>(p[n % 500], "/v1/purse/buy", new BuyAsk(Guid.NewGuid().ToString(), "small", 499)); if (a.Value is not { } o) return a.Refusal;
+                    await t.Agree(o.Order); var b = await c.As<OrderAnswer>(p[n % 500], "/v1/purse/finish", new OrderAsk(o.Order)); return b.Refusal ?? (b.Value!.State == "paid" ? null : b.Value.State);
+                });
+            }
+            default: throw new ArgumentException("load knows: login known refresh servers me pass alive purse spend buy");
         }
     }
     static async Task<Person[]> People(Client c, string run, int n)

@@ -4,6 +4,7 @@
   <Project Path="src/Door/Door.csproj" />
   <Project Path="src/Till/Till.csproj" />
   <Project Path="src/PretendShop/PretendShop.csproj" />
+  <Project Path="src/Keeper/Keeper.csproj" />
   <Project Path="src/Kit/Kit.csproj" />
   <Project Path="src/Vo/Vo.csproj" />
   <Project Path="tests/Tests.csproj" />

@@ -66,3 +66,7 @@ grant usage on all sequences in schema till to till;
 create table door.buyer (account uuid not null, hash bytea not null, primary key (account, hash));
 create index buyer_hash on door.buyer (hash);
 grant select, insert, delete on door.buyer to door;
+-- orders on their way to the till. Whoever deletes an account sees here that one began after he had asked the till
+create table door.buying (id uuid primary key, account uuid not null, began timestamptz not null, ended timestamptz);
+create index buying_account on door.buying (account);
+grant select, insert, update, delete on door.buying to door;

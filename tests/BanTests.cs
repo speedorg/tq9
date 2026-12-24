@@ -163,6 +163,7 @@ public sealed class Rights(Shared s) : Backend(s)
             "/v1/challenge" or "/v1/me" or "/v1/logout" or "/v1/logout-all" or "/v1/me/delete" => null,
             "/v1/communities/register" => new RegisterAsk(Guid.NewGuid().ToString(), "City"), "/v1/communities/new-key" => new NewKeyAsk(Guid.NewGuid().ToString(), city.Id), "/v1/communities/close" => new CommunityAsk(city.Id), "/v1/pass" => new PassAsk(city.Id, key),
             "/v1/alive" => new AliveAsk(1, 1, 1, "1"), "/staff/ban" => new BanAsk(Guid.NewGuid().ToString(), victim, "other", null, "t", null), "/staff/unban" => new UnbanAsk(Guid.NewGuid().ToString(), victim, "t"), "/staff/delete" => new StaffAsk(victim, "t"), "/staff/withdraw-key" => new WithdrawAsk("none", "t"),
+            "/v1/purse" or "/v1/purse/wares" or "/v1/purse/buy" or "/v1/purse/finish" or "/v1/purse/spend" or "/v1/purse/give-back" => null,
             _ => throw new InvalidOperationException("Rights does not know " + path),
         };
         var list = (await C.Get<string[]>("/staff/requests")).Ok; Assert.True(list.Length > 20); var cells = 0;

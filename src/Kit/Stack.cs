@@ -17,11 +17,11 @@ public sealed class Stack
     public static readonly string[] Copies = ["a", "b"];
     /// <summary>The two copies of the till, and the pretend shop. They run only where somebody asked for them.</summary>
     public static readonly string[] Tills = ["till-a", "till-b"];
-    static readonly string[] Everything = [.. Copies, .. Tills, "shop"];
-    static string Kind(string copy) => copy.Split('-')[0] is "till" or "shop" ? copy.Split('-')[0] : "door";
+    static readonly string[] Everything = [.. Copies, .. Tills, "shop", "keeper"];
+    static string Kind(string copy) => copy.Split('-')[0] is "till" or "shop" or "keeper" ? copy.Split('-')[0] : "door";
     /// <summary>A process number alone is not enough: after a restart of the PC it belongs to somebody else.</summary>
     sealed record Child(int Id, DateTime Born);
-    sealed record Saved(int[] Ports, Dictionary<string, string> More, Dictionary<string, Child> Pids, double Ahead, bool Till);
+    sealed record Saved(int[] Ports, Dictionary<string, string> More, Dictionary<string, Child> Pids, double Ahead, bool Till, bool Keeper, string? KeeperAt = null);
 
     public string Name { get; }
     public string Folder => Path.Combine(Pg.Run, Name);
@@ -35,16 +35,27 @@ public sealed class Stack
     public string World { get; }
     public string TillKeysFolder => Path.Combine(Folder, "till-keys");
     public string TillJournal => Path.Combine(Folder, "till-journal");
-    public JournalFile TillFile => new(TillJournal);
+    /// <summary>ONLINE_KEEPER=http://address and ONLINE_KEEPER_KEY: a keeper that already runs somewhere else, instead of one of our own.</summary>
+    public static readonly string? Elsewhere = Environment.GetEnvironmentVariable("ONLINE_KEEPER");
+    /// <summary>Its address and what our journals are called there: new for every place, for nobody can remove an old one.</summary>
+    string? KeeperAt { get; init; }
+    public bool Far => KeeperAt != null;
+    string Kept(string what) => Far ? KeeperAt + what : Keeper ? Address("keeper") + "/" + what : Path.Combine(Folder, what);
+    JournalFile FileOf(string what) => Far ? new(new KeeperPlace(Kept(what), Convert.FromHexString(System.IO.File.ReadAllText(Path.Combine(what == "journal" ? Keys : TillKeysFolder, "keeper.key"))))) : new(Path.Combine(Folder, what));
+    string KeeperKeys => Path.Combine(Folder, "keeper-keys");
+    void KeeperKey(string what, string folder) => System.IO.File.WriteAllText(Path.Combine(folder, "keeper.key"), Convert.ToHexString(KeeperPlace.KeyOf(Convert.FromHexString(System.IO.File.ReadAllText(Path.Combine(KeeperKeys, "keeper.key"))), Kept(what).Split('/')[^1])));
+    public JournalFile TillFile => FileOf("till-journal");
     /// <summary>With a till and a pretend shop.</summary>
     public bool Till { get; private init; }
-    string[] Mine => Till ? Everything : Copies;
-    /// <summary>The ports of a, b, till-a, till-b, the shop, then the staff ports of the first four.</summary>
+    /// <summary>The journals are kept by the keeper, as on another machine, not in a folder.</summary>
+    public bool Keeper { get; private init; }
+    string[] Mine => [.. Everything.Where(x => Kind(x) switch { "door" => true, "keeper" => Keeper && !Far, _ => Till })];
+    /// <summary>The ports of a, b, till-a, till-b, the shop and the keeper, then the staff ports of the first four.</summary>
     public int[] Ports { get; private init; } = [];
     /// <summary>Further settings of the program (without "Online__").</summary>
     public Dictionary<string, string> More { get; private init; } = [];
     Dictionary<string, Child> pids = [];
-    public JournalFile File => new(Journal);
+    public JournalFile File => FileOf("journal");
     /// <summary>How far the clocks of the copies were moved; a copy that starts anew is told again.</summary>
     public TimeSpan Ahead { get => ahead; set { ahead = value; lock (pids) if (System.IO.File.Exists(Settings(Name))) Save(); } }
     TimeSpan ahead;
@@ -57,29 +68,31 @@ public sealed class Stack
     {
         if (!System.IO.File.Exists(Settings(name))) return null;
         var s = JsonSerializer.Deserialize<Saved>(System.IO.File.ReadAllText(Settings(name)))!;
-        return new(name) { Ports = s.Ports, More = s.More, Till = s.Till, pids = s.Pids, ahead = TimeSpan.FromSeconds(s.Ahead) };
+        return new(name) { Ports = s.Ports, More = s.More, Till = s.Till, Keeper = s.Keeper, KeeperAt = s.KeeperAt, pids = s.Pids, ahead = TimeSpan.FromSeconds(s.Ahead) };
     }
     /// <summary>What is left of a place whose settings are gone or were never written; only to be removed.</summary>
     public static Stack? Rest(string name) => Find(name) ?? (Directory.Exists(Path.Combine(Pg.Run, name)) ? new(name) : null);
-    void Save() => System.IO.File.WriteAllText(Settings(Name), JsonSerializer.Serialize(new Saved(Ports, More, pids, ahead.TotalSeconds, Till)));
+    void Save() => System.IO.File.WriteAllText(Settings(Name), JsonSerializer.Serialize(new Saved(Ports, More, pids, ahead.TotalSeconds, Till, Keeper, KeeperAt)));
 
     /// <summary>Made by hand, once: database, keys, first pass key, journal; then the gate is opened.</summary>
-    public static async Task<Stack> Make(string name, int port = 0, Dictionary<string, string>? more = null, bool till = false)
+    public static async Task<Stack> Make(string name, int port = 0, Dictionary<string, string>? more = null, bool till = false, bool keeper = false)
     {
         if (Find(name) != null) throw new InvalidOperationException(name + " is there already");
         if (new Stack(name).File.There) throw new InvalidOperationException(name + " has a journal but no settings: vo reset throws all of it away");
-        var s = new Stack(name) { Ports = port == 0 ? Free(9) : [.. Enumerable.Range(port, 9)], More = more ?? [], Till = till };
+        var s = new Stack(name) { Ports = port == 0 ? Free(10) : [.. Enumerable.Range(port, 10)], More = more ?? [], Till = till, Keeper = keeper, KeeperAt = keeper && Elsewhere != null ? $"{Elsewhere}/{name}-{Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(3))}-" : null };
         Directory.CreateDirectory(s.Keys); Directory.CreateDirectory(s.Traces);
         await Pg.Drop(s.Database); await Pg.Create(s.Database);        // what a broken first try left behind
         foreach (var k in KeyFolder.Names) System.IO.File.WriteAllText(Path.Combine(s.Keys, k), Convert.ToHexString(RandomNumberGenerator.GetBytes(32)));
         using (var e = ECDsa.Create(ECCurve.NamedCurves.nistP256)) System.IO.File.WriteAllText(Path.Combine(s.Keys, "token.pem"), e.ExportPkcs8PrivateKeyPem());
         System.IO.File.Delete(Path.Combine(s.Keys, "pass-k1.pem")); await s.NewPassKey("k1");
-        s.File.Create(); System.IO.File.WriteAllText(s.Made, Pg.Steps);
+        Directory.CreateDirectory(s.KeeperKeys); System.IO.File.WriteAllText(Path.Combine(s.KeeperKeys, "keeper.key"), (keeper ? Environment.GetEnvironmentVariable("ONLINE_KEEPER_KEY") : null) ?? Convert.ToHexString(RandomNumberGenerator.GetBytes(32)));
+        s.KeeperKey("journal", s.Keys); s.File.Create(); System.IO.File.WriteAllText(s.Made, Pg.Steps);
         await s.Sql("update shell.gate set open = true, why = null");
         if (till)
         {
-            Directory.CreateDirectory(s.TillKeysFolder); s.TillFile.Create();
+            Directory.CreateDirectory(s.TillKeysFolder); s.KeeperKey("till-journal", s.TillKeysFolder); s.TillFile.Create();
             foreach (var k in TillKeys.Names) System.IO.File.WriteAllText(Path.Combine(s.TillKeysFolder, k), Convert.ToHexString(RandomNumberGenerator.GetBytes(32)));
+            System.IO.File.Copy(Path.Combine(s.TillKeysFolder, "door.key"), Path.Combine(s.Keys, "till.key"));
             await s.Sql("""
                 update till.gate set open = true, why = null;
                 insert into till.pack (sku, coins, cents) values ('small', 500, 499), ('middle', 1200, 999), ('big', 6500, 4999);
@@ -133,7 +146,7 @@ public sealed class Stack
     /// <summary>A copy of the program as it was built, so that building again does not meet a running one.</summary>
     static readonly Lazy<string> Program = new(() =>
     {
-        var from = AppContext.BaseDirectory; var sum = Convert.ToHexStringLower(SHA256.HashData(new[] { "Online.Door.dll", "Online.Shell.dll", "Online.Contract.dll", "Online.Till.dll", "Online.PretendShop.dll" }.SelectMany(f => System.IO.File.ReadAllBytes(Path.Combine(from, f))).ToArray()))[..12];
+        var from = AppContext.BaseDirectory; var sum = Convert.ToHexStringLower(SHA256.HashData(new[] { "Online.Door.dll", "Online.Shell.dll", "Online.Contract.dll", "Online.Till.dll", "Online.PretendShop.dll", "Online.Keeper.dll" }.SelectMany(f => System.IO.File.ReadAllBytes(Path.Combine(from, f))).ToArray()))[..12];
         var all = Path.Combine(Pg.Run, "program"); var to = Path.Combine(all, sum); var dll = Path.Combine(to, "Online.Door.dll");
         if (System.IO.File.Exists(dll)) return dll;
         if (Directory.Exists(all)) foreach (var old in Directory.GetDirectories(all)) try { System.IO.File.Delete(Path.Combine(old, "Online.Door.dll")); Directory.Delete(old, true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }   // still running
@@ -144,7 +157,7 @@ public sealed class Stack
     });
     public string Log(string copy) => Path.Combine(Folder, $"log-{copy}.txt");
     public string Address(string copy) => "http://127.0.0.1:" + Ports[Array.IndexOf(Everything, copy)];
-    public string StaffAddress(string copy) => "http://127.0.0.1:" + Ports[5 + Array.IndexOf(Everything, copy)];
+    public string StaffAddress(string copy) => "http://127.0.0.1:" + Ports[6 + Array.IndexOf(Everything, copy)];
     public string StaffKey => System.IO.File.ReadAllText(Path.Combine(Keys, "staff.key"));
     /// <summary>door, staff or shop.</summary>
     public string TillKey(string which) => System.IO.File.ReadAllText(Path.Combine(TillKeysFolder, which + ".key"));
@@ -152,17 +165,19 @@ public sealed class Stack
     async Task<Process> Launch(string copy, string log, string[] args, bool owner = false)
     {
         var i = Array.IndexOf(Everything, copy); var a = await Pg.Admin(); var kind = Kind(copy);
-        var dll = kind switch { "door" => Program.Value, "till" => Program.Value.Replace("Online.Door.dll", "Online.Till.dll"), _ => Program.Value.Replace("Online.Door.dll", "Online.PretendShop.dll") };
+        var dll = kind switch { "door" => Program.Value, "till" => Program.Value.Replace("Online.Door.dll", "Online.Till.dll"), "keeper" => Program.Value.Replace("Online.Door.dll", "Online.Keeper.dll"), _ => Program.Value.Replace("Online.Door.dll", "Online.PretendShop.dll") };
         if (kind == "shop") args = [Ports[i].ToString(), $"\"{Path.Combine(Folder, "shop.jsonl")}\"", TillKey("shop")];
         // through the shell, so that its lines go to a file and it lives on when we end
+        if (kind == "keeper") args = [Address("keeper"), $"\"{Folder}\"", $"\"{KeeperKeys}\""];
         var line = $"\"{Dotnet}\" \"{dll}\" {string.Join(' ', args)} > \"{log}\" 2>&1";
         var p = OperatingSystem.IsWindows() ? new ProcessStartInfo("cmd.exe", $"/d /s /c \"{line}\"") : new ProcessStartInfo("/bin/sh", ["-c", "exec " + line]);
         // on Windows only "through the shell" gives the child none of our open pipes, so whoever waits for us is not kept waiting by it
         p.UseShellExecute = OperatingSystem.IsWindows(); p.CreateNoWindow = true; p.WindowStyle = ProcessWindowStyle.Hidden; p.WorkingDirectory = Folder;
-        var set = new Dictionary<string, string> { ["World"] = World, ["Copy"] = copy, ["Traces"] = Traces, ["Real"] = "false", ["Database"] = owner ? Pg.With(a, Database) : Pg.With(a, Database, kind, kind == "shop" ? "" : Pg.Password(kind)) };
-        if (kind is "door" or "till") (set["Port"], set["StaffPort"]) = (Ports[i].ToString(), Ports[i + 5].ToString());
-        if (kind == "door") (set["Keys"], set["Journal"], set["PerMinute"]) = (Keys, Journal, "1000000");
-        if (kind == "till") (set["Keys"], set["Journal"], set["Shop"], set["ReportSeconds"]) = (TillKeysFolder, TillJournal, Address("shop"), "2");
+        var set = new Dictionary<string, string> { ["World"] = World, ["Copy"] = copy, ["Traces"] = Traces, ["Real"] = "false", ["Database"] = owner ? Pg.With(a, Database) : Pg.With(a, Database, kind, kind is "shop" or "keeper" ? "" : Pg.Password(kind)) };
+        if (kind is "door" or "till") (set["Port"], set["StaffPort"]) = (Ports[i].ToString(), Ports[i + 6].ToString());
+        if (kind == "door") (set["Keys"], set["Journal"], set["PerMinute"]) = (Keys, Kept("journal"), "1000000");
+        if (kind == "till") (set["Keys"], set["Journal"], set["Shop"], set["ReportSeconds"]) = (TillKeysFolder, Kept("till-journal"), Address("shop"), "2");
+        if (kind == "door" && Till) set["Till"] = string.Join(',', Tills.Select(Address));
         foreach (var (k, v) in More) set[k] = v;
         if (!p.UseShellExecute) { foreach (var (k, v) in set) p.Environment["Online__" + k] = v; return Process.Start(p)!; }
         lock (Copies)                                              // such a child takes our own environment
@@ -201,7 +216,7 @@ public sealed class Stack
         }
         return "SILENT: " + ReadShared(Log(copy));
     }
-    public async Task<string[]> StartAll() => await Task.WhenAll(Mine.Select(Start));
+    public async Task<string[]> StartAll() => [.. Keeper && !Far ? new[] { await Start("keeper") } : [], .. await Task.WhenAll(Mine.Where(x => x != "keeper").Select(Start))];
     public async Task StartAgain() { KillAll(); foreach (var said in await StartAll()) if (!said.StartsWith("READY")) throw new InvalidOperationException(said); }
     /// <summary>As when the power goes: no goodbye.</summary>
     public void Kill(string copy)

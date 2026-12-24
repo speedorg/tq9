@@ -20,10 +20,10 @@ if (args is ["tables"])
 }
 
 KeyFolder keys = null!;
-if (Web.Begin<DoorSettings>((_, x) => keys = new KeyFolder(x.Keys)) is not var (b, set)) return 3;
+if (Web.Begin<DoorSettings>((_, x) => { keys = new KeyFolder(x.Keys); if (x.Till != "") KeyFile.Read(x.Keys, "till.key"); if (x.Till.Split(',', StringSplitOptions.RemoveEmptyEntries).Any(a => !Uri.TryCreate(a, UriKind.Absolute, out var u) || u.Scheme is not ("http" or "https"))) throw new InvalidOperationException("Till is not a list of http addresses"); }) is not var (b, set)) return 3;
 b.Common(set, "door", opening: args is ["open", ..]);
 var s = b.Services;
-s.AddSingleton(set).AddSingleton(keys);
+s.AddSingleton(set).AddSingleton(keys).AddSingleton(new TillLine(set, keys));
 s.AddDbContextPool<Tables>((p, o) => o.UseNpgsql(p.GetRequiredService<NpgsqlDataSource>()));
 s.AddSingleton<Accounts>().AddSingleton<Challenges>().AddSingleton<Places>().AddSingleton<Passes>().AddSingleton<Cases>().AddSingleton<Forgetting>().AddSingleton<Opening>().AddSingleton<IReplay, Restore>();
 s.AddSingleton<ITicketOpener>(set.Real ? new NoTickets() : new StandInTickets(keys.Store));

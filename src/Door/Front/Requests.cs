@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.Json;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication;
 using OpenIddict.Validation.AspNetCore;
@@ -76,14 +77,28 @@ public static class Requests
         // the one request a person without an account may send: whoever is gone already hears yes again (DEL-4)
         app.MapPost("/v1/me/delete", async (HttpContext h) =>
         {
-            var me = await Token(h);
+            var me = await Token(h); using var r = new StreamReader(h.Request.Body); var text = await r.ReadToEndAsync(h.RequestAborted);
+            DeleteAsk ask; try { ask = text == "" ? new() : JsonSerializer.Deserialize(text, Json.Default.DeleteAsk) ?? new(); } catch (JsonException) { throw new Refuse(Refusals.BadRequest); }
+            // gone already: yes again (DEL-4). But whoever paid and was forgotten by a restore logs in first: he gets his account back, and only then can delete it
+            var asked = await Act<DateTimeOffset?>(h, async t =>
+            {
+                if (await h.Of<Accounts>().Take(t, me.Account) != null) { await h.Of<Accounts>().Hold(t, me); return await h.Of<Accounts>().Clock(t); }
+                return await h.Of<Accounts>().Bought(t, me.Account) ? throw new Refuse(Refusals.SessionOver, 401) : null;
+            });
+            if (asked is not { } then) return Say(new Yes());
+            // his coins would be lost with him: he has to say that he knows (DEL-6). The till is asked while we hold nothing; an order that began meanwhile stops the deletion
+            var owes = await h.Of<TillLine>().Owes(me.Account);
+            if (owes && !ask.EvenCoins) throw new Refuse(Refusals.HasCoins, 409);
             return Say(await Safely(h, async t =>
             {
                 if (await h.Of<Accounts>().Take(t, me.Account) == null) return new Yes();
-                await h.Of<Accounts>().Hold(t, me, alone: true); await h.Of<Forgetting>().Forget(t, me.Account); return new Yes();
+                await h.Of<Accounts>().Hold(t, me, alone: true);
+                if (await h.Of<Accounts>().Buying(t, me.Account, then)) throw new Refuse(Refusals.TryAgain, 503) { RetryAfter = 5 };
+                await h.Of<Forgetting>().Forget(t, me.Account); return new Yes();
             }));
         }).WithMetadata(new May(Who.Player, "/v1/me/delete"));
 
+        Purse.Map(app, Token);
         app.MapPost("/v1/alive", async (HttpContext h) =>
         {
             var ask = await Body<AliveAsk>(h); var from = h.Connection.RemoteIpAddress ?? IPAddress.None;
@@ -103,7 +118,7 @@ public static class Requests
             if (!Guid.TryParse(a.Account, out var id)) throw new Refuse(Refusals.BadRequest);
             if (!Signed(a.By)) throw new Refuse(Refusals.BadRequest);
             // "yes" only if he is gone now: a wrong number must not look like a deletion
-            if (!await h.Of<Forgetting>().Forget(t, id, close: true, by: a.By) && !await h.Of<Accounts>().Deleted(t, id)) throw new Refuse(Refusals.NoSuchAccount, 404);
+            if (!await h.Of<Forgetting>().Forget(t, id, close: true, by: a.By) && !await h.Of<Forgetting>().Rest(t, id, a.By) && !await h.Of<Accounts>().Deleted(t, id)) throw new Refuse(Refusals.NoSuchAccount, 404);
             return new();
         });
         app.Staff<WithdrawAsk, Yes>("/staff/withdraw-key", (h, t, a) => Signed(a.By) ? h.Of<Passes>().Withdraw(t, a.Kid, a.By) : throw new Refuse(Refusals.BadRequest));

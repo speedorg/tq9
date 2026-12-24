@@ -9,6 +9,7 @@
     <ProjectReference Include="../Door/Door.csproj" />
     <ProjectReference Include="../Till/Till.csproj" />
     <ProjectReference Include="../PretendShop/PretendShop.csproj" />
+    <ProjectReference Include="../Keeper/Keeper.csproj" />
     <PackageReference Include="dbup-postgresql" />
     <EmbeddedResource Include="../../db/*.sql" LogicalName="%(Filename)%(Extension)" />
   </ItemGroup>
