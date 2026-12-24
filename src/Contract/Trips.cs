@@ -21,6 +21,7 @@ namespace Online.Contract
     public sealed record Stands(string Home, string Person, long Number, bool Here);
     /// <summary>Asked again with the same number until the answer is on the disk: the letter or its answer can be lost.</summary>
     public sealed record LeaveAsk(string Call, string To, int Life, Mover[] People);
+    /// <summary>Each is judged by himself, and the call always ends with yes. The answer says where everybody is: whoever is still Here (held by an older life, or under another number) stays a guest, and a new call asks for him.</summary>
     public sealed record ReturnAsk(string Call, int Life, Mover[] People);
     /// <param name="State">open, yes, no. Yes and no are for ever.</param>
     /// <param name="People">Whom a no does not name we do not know (made after a copy of ours that was put back, or deleted): he has not left, his number is used up.</param>

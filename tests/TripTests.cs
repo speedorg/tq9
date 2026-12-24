@@ -136,6 +136,28 @@ public sealed class Trips(Shared s) : Backend(s)
         l = await Land.Make(C, 3, 2, 6); call = New; _ = (await Say1<CallAnswer>(l, 0, "leave", new LeaveAsk(call, l.Doors[1].Id, 1, [new(l.Person(0, 0), 1)]))).Ok; _ = await Yes(l, call);
         var a = (await Say1<CallAnswer>(l, 0, "leave", new LeaveAsk(New, l.Doors[1].Id, 1, [new(l.Person(2, 0), 1), new(l.Person(0, 0), 2), new(l.Person(4, 0), 1)]))).Ok; Assert.Equal(TripWhy.NotHere, a.Why); Assert.Equal(2, a.People.Count(p => p.Here));
     }
+    /// <summary>TRIP-5: one of two friends is home already, by himself, when the common way home is asked for. The other must not stay behind for him.</summary>
+    [Fact] public async Task FriendsGoHomeEachByHimself()
+    {
+        var (l, call) = await Away(3); _ = await Yes(l, call); await Stack.Sql($"update travel.person set since = now() - interval '3 hours' where home = '{l.Doors[0].Id}' and account = '{l.Players[0].Account}'");
+        var people = Assert.Single((await Say1<WorkAnswer>(l, 1, "work", new WorkAsk(1))).Ok.Come).People; Assert.Equal(2, people.Length);
+        var ask = new ReturnAsk(New, 1, [new(l.Person(0, 1), 2, l.Doors[0].Id), .. people.Select(p => p with { Number = p.Number + 1 })]);
+        for (var i = 0; i < 2; i++) { var a = (await Say1<CallAnswer>(l, 1, "return", ask)).Ok; Assert.Equal(("yes", null), (a.State, a.Why)); Assert.Equal(3, a.People.Length); Assert.All(a.People, p => Assert.Equal((2L, false), (p.Number, p.Here))); }
+        Assert.Equal(3, (await Say1<WorkAnswer>(l, 0, "work", new WorkAsk(1))).Ok.Back.Length);
+        // all home already, and asked under another call: answered for good all the same, and nobody gets another number
+        Assert.All((await Say1<CallAnswer>(l, 1, "return", ask with { Call = New })).Ok.People, p => Assert.Equal((2L, false), (p.Number, p.Here)));
+        // a wrong number moves nobody
+        (l, call) = await Away(2); _ = await Yes(l, call); var b = (await Say1<CallAnswer>(l, 1, "return", new ReturnAsk(New, 1, [new(l.Person(0, 1), 5, l.Doors[0].Id), new(l.Person(2, 1), 2, l.Doors[0].Id)]))).Ok;
+        Assert.Equal([(1L, true), (2L, false)], b.People.Select(p => (p.Number, p.Here)).Order());
+    }
+    /// <summary>Of one of two friends the older life has a permission: the other goes home now, he stays under his number, and a call for him alone is refused until then.</summary>
+    [Fact] public async Task OneFriendIsHeld()
+    {
+        var (l, call) = await Away(2); _ = await Yes(l, call); Assert.Single((await May(l)).Named); _ = (await Say1<KnowAnswer>(l, 1, "know", new KnowAsk(New, 1))).Ok;
+        Mover Goes(int player) => new(l.Person(player, 1), 2, l.Doors[0].Id); var a = (await Say1<CallAnswer>(l, 1, "return", new ReturnAsk(New, 2, [Goes(0), Goes(2)]))).Ok;
+        Assert.Equal("yes", a.State); Assert.Equal((1L, true), a.People.Where(p => p.Person == l.Person(0, 1)).Select(p => (p.Number, p.Here)).Single()); Assert.Equal((2L, false), a.People.Where(p => p.Person == l.Person(2, 1)).Select(p => (p.Number, p.Here)).Single());
+        Say.Is(Refusals.OlderLifeRuns, await Say1<CallAnswer>(l, 1, "return", new ReturnAsk(New, 2, [Goes(0)])));
+    }
     /// <summary>Hundreds of old calls whose people have left again do not stand before a new one.</summary>
     [Fact] public async Task OldCallsStandInNobodysWay()
     {

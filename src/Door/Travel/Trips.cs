@@ -59,12 +59,13 @@ public sealed partial class Trips(Accounts accounts, Places places, Passes passe
     }
 
     /// <summary>TRIP-2: decided once, for good, and in the journal. Whoever travels keeps his number through a restore, like one who pays.</summary>
-    async Task<Call1> Decide(Tx t, Call1 c, string? no)
+    async Task<Call1> Decide(Tx t, Call1 c, string? no, HashSet<Guid>? over = null)
     {
         var people = await Of(t, c.By, c.Id); var all = people.Select(p => p.Account).ToArray();
         var (mine, theirs) = (await passes.As(t, c.By, all), await passes.As(t, c.Target, all)); var leaves = c.Kind == "leave";
         // on a "no" for want of a card there is no second number to keep; an empty one says so
-        var e = new TripEntry(c.By, c.Id, c.Kind, c.Target, no == null, no, people.Select(p => new Mover1(p.Home, p.Account, p.Number, (leaves ? mine : theirs).GetValueOrDefault(p.Account), (leaves ? theirs : mine).GetValueOrDefault(p.Account))).ToArray());
+        var named = people.Select(p => new Mover1(p.Home, p.Account, p.Number, (leaves ? mine : theirs).GetValueOrDefault(p.Account), (leaves ? theirs : mine).GetValueOrDefault(p.Account))).ToLookup(p => over?.Contains(p.Account) == true);
+        var e = new TripEntry(c.By, c.Id, c.Kind, c.Target, no == null, no, named[false].ToArray(), over == null ? null : named[true].ToArray());
         foreach (var a in all) await accounts.Lasts(t, a);
         await t.Journal("trip", e); await Set(t, e); return (await Find(t, c.By, c.Id))!;
     }
@@ -111,7 +112,7 @@ public sealed partial class Trips(Accounts accounts, Places places, Passes passe
             : !await places.Open(t, from) ? TripWhy.NoSuchCommunity : null;
         return await Say(t, me, await Decide(t, c, no));
     }
-    /// <summary>TRIP-5: a community sends guests of one home back. Nobody has to agree.</summary>
+    /// <summary>TRIP-5: a community sends guests of one home back. Nobody has to agree, and each is judged by himself: who is home already holds up nobody. The answer says where everybody is.</summary>
     public async Task<CallAnswer> Return(Tx t, Guid me, ReturnAsk a)
     {
         var id = Id(a.Call); var ids = Ids(a.People, MostTogether, 1); var home = Id(a.People[0].Home);
@@ -122,12 +123,11 @@ public sealed partial class Trips(Accounts accounts, Places places, Passes passe
         var who = await passes.Who(t, me, ids); var known = a.People.Where(p => who.ContainsKey(Id(p.Person))).Select(p => (Home: home, Account: who[Id(p.Person)], p.Number)).ToArray();
         var rows = (await t.Many<Place1>(People + " where p.home = @home and p.account = any(@all) order by p.account for update", new { home, all = known.Select(k => k.Account).ToArray() })).ToDictionary(p => p.Account);
         // an older life of this community may still use him: its new life cannot speak for that one (TRIP-9)
-        if (w.OlderUntil(t.Now) is { } until && rows.Values.Any(p => p.At == me && p.Named)) throw new Refuse(Refusals.OlderLifeRuns, 409) { Until = until };
-        var no = known.Length < ids.Length ? TripWhy.GoneSince
-            : known.Any(k => !rows.TryGetValue(k.Account, out var p) || p.At != me) ? TripWhy.NotHere
-            : known.Any(k => rows[k.Account].Number + 1 != k.Number) ? TripWhy.OldHandOver : null;
+        var until = w.OlderUntil(t.Now); var stand = known.Where(k => rows.TryGetValue(k.Account, out var p) && p.At == me && p.Number + 1 == k.Number).Select(k => k.Account).ToArray();
+        var go = stand.Where(a => until == null || !rows[a].Named).ToArray();
+        if (go.Length == 0 && stand.Length > 0) throw new Refuse(Refusals.OlderLifeRuns, 409) { Until = until };
         await Open(t, me, id, "return", home, known, ids.Length);
-        return await Say(t, me, await Decide(t, (await Find(t, me, id))!, no));
+        return await Say(t, me, await Decide(t, (await Find(t, me, id))!, null, known.Select(k => k.Account).Except(go).ToHashSet()));
     }
 
     /// <summary>TRIP-11: worked out of the tables each time, so no letter can be lost.</summary>
