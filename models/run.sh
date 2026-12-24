@@ -2,11 +2,11 @@
 # run.sh <file> <module> <what> <holds|breaks>   what = all | one invariant | T:<temporal>
 # run.sh all [pattern]     lines of checks.txt that match, three at a time. E = folder with tools/ (quint, alloy.jar)
 # Logs: $E/logs. "breaks" counts only when TLC itself reports a violation.
-cd "$(dirname "$0")"; E=${E:-$PWD/../run/models}; export QUINT_HOME=$E/quint-home
+cd "$(dirname "$0")"; E=${E:-$PWD/../run/models}; export QUINT_HOME=$E/quint-home; mkdir -p $E/logs
 if [ "$1" = all ]; then
-  want=$(grep -v '^#' checks.txt | grep "^${2:-.}"); n=$(echo "$want" | grep -c .)
+  want=$(grep -v '^#' checks.txt | grep "^${2:-.}"); n=$(echo "$want" | grep -c .); [ $n -gt 0 ] || { echo "no line of checks.txt matches"; exit 1; }
   echo "$want" | xargs -P ${JOBS:-3} -L 1 bash "$PWD/run.sh" | sort | tee $E/logs/last.txt
-  ok=$(grep -c '^OK' $E/logs/last.txt); echo "$ok of $n checks OK"; [ $n -gt 0 ] && [ $ok = $n ]; exit      # what did not run is not OK
+  ok=$(grep -c '^OK' $E/logs/last.txt); echo "$ok of $n checks OK"; [ $ok = $n ]; exit      # what did not run is not OK
 fi
 F=$(cygpath -m "$PWD/$1.qnt" 2>/dev/null || echo "$PWD/$1.qnt"); N=$1-$2-${3/:/}; L=$E/logs/$N.log; T=$(mktemp -d); s=$SECONDS
 case $3 in all) X=--search-observations;; T:*) X="--no-invariant --temporal ${3#T:}";; *) X="--invariants $3";; esac
