@@ -7,7 +7,7 @@ models() {
   [ -d models ] || return 0
   export E=$PWD/run/models; mkdir -p $E/tools $E/logs $E/quint-home
   (cd $E/tools && [ -d node_modules ] || npm install --silent --no-audit --no-fund @informalsystems/quint@0.35.1)
-  JOBS=2 bash models/run.sh all restore
+  JOBS=2 bash models/run.sh all '\(restore\|till\)'
 }
 models > run/models.txt 2>&1 & M=$!
 $D exec tests/bin/Release/net10.0/Online.Tests.dll -maxthreads 4 > run/tests.txt 2>&1 < /dev/null && T=0 || T=$?
