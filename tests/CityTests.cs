@@ -135,7 +135,8 @@ public sealed class Pass(Shared s) : Backend(s)
         var (p, city, paper) = await Ready(); var ahead = new Hand(DateTimeOffset.UtcNow.AddYears(1)); city.Restart(ahead); Assert.Equal(Refusals.PassOld, city.Join(p, paper)); await city.Listen(); Assert.Null(city.Join(p, paper));
         Say.Yes(await C.Ban(p.Account, Stack.Now.AddDays(3))); await city.Listen(); Assert.Equal(Refusals.Banned, city.Join(p, paper)); 
         // the same answer once more, much later, is not the time of now
-        var again = (await city.News()).Ok; var hand = new Hand(DateTimeOffset.UtcNow); var third = new City(C, city.Id, city.Key, null, hand); third.Gate.Take(again); hand.Go(TimeSpan.FromHours(73)); third.Gate.Take(again); third.Gate.Take(again with { Now = again.Now.AddMinutes(1) }); Assert.Equal(Refusals.PassOld, third.Join(p, paper));
+        var again = (await city.News()).Ok; var hand = new Hand(DateTimeOffset.UtcNow); var third = new City(C, city.Id, city.Key, null, hand); third.Gate.Take(again); hand.Go(TimeSpan.FromHours(73)); third.Gate.Take(again); var last = again with { Now = again.Now.AddMinutes(1) }; third.Gate.Take(last); Assert.Equal(Refusals.PassOld, third.Join(p, paper));
+        third.Restart(hand); third.Gate.Take(last); Assert.Equal(Refusals.PassOld, third.Join(p, paper));      // also not for a server that has just started
         ahead.Set(DateTimeOffset.UtcNow); city.Restart(ahead); await city.Listen(); Assert.Equal(Refusals.Banned, city.Join(p, paper));
     }
     /// <summary>Ours against Microsoft's library: whatever is changed in the paper, we never take what they refuse, and nothing changed is ever good.</summary>
