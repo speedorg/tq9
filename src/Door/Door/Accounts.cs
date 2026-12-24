@@ -39,6 +39,8 @@ public sealed class Tables(DbContextOptions<Tables> o) : IdentityUserContext<Acc
 /// <summary>Who asks: taken from the signed token, never from the request.</summary>
 public sealed record Caller(Guid Account, string Stamp, string Session);
 
+public sealed record BuyerEntry(Guid Account, byte[] Hash);
+
 /// <summary>What the module Door does with accounts. Every other module reaches them only through here.</summary>
 public sealed class Accounts(KeyFolder keys)
 {
@@ -94,6 +96,17 @@ public sealed class Accounts(KeyFolder keys)
         foreach (var hash in kept) await Held(t, hash);
         return kept;
     }
+    /// <summary>TILL-14: who pays is written down with his number, so that he gets the same one again if a restore forgets the account. Returns the name the shop knows him by.</summary>
+    public async Task<string> Buyer(Tx t, Guid account)
+    {
+        var logins = await t.Many<(string P, string K)>("""select "LoginProvider", "ProviderKey" from door.login where "UserId" = @account order by "LoginProvider" = 'store' desc, 1, 2""", new { account });
+        foreach (var hash in logins.Select(l => Hash(l.P, l.K)))
+            if (!await t.One<bool>("select exists (select from door.buyer where account = @account and hash = @hash)", new { account, hash })) { var e = new BuyerEntry(account, hash); await t.Journal("buyer", e); await SetBuyer(t, e); }
+        return logins.Count > 0 ? logins[0].K : throw new Refuse(Refusals.SessionOver, 401);
+    }
+    public Task SetBuyer(Tx t, BuyerEntry e) => t.Do("insert into door.buyer (account, hash) values (@Account, @Hash) on conflict do nothing", e);
+    /// <summary>The number this login paid under, if that account is gone since a restore.</summary>
+    public Task<Guid?> Paid(Tx t, byte[] hash) => t.One<Guid?>("""select b.account from door.buyer b where b.hash = @hash and not exists (select from door.account a where a."Id" = b.account) limit 1""", new { hash });
     public async Task Now(Tx t, byte[] hash, Guid account)
     {
         if (await t.Do("update door.login_hash set now_account = @account where hash = @hash", new { hash, account }) != 1) throw new InvalidOperationException("the row of this login is not held");
@@ -142,6 +155,7 @@ public sealed class Accounts(KeyFolder keys)
             if (await Login(t, hash) == account) await t.Do("update door.login_hash set now_account = null where hash = @hash", new { hash });
             await t.Do("insert into door.gone_account (account, hash, kept_until) values (@account, @hash, @keep) on conflict do nothing", new { account, hash, keep });
         }
+        await t.Do("delete from door.buyer where account = @account", new { account });
         await t.Do("""delete from door."OpenIddictTokens" where "Subject" = @s""", new { s = account.ToString() });
         await t.Do("""delete from door."OpenIddictAuthorizations" where "Subject" = @s""", new { s = account.ToString() });
         await t.Do("""delete from door.account where "Id" = @account""", new { account });

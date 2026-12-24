@@ -172,7 +172,7 @@ public static class Sessions
                 await db.Database.CurrentTransaction!.RollbackToSavepointAsync("fresh"); continue;      // somebody was faster: lets go of the row and reads him
             }
             if (await accounts.Last(t, hash) is { } shut) throw Accounts.Shut(shut.Until, shut.Case);
-            var id = t.Chance.Id();
+            var id = await accounts.Paid(t, hash) ?? t.Chance.Id();
             var fresh = new Account { Id = id, UserName = id.ToString("N") };
             try
             {

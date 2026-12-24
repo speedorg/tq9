@@ -14,55 +14,47 @@ public sealed record Entry(long No, Guid Id, DateTimeOffset At, string Kind, Jso
 public sealed record Line(Entry? Act = null, long? Beat = null, long? Life = null, int? Bad = null);
 
 /// <summary>The journal: a file at another place that only grows (SHELL-2, 3, 6).</summary>
-public sealed class JournalFile(string folder)
+public sealed class JournalFile(IPlace place)
 {
+    public JournalFile(string folder) : this(new FolderPlace(folder)) { }
+    /// <summary>A folder, or the address of a keeper on another machine.</summary>
+    public static JournalFile At(Settings set) => new(set.Journal.StartsWith("http") ? new KeeperPlace(set.Journal, KeyFile.Read(set.Keys, "keeper.key")[0]) : new FolderPlace(set.Journal));
     public static readonly JsonSerializerOptions Form = new(JsonSerializerDefaults.Web) { DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull };
-    public string Path { get; } = System.IO.Path.Combine(folder, "journal.txt");
-    public bool There => File.Exists(Path);
-    /// <summary>"Not there" and "cannot look" are two things: a share that is away for a moment must not shut us for good.</summary>
-    public bool Gone => !There && (Directory.Exists(folder) ? true : throw new IOException("the folder of the journal is away"));
+    public string Path => place is FolderPlace f ? f.Path : "";
+    public bool There => place.There;
+    public bool Gone => place.Gone;
 
     static string Sum(string s) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(s)))[..16];
     static string Write(Line l) { var s = JsonSerializer.Serialize(l, Form); return Sum(s) + " " + s + "\n"; }
+    /// <summary>Null = nobody can read it: torn, changed, or no line of ours in spite of a right sum.</summary>
+    static Line? Of(string s)
+    {
+        if (s.Length <= 17 || s[16] != ' ' || s[..16] != Sum(s[17..])) return null;
+        try { return JsonSerializer.Deserialize<Line>(s[17..], Form); } catch (JsonException) { return null; }
+    }
+    public static bool Whole(string s) => Of(s) != null;
 
     /// <summary>Only by hand, once: a missing file never heals itself (SHELL-4).</summary>
-    public void Create()
-    {
-        Directory.CreateDirectory(folder);
-        using var f = new FileStream(Path, FileMode.CreateNew, FileAccess.Write);
-        f.Write(Encoding.UTF8.GetBytes(Write(new Line(Beat: 0)))); f.Flush(true);
-    }
+    public void Create() => place.Create(Encoding.UTF8.GetBytes(Write(new Line(Beat: 0))));
 
     /// <summary>Returns where the file ends now.</summary>
     public long Append(IEnumerable<Line> lines)
     {
-        using var a = Work.Trace.StartActivity("journal to disk");
-        using var f = new FileStream(Path, FileMode.Open, FileAccess.ReadWrite, FileShare.Read);
-        var text = new StringBuilder();
-        if (f.Length > 0) { f.Seek(-1, SeekOrigin.End); if (f.ReadByte() != '\n') text.Append('\n'); }   // a torn line of a killed program stays alone
-        foreach (var l in lines) text.Append(Write(l));
-        f.Seek(0, SeekOrigin.End); f.Write(Encoding.UTF8.GetBytes(text.ToString())); f.Flush(true); return f.Position;
+        using var a = Work.Trace.StartActivity("journal to disk"); return place.Append(Encoding.UTF8.GetBytes(string.Concat(lines.Select(Write))));
     }
 
     /// <summary>All whole lines from <paramref name="from"/> on; torn ones are skipped. Returns where the next reading starts.</summary>
     public (List<Line> Lines, long Next) Read(long from = 0)
     {
-        using var f = new FileStream(Path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-        if (f.Length < from) return ([], -1);                       // shorter than before: somebody cut it
-        f.Seek(from, SeekOrigin.Begin);
-        var b = new byte[f.Length - from]; f.ReadExactly(b);
+        if (place.Read(from) is not { } b) return ([], -1);                       // shorter than before: somebody cut it
         var end = Array.LastIndexOf(b, (byte)'\n') + 1;
-        var r = new List<Line>();
-        foreach (var s in Encoding.UTF8.GetString(b, 0, end).Split('\n', StringSplitOptions.RemoveEmptyEntries))
-            if (s.Length > 17 && s[..16] == Sum(s[17..])) r.Add(JsonSerializer.Deserialize<Line>(s[17..], Form)!);
-        return (r, from + end);
+        return (Encoding.UTF8.GetString(b, 0, end).Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(Of).OfType<Line>().ToList(), from + end);
     }
     /// <summary>Lines nobody can read any more, in which an act may have stood. Not a torn one that stands whole further down or is still the last,
     /// not a beat. What a person had seen when he opened is told apart: nobody asks him twice.</summary>
     public (int All, int New) Damaged()
     {
-        using var f = new StreamReader(new FileStream(Path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite));
-        var lines = f.ReadToEnd().Split('\n')[..^1].Where(s => s != "").Select(s => (Text: s, Whole: s.Length > 17 && s[..16] == Sum(s[17..]))).ToList();
+        var lines = Encoding.UTF8.GetString(place.Read(0)!).Split('\n')[..^1].Where(s => s != "").Select(s => (Text: s, Whole: Whole(s))).ToList();
         var good = lines.Where(l => l.Whole).Select(l => l.Text).ToList();
         var all = lines.Count(l => !l.Whole && !(l.Text.Length > 17 && l.Text[17..].StartsWith("{\"beat\"")) && !good.Any(g => g.StartsWith(l.Text, StringComparison.Ordinal)));
         return (all, all - (Read().Lines.LastOrDefault(l => l.Life != null)?.Bad ?? 0));

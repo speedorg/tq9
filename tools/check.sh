@@ -3,6 +3,7 @@
 set -eu; cd "$(dirname "$0")/.."; D=${DOTNET:-dotnet}; mkdir -p run
 $D build Online.slnx -c Release -v q --nologo -tl:off -clp:NoSummary -p:RestoreLockedMode=true
 [ -f tests/Tests.csproj ] || { echo "no tests yet"; exit 0; }
+[ ! -f faults/run.py ] || python3 faults/run.py . "" places                      # does every planted fault still find its place?
 models() {
   [ -d models ] || return 0
   export E=$PWD/run/models; mkdir -p $E/tools $E/logs $E/quint-home

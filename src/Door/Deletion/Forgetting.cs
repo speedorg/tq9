@@ -27,6 +27,12 @@ public sealed class Forgetting(Accounts accounts, Places places, Passes passes, 
         var e = new ForgetEntry(account, (await accounts.Hashes(t, account)).ToArray(), t.Now + Accounts.KeepAfterDeletion, (await passes.CardsOf(t, account)).Select(c => new Known(c.Community, c.Person)).ToArray(), by);
         await t.Journal("forget", e); await Set(t, e); return true;
     }
+    /// <summary>A restore forgot his account but kept the number for one who paid: this must go too, else he comes back with it.</summary>
+    public async Task Rest(Tx t, Guid account)
+    {
+        var hashes = await t.Many<byte[]>("select hash from door.buyer where account = @account", new { account }); if (hashes.Count == 0) return;
+        var e = new ForgetEntry(account, [.. hashes], t.Now + Accounts.KeepAfterDeletion, [], null); await t.Journal("forget", e); await Set(t, e);
+    }
     public async Task Set(Tx t, ForgetEntry e)
     {
         // out of the act, not out of our tables: an older copy may not know a number that a community already has

@@ -29,7 +29,8 @@ public sealed class OwnTill : IAsyncDisposable
 {
     public required Stack Stack { get; init; }
     public required Shopping T { get; init; }
-    public static async Task<OwnTill> Make(Dictionary<string, string>? more = null) { var s = await Own.New(more, till: true); var t = new Shopping(s); try { await TillShared.Ready(t); } catch { await Own.End(s); throw; } return new() { Stack = s, T = t }; }
+    public Task<Person> Enter() => new Client(Stack).Enter("kim");
+    public static async Task<OwnTill> Make(Dictionary<string, string>? more = null, bool keeper = false) { var s = await Own.New(more, till: true, keeper: keeper); var t = new Shopping(s); try { await TillShared.Ready(t); } catch { await Own.End(s); throw; } return new() { Stack = s, T = t }; }
     public async ValueTask DisposeAsync() => await Own.End(Stack);
 }
 

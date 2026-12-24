@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.Json;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication;
 using OpenIddict.Validation.AspNetCore;
@@ -76,14 +77,22 @@ public static class Requests
         // the one request a person without an account may send: whoever is gone already hears yes again (DEL-4)
         app.MapPost("/v1/me/delete", async (HttpContext h) =>
         {
-            var me = await Token(h);
+            var me = await Token(h); using var r = new StreamReader(h.Request.Body); var text = await r.ReadToEndAsync(h.RequestAborted);
+            DeleteAsk ask; try { ask = text == "" ? new() : JsonSerializer.Deserialize(text, Json.Default.DeleteAsk) ?? new(); } catch (JsonException) { throw new Refuse(Refusals.BadRequest); }
+            // his coins would be lost with him: he has to say that he knows (DEL-6). The session is looked at first, a stranger learns nothing
+            if (!ask.EvenCoins && h.Of<TillLine>().There)
+            {
+                var alive = await Act(h, async t => { if (await h.Of<Accounts>().Take(t, me.Account) == null) return false; await h.Of<Accounts>().Hold(t, me); return true; });
+                if (alive && await h.Of<TillLine>().Owes(me.Account)) throw new Refuse(Refusals.HasCoins, 409);
+            }
             return Say(await Safely(h, async t =>
             {
-                if (await h.Of<Accounts>().Take(t, me.Account) == null) return new Yes();
+                if (await h.Of<Accounts>().Take(t, me.Account) == null) { await h.Of<Forgetting>().Rest(t, me.Account); return new Yes(); }
                 await h.Of<Accounts>().Hold(t, me, alone: true); await h.Of<Forgetting>().Forget(t, me.Account); return new Yes();
             }));
         }).WithMetadata(new May(Who.Player, "/v1/me/delete"));
 
+        Purse.Map(app, Token);
         app.MapPost("/v1/alive", async (HttpContext h) =>
         {
             var ask = await Body<AliveAsk>(h); var from = h.Connection.RemoteIpAddress ?? IPAddress.None;

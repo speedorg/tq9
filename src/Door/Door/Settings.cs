@@ -10,6 +10,7 @@ public sealed class DoorSettings : Settings
     public string Proxy { get; set; } = "";                  // its address, when it runs on another machine
     public uint App { get; set; } = 1000;
     public int PerMinute { get; set; } = 60;                 // logins and registrations per address
+    public string Till { get; set; } = "";                   // addresses of the copies of the till, with commas; empty = nothing is on sale
     public int NextAlive { get; set; } = 30;
 }
 
