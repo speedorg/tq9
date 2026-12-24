@@ -67,7 +67,7 @@ public sealed class TripsAlone
         var first = (await c.Post<KnowAnswer>("/v1/trips/know", new KnowAsk(Guid.NewGuid().ToString(), 1), l.Doors[2].Auth)).No!.Life!.Value; Assert.True(first > 1000);
         // the same old copy once more, now with the new journal: it misses the same trips, and says so
         s.KillAll(); await s.Restore("before"); (code, said) = await s.Open(); Assert.True(code == 0, said); Assert.Contains("until staff open", said); foreach (var x in await s.StartAll()) Assert.StartsWith("READY", x);
-        Say.Is(Refusals.TripsShut, await c.Post<WorkAnswer>("/v1/trips/work", new WorkAsk(1), l.Doors[0].Auth)); await s.Sql("update travel.centre set shut = shut - interval '2 hours'"); Say.Yes(await c.Post<Yes>("/staff/trips/open"));
+        Say.Is(Refusals.TripsShut, await c.Post<WorkAnswer>("/v1/trips/work", new WorkAsk(1), l.Doors[0].Auth)); await Task.Delay(4500); await s.Sql("update travel.centre set shut = shut - interval '2 hours'"); Say.Yes(await c.Post<Yes>("/staff/trips/open"));
         var newest = (await c.Post<KnowAnswer>("/v1/trips/know", new KnowAsk(Guid.NewGuid().ToString(), 1), l.Doors[0].Auth)).No!.Life!.Value; Assert.True(newest > first);
         var k = (await c.Post<KnowAnswer>("/v1/trips/know", new KnowAsk(Guid.NewGuid().ToString(), newest), l.Doors[0].Auth)).Ok; Assert.Equal(newest + 1, k.Life); Assert.False(Assert.Single(k.Residents).Here);
     }
