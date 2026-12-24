@@ -2,11 +2,11 @@ name: claude-review
 on:
   pull_request:
     types: [opened, ready_for_review, reopened]   # not on every push: one review per pull request
-    # only money, login and restore; a new module for money adds its folder here
-    paths: ["src/Door/Door/**", "src/Door/Shell/**", "src/Door/Front/Restore.cs", "src/Door/Money/**", "src/Till/**", "src/Contract/Pass.cs", "src/Contract/CityGate.cs", "db/**"]
+    # only money, login and restore: that is every module of the program (each takes part in a restore). Not the tool, tests, models, papers
+    paths: ["src/Door/**/*.cs", "src/Contract/**/*.cs", "src/Till/**/*.cs", "db/**/*.sql"]
 jobs:
   review:
-    if: github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'
+    if: ${{ !github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions: { contents: read, pull-requests: write, issues: read, id-token: write }
