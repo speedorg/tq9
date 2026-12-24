@@ -91,7 +91,7 @@ public sealed class Restore : RestoreBase
 
         // the same copy a second time, and the number beside the keys is gone: a higher life again, nothing lost, also not what happened since
         Say.Yes(await c.Ban(ann.Account)); await city.Listen(); heard = long.Parse(city.Gate.After); s.KillAll(); await s.Restore(); await s.StartAgain(); Assert.Equal("shut, old-copy", await s.StateOf());
-        File.Delete(Path.Combine(s.Keys, "life.txt")); await OpenAgain(o, 10); Say.Is(Refusals.Banned, await c.TryEnter(ann)); Say.Is(Refusals.Banned, await c.TryEnter(kim)); Say.Yes(await c.TryEnter(bob)); Assert.Equal(2, (await c.Get<WellAnswer>("/v1/well")).Ok.Life);
+        File.Delete(Path.Combine(s.Keys, "life.txt")); await OpenAgain(o, 11); Say.Is(Refusals.Banned, await c.TryEnter(ann)); Say.Is(Refusals.Banned, await c.TryEnter(kim)); Say.Yes(await c.TryEnter(bob)); Assert.Equal(2, (await c.Get<WellAnswer>("/v1/well")).Ok.Life);
         news = await city.Listen(); Assert.Equal(8, news.Orders.Length); Assert.All(news.Orders, n => Assert.True(n.N > heard));
         // and opening twice without need does no harm
         await OpenAgain(o, 0); Say.Is(Refusals.Banned, await c.TryEnter(ann));

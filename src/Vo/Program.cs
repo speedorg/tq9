@@ -109,7 +109,7 @@ sealed class Commands
     public async Task City([Argument] string city)
     {
         var c = new Client(Here()); var n = Read(); var t = Town(n, c, city); Show(await t.Alive()); var news = await t.News(); if (news.Value is { } what) Console.WriteLine(JsonSerializer.Serialize(c.Stack.Read(what), Json.Default.OrdersBody)); else Show(news);
-        if (news.Value != null) { t.Gate.Take(news.Value); n.Cities[city] = n.Cities[city] with { Memory = t.Gate.Memory() }; Keep(n); }
+        if (news.Value != null) { if (t.Gate.Take(news.Value) is { } no) { Console.WriteLine("NO " + no); Environment.ExitCode = 1; } n.Cities[city] = n.Cities[city] with { Memory = t.Gate.Memory() }; Keep(n); }
     }
     /// <summary>Gets a pass and shows it to the city; with --offline an old pass is shown and the backend is not asked.</summary>
     /// <param name="who">The player.</param>
@@ -120,7 +120,7 @@ sealed class Commands
         if (!offline)
         {
             var a = await c.Pass(p, t.Id); if (a.No != null) { Show(a); Environment.ExitCode = 1; return; }
-            n.People[who].Passes[city] = a.Ok.Pass; var news = await t.News(); if (news.Value != null) t.Gate.Take(news.Value);
+            n.People[who].Passes[city] = a.Ok.Pass; t.Gate.TakeKeys(a.Ok.Keys); var news = await t.News(); if (news.Value != null) t.Gate.Take(news.Value);
         }
         if (!n.People[who].Passes.TryGetValue(city, out var pass)) throw new InvalidOperationException("he has no pass for it yet");
         var no = t.Join(p, pass); n.People[who] = n.People[who] with { Keys = p.Keys }; n.Cities[city] = n.Cities[city] with { Memory = t.Gate.Memory() }; Keep(n);

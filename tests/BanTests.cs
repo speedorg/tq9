@@ -196,7 +196,7 @@ public sealed class Contract(Shared s) : Backend(s)
         {
             var auth = l[0] switch { "Player" => Client.Bearer(p), "Server" => city.Auth, "Staff" => "Staff " + Stack.StaffKey, _ => null };
             foreach (var body in new[] { "", "{", "null", "[]", "7", "\"x\"", "{\"community\":7}", "{\"community\":null,\"account\":null,\"request\":null,\"name\":null,\"playerKey\":null,\"kid\":null,\"by\":null}", "{\"community\":\"\\u0000\",\"account\":\"' or 1=1\",\"request\":\"x\",\"name\":\"\\u0000abc\",\"playerKey\":\"****\",\"by\":\"\\u0000\",\"kid\":\"\\u0000\"}", "{\"name\":\"" + new string('x', 10_000) + "\"}", "{\"port\":99999999999999}" })
-            { var a = await C.Post<string>(l[1], body, auth); if (l[0] != "Anybody" && a.No == null) Assert.True(l[1] is "/v1/me" or "/v1/trips/where" or "/staff/trips/open" or "/staff/withdraw-key", l[1] + " said yes to " + body); }
+            { var a = await C.Post<string>(l[1], body, auth); if (l[0] != "Anybody" && a.No == null) Assert.True(l[1] is "/v1/me" or "/v1/trips/where" or "/staff/trips/open", l[1] + " said yes to " + body); }
         }
         foreach (var after in new[] { "x", "-1", "", "99999999999999999999" }) Say.Is(Refusals.BadRequest, await C.Get<NewsAnswer>("/v1/news?after=" + after, city.Auth));
         foreach (var form in new Dictionary<string, string>[] { [], new() { ["grant_type"] = "password", ["username"] = "a", ["password"] = "b" }, new() { ["grant_type"] = Grants.Ticket }, new() { ["grant_type"] = "client_credentials" } }) Assert.True((await C.Token(form)).Refusal is Refusals.BadRequest or Refusals.TicketBad);

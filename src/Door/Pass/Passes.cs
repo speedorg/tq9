@@ -32,7 +32,7 @@ public sealed class Passes(Places places, Signers signers, Settings set)
     {
         var until = now + Life;
         var body = new PassBody(set.World, Guid.Parse(a.Community).ToString(), person.ToString(), now.ToUnixTimeSeconds(), until.ToUnixTimeSeconds(), chance.Id().ToString("N"), life, a.PlayerKey);
-        return new(signers.Sign(Kinds.Pass, JsonSerializer.SerializeToUtf8Bytes(body, Json.Default.PassBody)), person.ToString(), until, city);
+        var (keys, pass) = signers.Both(Kinds.Pass, JsonSerializer.SerializeToUtf8Bytes(body, Json.Default.PassBody)); return new(pass, person.ToString(), until, city, keys);
     }
 
     const string Cards = "(select community, account, person from pass.card union select community, account, person from pass.kept)";

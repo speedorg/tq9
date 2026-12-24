@@ -55,7 +55,7 @@ public sealed class Communities(Shared s) : Backend(s)
         var city = await C.NewCity(await Somebody());
         using var q = new HttpRequestMessage(HttpMethod.Post, Stack.Address("a") + "/v1/alive") { Content = new StringContent("{\"port\":7777,\"players\":1,\"places\":9,\"version\":\"1\",\"address\":\"6.6.6.6\"}", Encoding.UTF8, "application/json") };
         q.Headers.TryAddWithoutValidation("Authorization", city.Auth); q.Headers.TryAddWithoutValidation("X-Forwarded-For", "6.6.6.6"); using var h = new HttpClient(); (await h.SendAsync(q)).EnsureSuccessStatusCode();
-        Assert.Equal("127.0.0.1", await Stack.Ask<string>($"select address from communities.alive where community = '{city.Id}'"));
+        Assert.Equal("ip:127.0.0.1:7777", await Stack.Ask<string>($"select addresses[1] from communities.alive where community = '{city.Id}'"));
     }
 }
 
@@ -201,7 +201,7 @@ public sealed class Pass(Shared s) : Backend(s)
     [Fact] public async Task LateKeys()
     {
         // the older list of keys arrives last: the newer one stays; and what no root has signed is no list
-        var (p, city, paper) = await Ready(); var now = (await city.News("0")).Ok; var b = Stack.Book; var more = now with { Keys = Stack.KeyList(b.Number + 1, b.Rows.Append(b.Rows[0] with { Kid = "k9" })) };
+        var (p, city, paper) = await Ready(); var now = (await city.News("0")).Ok; var b = Stack.Book; var more = now with { Keys = Stack.KeyList(b.Number + 1, b.Rows.Append(b.Rows[0] with { Kid = "k9", Public = City.NewKey().Open })) };
         city.Gate.Take(more); city.Gate.Take(Signs(now, o => o with { Now = o.Now - 3000 })); Assert.Equal(more.Keys, city.Gate.Memory().Keys.Text);
         var stolen = Stack.SignWith("orders-o1.pem", Kinds.Keys, "root1", JsonSerializer.SerializeToUtf8Bytes(new KeysBody(Stack.World, b.Number + 9, 1, []), Json.Default.KeysBody)); foreach (var bad in new[] { "", "x.y.z", stolen }) { city.Gate.Take(now with { Keys = bad }); Assert.Null(city.Join(p, paper)); }
         var kept = city.Gate.Memory(); Say.Yes(await C.Ban(p.Account)); await city.Listen(); Assert.Empty(kept.Banned);      // what was handed out to be saved does not change under the writer
@@ -211,6 +211,34 @@ public sealed class Pass(Shared s) : Backend(s)
         // a test place signs with other keys and carries another name: worthless here, even if a key were the same
         var (p, city, paper) = await Ready(); var elsewhere = new CityGate(CityGate.Fresh("test-elsewhere", city.Id), TimeProvider.System, city.Open, Stack.Roots); elsewhere.Take((await city.News("0")).Ok);
         var q = elsewhere.Challenge(); Assert.Equal(Refusals.PassKeyUnknown, elsewhere.Check(paper, q, p.Prove(city.Id, q, city.Open), out _));
+        // and the same with a key that counts there: its name is looked at too
+        var gate = new CityGate(CityGate.Fresh(Stack.World, city.Id), TimeProvider.System, city.Open, Stack.Roots); gate.Take((await city.News("0")).Ok); var body = JsonSerializer.Deserialize(Paper.Bytes(paper.Split('.')[1])!, Json.Default.PassBody)!;
+        string By(PassBody x) => Stack.SignWith("pass-k1.pem", Kinds.Pass, "k1", JsonSerializer.SerializeToUtf8Bytes(x, Json.Default.PassBody)); string? Try(string pass) { var n = gate.Challenge(); return gate.Check(pass, n, p.Prove(city.Id, n, city.Open), out _); }
+        Assert.Null(Try(By(body))); Assert.Equal(Refusals.PassBad, Try(By(body with { World = "test-elsewhere" })));
+    }
+    /// <summary>KEY-6: somebody had our key for orders. Once it is withdrawn, nothing he wrote counts any more.</summary>
+    [Fact] public async Task StolenOrdersKey()
+    {
+        var (p, city, paper) = await Ready(); var honest = (await city.News()).Ok; var body = JsonSerializer.Deserialize(Paper.Bytes(paper.Split('.')[1])!, Json.Default.PassBody)!;
+        Assert.Null(city.Gate.Take(Signs(honest, o => o with { Life = 1L << 40, Next = 1L << 60, Now = o.Now + 50L * 365 * 86_400_000, Orders = [new(1L << 60, NewsKinds.Gone, body.Person, 1)] }))); Assert.NotNull(city.Join(p, paper)); Assert.Equal((1L << 60).ToString(), city.Gate.After);
+        // the new key signs already, and his number still stands: then the list that withdraws the old one comes with a player
+        using var o2 = ECDsa.Create(ECCurve.NamedCurves.nistP256); var b = Stack.Book; var rows = b.Rows.Append(new("o2", Kinds.Orders, Paper.Text(o2.ExportSubjectPublicKeyInfo()))).ToArray(); var with = Stack.KeyList(b.Number + 1, rows); var without = Stack.KeyList(b.Number + 2, rows.Select(k => k.Kid == "o1" ? k with { Withdrawn = true } : k));
+        NewsAnswer New(string keys, OrdersBody o) => new(keys, Signed.Write(Kinds.Orders, "o2", o2, JsonSerializer.SerializeToUtf8Bytes(o, Json.Default.OrdersBody))); var all = await city.Read("0");
+        Assert.Equal(Refusals.NotNewer, city.Gate.Take(New(with, all))); Assert.Null(city.Gate.TakeKeys(without)); city.Restart(); Assert.Equal("0", city.Gate.After); Assert.NotNull(city.Join(p, paper));
+        Assert.Null(city.Gate.Take(New(without, all))); Assert.Null(city.Join(p, paper)); Assert.Equal(all.Next.ToString(), city.Gate.After);
+        Say.Yes(await C.Ban(p.Account)); Assert.Null(city.Gate.Take(New(without, await city.Read("0")))); Assert.Equal(Refusals.Banned, city.Join(p, paper));
+    }
+    /// <summary>PASS-8: an answer that was on its way for three days, and the city was started anew meanwhile: our time never goes back.</summary>
+    [Fact] public async Task LateAnswerAfterAStart()
+    {
+        var (p, city, paper) = await Ready(); var answer = (await city.News()).Ok; var hand = new Hand(DateTimeOffset.UtcNow); var third = new City(C, city.Id, city.Key, city.Secret, null, hand); Assert.Null(third.Gate.Take(answer)); Assert.Null(third.Join(p, paper));
+        hand.Go(TimeSpan.FromHours(73)); third.Restart(hand); Assert.Null(third.Gate.Take(Signs(answer, o => o with { Now = o.Now + 60_000 }))); Assert.Equal(Refusals.PassOld, third.Join(p, paper));
+    }
+    /// <summary>BAN: a clock four minutes ahead of ours ends no ban four minutes early; and a ban until the last day there is does not stop the news.</summary>
+    [Fact] public async Task EndsOfBans()
+    {
+        var (p, city, paper) = await Ready(); Say.Yes(await C.Ban(p.Account, Stack.Now.AddMinutes(3))); var hand = new Hand(Stack.Now.AddMinutes(4)); city.Restart(hand); await city.Listen(); Assert.Equal(Refusals.Banned, city.Join(p, paper)); hand.Go(TimeSpan.FromMinutes(3.1)); Assert.Null(city.Join(p, paper));
+        var q = await Somebody(); var his = (await C.Pass(q, city.Id)).Ok.Pass; Say.Yes(await C.Ban(q.Account, DateTimeOffset.MaxValue)); await city.Listen(); Assert.Equal(Refusals.Banned, city.Join(q, his)); Assert.Null((await city.Read("0")).Orders[^1].Until);
     }
 }
 
@@ -221,14 +249,18 @@ public sealed class Keys(Shared s) : Backend(s)
         await using var o = await Own.Make(); var c = o.C; var p = await c.Enter(Name()); var city = await c.NewCity(p); await city.Listen(); var old = (await c.Pass(p, city.Id)).Ok.Pass; Assert.Null(city.Join(p, old));
         static string Kid(string pass) => JsonDocument.Parse(Paper.Bytes(pass.Split('.')[0])!).RootElement.GetProperty("kid").GetString()!;
         Assert.Throws<InvalidOperationException>(() => o.Stack.NewKey(Kinds.Pass, "k1")); o.Stack.NewKey(Kinds.Pass, "k2"); string fresh = ""; await Later.Until(async () => Kid(fresh = (await c.Pass(p, city.Id)).Ok.Pass) == "k2" && Kid((await c.Pass(p, city.Id)).Ok.Pass) == "k2");
-        Assert.Equal(Refusals.PassKeyUnknown, city.Join(p, fresh)); await city.Listen(); Assert.Null(city.Join(p, fresh)); Assert.Null(city.Join(p, old));      // both count
+        Assert.Equal(Refusals.PassKeyUnknown, city.Join(p, fresh)); Assert.Null(city.Gate.TakeKeys((await c.Pass(p, city.Id)).Ok.Keys)); Assert.Null(city.Join(p, fresh));      // he brings the list himself: a city that cannot reach us knows the new key too
+        Assert.Null(city.Join(p, old));      // both count
         o.Stack.WithdrawKey("k1");
         await Later.Until(async () => { await city.Listen(); return city.Join(p, old) == Refusals.PassKeyWithdrawn; }); Assert.Null(city.Join(p, fresh));
+        var before = o.Stack.KeyList(2, [o.Stack.Book.Rows.First(k => k.Kid == "k1") with { Withdrawn = false }, .. o.Stack.Book.Rows.Where(k => k.Kind != Kinds.Pass)]);      // a list from before all this
         o.Stack.NewKey(Kinds.Pass, "k3"); async Task Signs(string kid) => await Later.Until(async () => Kid((await c.Pass(p, city.Id)).Ok.Pass) == kid && Kid((await c.Pass(p, city.Id)).Ok.Pass) == kid); await Signs("k3"); o.Stack.WithdrawKey("k3"); await Signs("k2");
+        // one file is cut off: only this key is out, and a list that withdraws another one still counts
+        File.WriteAllText(Path.Combine(o.Stack.Keys, "pass-k5.pem"), "-----BEGIN PRIVATE KEY-----"); var l = o.Stack.Book; File.WriteAllText(Path.Combine(o.Stack.Keys, "keys.jws"), o.Stack.KeyList(l.Number + 1, l.Rows.Prepend(new("k5", Kinds.Pass, City.NewKey().Open)))); await Later.Until(async () => (await c.Get<KeysAnswer>("/v1/keys")).Ok.Keys == File.ReadAllText(Path.Combine(o.Stack.Keys, "keys.jws"))); await Signs("k2");
         // a key of ours that is not the one in the list is not used
         System.IO.File.Copy(Path.Combine(o.Stack.Keys, "pass-k2.pem"), Path.Combine(o.Stack.Keys, "pass-k4.pem")); var b = o.Stack.Book; File.WriteAllText(Path.Combine(o.Stack.Keys, "keys.jws"), o.Stack.KeyList(b.Number + 1, b.Rows.Prepend(new("k4", Kinds.Pass, City.NewKey().Open)))); await Task.Delay(6000); await Signs("k2");
         // an older list, or one that no root has signed, changes nothing; a copy that starts now takes the one that lies there
-        var file = Path.Combine(o.Stack.Keys, "keys.jws"); var good = File.ReadAllText(file); File.WriteAllText(file, "eyJ.x.y"); await Task.Delay(6000); Say.Yes(await c.Pass(p, city.Id)); Assert.Equal(good, (await c.Get<KeysAnswer>("/v1/keys")).Ok.Keys); File.WriteAllText(file, good);
-        await o.Stack.StartAgain(); await Later.Until(async () => (await c.Pass(p, city.Id)).No == null); Assert.Equal("k2", Kid((await c.Pass(p, city.Id)).Ok.Pass));
+        var file = Path.Combine(o.Stack.Keys, "keys.jws"); var good = File.ReadAllText(file); File.WriteAllText(file, "eyJ.x.y"); await Task.Delay(6000); Say.Yes(await c.Pass(p, city.Id)); Assert.Equal(good, (await c.Get<KeysAnswer>("/v1/keys")).Ok.Keys); File.WriteAllText(file, before);
+        await o.Stack.StartAgain(); await Later.Until(async () => (await c.Pass(p, city.Id)).No == null); Assert.Equal("k2", Kid((await c.Pass(p, city.Id)).Ok.Pass)); Assert.Equal(good, (await c.Get<KeysAnswer>("/v1/keys")).Ok.Keys);
     }
 }

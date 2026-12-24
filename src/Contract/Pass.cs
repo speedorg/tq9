@@ -42,6 +42,7 @@ namespace Online.Contract
             if (h == null || b == null || s == null || s.Length != 64) return null;
             try
             {
+                if (!Signed.Once(h) || !Signed.Once(b)) return null;
                 var head = JsonSerializer.Deserialize(h, Json.Default.PassHead);
                 if (head == null || head.Alg != Method || head.Typ != Kind || head.Kid == null) return null;
                 var key = keyOf(head.Kid);
@@ -49,10 +50,10 @@ namespace Online.Contract
                 if (!key.VerifyData(Encoding.ASCII.GetBytes(p[0] + "." + p[1]), s, HashAlgorithmName.SHA256)) return null;
                 return JsonSerializer.Deserialize(b, Json.Default.PassBody);
             }
-            catch (JsonException) { return null; }
+            catch (Exception e) when (e is JsonException || e is InvalidOperationException) { return null; }
         }
 
-        /// <summary>What a player signs to show that the key in the pass is his. In it is the key of the city he sees: whoever stands in between cannot use it with the real city (PASS-4).</summary>
+        /// <summary>What a player signs to show that the key in the pass is his. In it is the key of the city he sees: whoever stands in between cannot use it with the real city (PASS-4). It must be the key the encrypted line was opened with, never one that somebody only names: the open key of a city is known to all.</summary>
         public static byte[] Proof(string community, string challenge, string cityKey) => Encoding.UTF8.GetBytes("join\n" + community + "\n" + challenge + "\n" + cityKey);
 
         public static ECDsa? PublicKey(string text)

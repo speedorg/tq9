@@ -16,21 +16,21 @@ namespace Online.Contract
     /// <param name="Kind">The only kind this key may sign.</param>
     public sealed record KeyRow(string Kid, string Kind, string Public, bool Withdrawn = false);
     public sealed record KeysBody(
-        [property: JsonPropertyName("iss")] string World, [property: JsonPropertyName("num")] long Number, [property: JsonPropertyName("iat")] long At, KeyRow[] Keys);
+        [property: JsonPropertyName("iss")] string World, [property: JsonPropertyName("num")] long Number, [property: JsonPropertyName("iat")] long At, [property: JsonRequired] KeyRow[] Keys);
 
     /// <param name="Until">Seconds since 1970; left out = for good.</param>
-    public sealed record Order(long N, string Kind, string Who, long On, long? Until = null);
+    public sealed record Order([property: JsonRequired] long N, [property: JsonRequired] string Kind, [property: JsonRequired] string Who, long On, long? Until = null);
     /// <param name="After">What was asked: these are all orders after that number, up to Next. Numbers have holes after a restore of ours, so not the numbers but this says that nothing is missing.</param>
     /// <param name="Now">Our time in milliseconds.</param>
     public sealed record OrdersBody(
         [property: JsonPropertyName("iss")] string World, [property: JsonPropertyName("aud")] string Community, [property: JsonPropertyName("num")] long Number, [property: JsonPropertyName("iat")] long At,
-        long Life, long After, long Next, long Now, Order[] Orders);
+        [property: JsonRequired] long Life, [property: JsonRequired] long After, [property: JsonRequired] long Next, [property: JsonRequired] long Now, [property: JsonRequired] Order[] Orders);
 
     /// <param name="Key">The open key of the city: who answers under another one is not this city.</param>
     /// <param name="Addresses">Each with its kind in front, as ip:203.0.113.7:7777. A kind a program does not know it leaves alone.</param>
     public sealed record CityRow(string Community, string Name, string Key, string[] Addresses, int Players, int Places, string Version);
     public sealed record CitiesBody(
-        [property: JsonPropertyName("iss")] string World, [property: JsonPropertyName("num")] long Number, [property: JsonPropertyName("iat")] long At, CityRow[] Cities);
+        [property: JsonPropertyName("iss")] string World, [property: JsonPropertyName("num")] long Number, [property: JsonPropertyName("iat")] long At, [property: JsonRequired] CityRow[] Cities);
 
     /// <summary>What a program keeps on its disk about our keys.</summary>
     /// <param name="Withdrawn">No name ever leaves this list.</param>
@@ -61,11 +61,14 @@ namespace Online.Contract
         {
             var body = Signed.Open(text, Kinds.Keys, Json.Default.KeysBody, world, null, kid => roots.TryGetValue(kid, out var r) ? r : null, out var why);
             if (body == null) return why;
-            if (body.Keys == null || body.Keys.Any(k => k?.Kid == null || k.Kind == null || k.Public == null) || body.Keys.Select(k => k.Kid).Distinct().Count() != body.Keys.Length || body.Keys.Any(k => roots.ContainsKey(k.Kid))) return Refusals.BrokenText;
+            if (body.Keys == null || body.Keys.Any(k => k?.Kid == null || k.Kind == null || k.Public == null) || body.Keys.Select(k => k.Kid).Distinct().Count() != body.Keys.Length || body.Keys.Any(k => roots.ContainsKey(k.Kid) || roots.ContainsValue(k.Public) || !IsKey(k.Public)) || body.Keys.Select(k => k.Public).Distinct().Count() != body.Keys.Length) return Refusals.BrokenText;
             foreach (var k in body.Keys.Where(k => k.Withdrawn)) withdrawn.Add(k.Kid);
             if (body.Number <= Number) return Refusals.NotNewer;
             Text = text; Number = body.Number; Rows = body.Keys; rows = body.Keys.ToDictionary(k => k.Kid); return null;
         }
+        static bool IsKey(string open) { using var k = Paper.PublicKey(open); return k != null; }
+        /// <summary>What another copy of the same program knows: only ever more.</summary>
+        public void Learn(KeysMemory other) { foreach (var k in other.Withdrawn) withdrawn.Add(k); if (other.Text != "") Take(other.Text); }
         public bool Withdrawn(string kid) => withdrawn.Contains(kid);
         /// <summary>null = no key of this name may sign this kind.</summary>
         public string? Of(string kind, string kid) => !withdrawn.Contains(kid) && rows.TryGetValue(kid, out var k) && k.Kind == kind ? k.Public : null;
@@ -89,8 +92,8 @@ namespace Online.Contract
         /// <param name="keyOf">The open key with this name, if it may sign this kind.</param>
         public static T? Open<T>(string text, string kind, JsonTypeInfo<T> form, string world, string? community, Func<string, string?> keyOf, out string why) where T : class
         {
-            why = Refusals.TooLarge; if (text.Length > MaxLength) return null;
-            why = Refusals.BrokenText; var p = text.Split('.'); if (p.Length != 3) return null;
+            why = Refusals.TooLarge; if (text?.Length > MaxLength) return null;
+            why = Refusals.BrokenText; var p = (text ?? "").Split('.'); if (p.Length != 3) return null;
             byte[]? h = Paper.Bytes(p[0]), b = Paper.Bytes(p[1]), s = Paper.Bytes(p[2]); if (h == null || b == null || s == null || s.Length != 64) return null;
             try
             {
@@ -106,11 +109,13 @@ namespace Online.Contract
                 if (key == null || !key.VerifyData(Encoding.ASCII.GetBytes(p[0] + "." + p[1]), s, HashAlgorithmName.SHA256) || iss.GetString() != world) return null;
                 why = Refusals.OtherCity; return aud == community ? body : null;
             }
-            catch (JsonException) { return null; }
+            catch (Exception e) when (e is JsonException || e is InvalidOperationException) { return null; }     // the second: letters that are none
         }
+        /// <summary>The name of the key, of a text that was opened.</summary>
+        internal static string KeyName(string text) => JsonSerializer.Deserialize(Paper.Bytes(text.Split('.')[0])!, Json.Default.PassHead)!.Kid;
         static bool Whole(JsonElement e, string name) => e.TryGetProperty(name, out var n) && n.ValueKind == JsonValueKind.Number && n.TryGetInt64(out var v) && v > 0;
         /// <summary>One object, and no name in it twice, at any depth: two readers could take a different one of the two.</summary>
-        static bool Once(byte[] json)
+        internal static bool Once(byte[] json)
         {
             var r = new Utf8JsonReader(json); var names = new Stack<HashSet<string>>(); var first = true;
             while (r.Read())

@@ -56,7 +56,7 @@ public static class Requests
         const string limited = "login";
         app.MapPost("/v1/challenge", (Challenges c, TimeProvider clock) => Say(c.Make(clock.GetUtcNow()))).RequireRateLimiting(limited).WithMetadata(new May(Who.Anybody, "/v1/challenge"));
         app.MapPost(Sessions.Path, Sessions.Token).RequireRateLimiting(limited).WithMetadata(new May(Who.Anybody, Sessions.Path));
-        app.MapGet("/v1/servers", (Places p) => Say(new ServersAnswer(p.List))).WithMetadata(new May(Who.Anybody, "/v1/servers"));
+        app.MapGet("/v1/servers", (Places p) => Say(p.List)).WithMetadata(new May(Who.Anybody, "/v1/servers"));
         app.MapGet("/v1/keys", (Signers s) => Say(new KeysAnswer(set.World, s.Keys))).WithMetadata(new May(Who.Anybody, "/v1/keys"));
         app.MapGet("/v1/well", (Gate g) => Say(new WellAnswer(g.Open, g.Life, set.Copy))).WithMetadata(new May(Who.Anybody, "/v1/well"));
 
@@ -107,7 +107,7 @@ public static class Requests
         app.Server("GET", "/v1/news", async (h, t, id) =>
         {
             var news = await h.Of<Places>().News(t, id, h.Request.Query["after"].FirstOrDefault(), set.World, h.Of<Gate>().Life); var signers = h.Of<Signers>();
-            return new NewsAnswer(signers.Keys, signers.Sign(Kinds.Orders, JsonSerializer.SerializeToUtf8Bytes(news, Json.Default.OrdersBody)));
+            var (keys, orders) = signers.Both(Kinds.Orders, JsonSerializer.SerializeToUtf8Bytes(news, Json.Default.OrdersBody)); return new NewsAnswer(keys, orders);
         });
 
         app.Staff<BanAsk, Yes>("/staff/ban", (h, t, a) => h.Of<Cases>().Ban(t, a));

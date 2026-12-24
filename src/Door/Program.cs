@@ -58,7 +58,7 @@ sealed class Rounds(Work work, Places places, Signers signers, Accounts accounts
         {
             try
             {
-                if (gate.Open) { signers.Load(); await work.In(async t => { await places.MakeList(t); if (n % 600 == 60) await accounts.Sweep(t); return 0; }, stop: stop); }
+                if (gate.Open) { signers.Load(); if (n % 600 == 60) await work.In(async t => { await accounts.Sweep(t); return 0; }, stop: stop); await work.In(async t => { await places.MakeList(t); return 0; }, stop: stop); }
             }
             catch (Exception e) when (e is NpgsqlException or TimeoutException or IOException or UnauthorizedAccessException or InvalidOperationException or Refuse) { log.LogWarning("round: {Why}", e.Message); }
             try { await Task.Delay(gate.Open && signers.Ready ? Places.ListSeconds * 1000 : 200, stop); } catch (OperationCanceledException) { return; }

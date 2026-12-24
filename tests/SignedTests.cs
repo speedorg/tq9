@@ -31,11 +31,11 @@ public sealed class Signs
     }
     [Fact] public void BrokenTexts()
     {
-        var b = Book(); string By(string body) => Signed.Write(Kinds.Orders, "o1", orders, U(body)); var good = By(Good); var p = good.Split('.');
+        var b = Book(); string By(string body) => Signed.Write(Kinds.Orders, "o1", orders, U(body)); foreach (var f in new[] { "\"life\":1,", "\"after\":0,", "\"next\":42,", "\"now\":5000,", "\"kind\":\"banned\",", "\"who\":\"x\"," }) Assert.True(Why(b, By(Good.Replace(f, ""))) == Refusals.BrokenText, f); var good = By(Good); var p = good.Split('.');
         foreach (var body in new[] { Good.Replace("\"num\":42,", ""), Good.Replace("\"num\":42", "\"num\":42,\"num\":43"), Good.Replace("\"num\":42", "\"num\":0"), Good.Replace("\"num\":42", "\"num\":4.5"), Good.Replace("\"num\":42", "\"num\":\"42\""), Good.Replace("\"iat\":5,", ""), Good.Replace("\"iss\":\"test\",", ""),
             Good.Replace($"\"aud\":\"{Mine}\",", ""), Good.Replace($"\"{Mine}\"", "7"), Good.Replace("\"on\":5", "\"on\":5,\"on\":6"), "[]", "null", "", "{" }) Assert.True(Why(b, By(body)) == Refusals.BrokenText, body);
         string Head(string h) => Paper.Text(U(h)) + "." + p[1] + "." + p[2];
-        foreach (var text in new[] { "", "..", p[0] + "." + p[1], good + ".x", p[0] + "." + p[1] + "=." + p[2], p[0] + "." + p[1] + "." + p[2][..^2], Head("""{"alg":"none","kid":"o1","typ":"orders+jwt"}"""), Head("""{"alg":"HS256","kid":"o1","typ":"orders+jwt"}"""), Head("""{"alg":"ES256","kid":"o1","kid":"o0","typ":"orders+jwt"}"""), Head("""{"alg":"ES256","typ":"orders+jwt"}""") })
+        foreach (var text in new[] { null!, "", "..", By("{\"iss\":\"\\ud800\"" + Good[13..]), By(Good.Replace(Mine, "\\ud800")), By("{\"\\ud800\":1," + Good[1..]), p[0] + "." + p[1], good + ".x", p[0] + "." + p[1] + "=." + p[2], p[0] + "." + p[1] + "." + p[2][..^2], Head("""{"alg":"none","kid":"o1","typ":"orders+jwt"}"""), Head("""{"alg":"HS256","kid":"o1","typ":"orders+jwt"}"""), Head("""{"alg":"ES256","kid":"o1","kid":"o0","typ":"orders+jwt"}"""), Head("""{"alg":"ES256","typ":"orders+jwt"}""") })
             Assert.True(Why(b, text) == Refusals.BrokenText, text);
         Assert.Equal(Refusals.WrongKey, Why(b, p[0] + "." + Paper.Text(U(Good.Replace("42", "43"))) + "." + p[2])); Assert.Equal(Refusals.TooLarge, Why(b, new string('A', Signed.MaxLength + 1)));
     }
@@ -43,7 +43,9 @@ public sealed class Signs
     [Fact] public void OnlyARootSaysWhichKeysCount()
     {
         var b = Book(); Assert.Equal(Refusals.NotNewer, b.Take(List(7, Rows))); Assert.Equal(Refusals.WrongKey, b.Take(List(8, Rows, "o1", orders))); Assert.Equal(Refusals.WrongKey, b.Take(List(8, Rows, "root1", root2))); Assert.Equal(Refusals.BrokenText, b.Take(List(8, Rows, more: $"\"aud\":\"{Mine}\",")));
-        Assert.Equal(Refusals.BrokenText, b.Take(List(8, [Rows[0], Rows[0]]))); Assert.Equal(Refusals.BrokenText, b.Take(List(8, [new("root1", Kinds.Orders, Open(orders))]))); Assert.Equal(7, b.Number);
+        Assert.Equal(Refusals.BrokenText, b.Take(List(8, [Rows[0], Rows[0]]))); Assert.Equal(Refusals.BrokenText, b.Take(List(8, [new("root1", Kinds.Orders, Open(orders))])));
+        // one key under two names, a root as a key of ours, a key that is none: and nothing of such a list counts, also not its number
+        foreach (var bad in new KeyRow[] { new("o2", Kinds.Orders, Open(pass)), new("o2", Kinds.Orders, Open(root2)), new("o2", Kinds.Orders, "AAAA") }) Assert.Equal(Refusals.BrokenText, b.Take(List(8, [Rows[0] with { Withdrawn = true }, .. Rows[1..], bad]))); Assert.NotNull(b.Of(Kinds.Pass, "p1")); Assert.Equal(7, b.Number);
         // the second root counts as much, and what the new list forgets stays dead
         Assert.Null(b.Take(List(8, [.. Rows[..3], Rows[3] with { Withdrawn = false }], "root2", root2))); Assert.Null(b.Of(Kinds.Orders, "o0")); Assert.NotNull(b.Of(Kinds.Orders, "o1")); Assert.Null(b.Of(Kinds.Cities, "o1"));
         var again = new KeyBook(World, Roots, b.Memory()); Assert.Equal(8, again.Number); Assert.Null(again.Of(Kinds.Orders, "o0")); Assert.True(again.Withdrawn("o0"));
@@ -52,6 +54,7 @@ public sealed class Signs
         // a file on the disk of a city that somebody has changed is not a list
         Assert.Equal(0, new KeyBook(World, Roots, b.Memory() with { Text = List(9, Rows, "root1", old) }).Number);
     }
+    sealed record Theirs(Order[] Orders);                        // they write no life, after, next and now yet
     /// <summary>The same examples as whoever built the other side: ONLINE_VECTORS is the folders with them, with a semicolon between.</summary>
     [Fact] public void ExamplesOfTheOtherSide()
     {
@@ -66,7 +69,7 @@ public sealed class Signs
             string? said; if (t.GetProperty("take").GetBoolean()) said = b.Take(text);
             else if (typ == "keys+jwt") { var other = new KeyBook(world, [keys["root1"], keys["root2"]], KeysMemory.None); said = other.Take(text); }
             else if (typ == "cities+jwt") said = b.Open(text, Kinds.Cities, Json.Default.CitiesBody, null, out var w1) == null ? w1 : null;
-            else said = b.Open(text, Kinds.Orders, Json.Default.OrdersBody, Mine, out var w2) is { } o ? o.Orders.Any(i => i.Until <= 0) ? Refusals.BrokenText : null : w2;
+            else said = b.Open(text, Kinds.Orders, (System.Text.Json.Serialization.Metadata.JsonTypeInfo<Theirs>)JsonSerializerOptions.Web.GetTypeInfo(typeof(Theirs)), Mine, out var w2) is { } o ? o.Orders.Any(i => i.Until <= 0) ? Refusals.BrokenText : null : w2;
             Assert.True((said ?? "fine") == S(t, "answer"), $"{S(t, "case")}: we say {said ?? "fine"}, they {S(t, "answer")}"); seen++;
         }
         foreach (var t in Read("proofs.jsonl").Where(t => t.TryGetProperty("open_key", out _)))

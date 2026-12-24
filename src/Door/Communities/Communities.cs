@@ -122,20 +122,21 @@ public sealed class Places(TimeProvider clock, DoorSettings set, Signers signers
             """, new { community, from });
         var next = rows.Count == 0 ? from : rows[^1].N;
         // an end within a second counts to the end of that second: no ban ends early
-        return new(world, community.ToString(), Math.Max(next, 1), t.Now.ToUnixTimeSeconds(), life, from, next, t.Now.ToUnixTimeMilliseconds(), [.. rows.Select(r => new Order(r.N, r.Kind, r.Person.ToString(), r.At.ToUnixTimeSeconds(), r.Until?.AddTicks(TimeSpan.TicksPerSecond - 1).ToUnixTimeSeconds()))]);
+        return new(world, community.ToString(), Math.Max(next, 1), t.Now.ToUnixTimeSeconds(), life, from, next, t.Now.ToUnixTimeMilliseconds(), [.. rows.Select(r => new Order(r.N, r.Kind, r.Person.ToString(), r.At.ToUnixTimeSeconds(), r.Until is { } u ? (u.UtcTicks + TimeSpan.TicksPerSecond - 1) / TimeSpan.TicksPerSecond - DateTimeOffset.UnixEpoch.Ticks / TimeSpan.TicksPerSecond : null))]);
     }
     public Task NewLife(Tx t, long life) => t.Do("update communities.community set news = @first", new { first = life << 32 });
 
     // ---- the list: made ready every few seconds, asked for from memory (COMM-6)
-    volatile string? list;
-    public string List => list ?? throw new Refuse(Refusals.TryAgain, 503) { RetryAfter = 2 };
+    volatile ServersAnswer? list;
+    public ServersAnswer List => list ?? throw new Refuse(Refusals.TryAgain, 503) { RetryAfter = 2 };
     public async Task MakeList(Tx t)
     {
         var rows = await t.Many<(string Id, string Name, string Key, string Addresses, int Players, int Places, string Version)>("""
             select c.id::text, c.name, c.open_key, array_to_string(a.addresses, ' '), a.players, a.places, a.version from communities.alive a join communities.community c on c.id = a.community
             left join door.account o on o."Id" = c.owner where a.at > @from and not c.closed and coalesce(o."ShutUntil" <= @Now, true)
-              and not exists (select from door.buyer b join door.shut_by s on s.hash = b.hash where b.account = c.owner and s.until > @Now) order by a.players desc, c.id
+              and not exists (select from door.buyer b join door.shut_by s on s.hash = b.hash where b.account = c.owner and s.until > @Now) order by a.players desc, c.id limit 1000
             """, new { from = clock.GetUtcNow() - Silent, t.Now });
-        list = signers.Sign(Kinds.Cities, JsonSerializer.SerializeToUtf8Bytes(new CitiesBody(set.World, t.Now.ToUnixTimeMilliseconds(), t.Now.ToUnixTimeSeconds(), [.. rows.Select(r => new CityRow(r.Id, r.Name, r.Key, r.Addresses.Split(' '), r.Players, r.Places, r.Version))]), Json.Default.CitiesBody));
+        list = null;                                                     // without a key that counts there is no list, also not the last one
+        var (keys, text) = signers.Both(Kinds.Cities, JsonSerializer.SerializeToUtf8Bytes(new CitiesBody(set.World, t.Now.ToUnixTimeMilliseconds(), t.Now.ToUnixTimeSeconds(), [.. rows.Select(r => new CityRow(r.Id, r.Name, r.Key, r.Addresses.Split(' '), r.Players, r.Places, r.Version))]), Json.Default.CitiesBody)); list = new(keys, text);
     }
 }

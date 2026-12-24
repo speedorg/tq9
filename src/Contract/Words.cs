@@ -60,7 +60,8 @@ namespace Online.Contract
     public sealed record NewKeyAnswer(string? Key, bool Again);
     public sealed record PassAsk(string Community, string PlayerKey);
     /// <param name="City">The open key of the city he goes to: he shows the pass to nobody who has another one.</param>
-    public sealed record PassAnswer(string Pass, string Person, DateTimeOffset Until, string City);
+    /// <param name="Keys">The signed list of our keys. He gives it to the city together with the pass.</param>
+    public sealed record PassAnswer(string Pass, string Person, DateTimeOffset Until, string City, string Keys);
     /// <param name="Port">0 = not to be reached by its network address, only by the relay.</param>
     /// <param name="Relay">A further address of a kind we know, as name:number.</param>
     public sealed record AliveAsk(int Port, int Players, int Places, string Version, string? Relay = null);
@@ -68,7 +69,7 @@ namespace Online.Contract
     // signed texts, see Signed.cs: what they say counts only with a key that a root has signed
     public sealed record NewsAnswer(string Keys, string Orders);
     public sealed record KeysAnswer(string World, string Keys);
-    public sealed record ServersAnswer(string Cities);
+    public sealed record ServersAnswer(string Keys, string Cities);
     public sealed record WellAnswer(bool Open, long Life, string Copy);
     public sealed record BanAsk(string Request, string Account, string Reason, DateTimeOffset? Until, string By, string? Note);
     public sealed record StaffAsk(string Account, string By);
@@ -117,7 +118,7 @@ namespace Online.Contract
     [JsonSerializable(typeof(WellAnswer)), JsonSerializable(typeof(BanAsk)), JsonSerializable(typeof(StaffAsk)), JsonSerializable(typeof(UnbanAsk))]
     [JsonSerializable(typeof(DeleteAsk)), JsonSerializable(typeof(WaresAnswer)), JsonSerializable(typeof(BuyAsk)), JsonSerializable(typeof(OrderAsk)), JsonSerializable(typeof(OrderAnswer)), JsonSerializable(typeof(SpendAsk)), JsonSerializable(typeof(SpendAnswer))]
     [JsonSerializable(typeof(PurseAnswer)), JsonSerializable(typeof(GiftAsk)), JsonSerializable(typeof(StaffOrderAsk)), JsonSerializable(typeof(SalesAsk)), JsonSerializable(typeof(LetAsk)), JsonSerializable(typeof(ReleaseAsk)), JsonSerializable(typeof(TillAnswer))]
-    [JsonSerializable(typeof(PassHead)), JsonSerializable(typeof(PassBody)), JsonSerializable(typeof(GateMemory)), JsonSerializable(typeof(KeysBody)), JsonSerializable(typeof(OrdersBody)), JsonSerializable(typeof(CitiesBody))]
+    [JsonSerializable(typeof(PassHead)), JsonSerializable(typeof(PassBody)), JsonSerializable(typeof(GateMemory)), JsonSerializable(typeof(KeysMemory)), JsonSerializable(typeof(KeysBody)), JsonSerializable(typeof(OrdersBody)), JsonSerializable(typeof(CitiesBody))]
     [JsonSerializable(typeof(LeaveAsk)), JsonSerializable(typeof(ReturnAsk)), JsonSerializable(typeof(CallAnswer)), JsonSerializable(typeof(ReserveAsk)), JsonSerializable(typeof(WorkAsk)), JsonSerializable(typeof(WorkAnswer))]
     [JsonSerializable(typeof(DoneAsk)), JsonSerializable(typeof(PermissionAsk)), JsonSerializable(typeof(PermissionAnswer)), JsonSerializable(typeof(KnowAsk)), JsonSerializable(typeof(KnowAnswer)), JsonSerializable(typeof(CallHomeAsk)), JsonSerializable(typeof(StaysAnswer))]
     public sealed partial class Json : JsonSerializerContext { }

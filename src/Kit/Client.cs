@@ -114,7 +114,7 @@ public sealed class Client(Stack s, HttpClient? own = null)
     public Task<Said<RegisterAnswer>> Register(Person p, string name, Guid? request = null, string? open = null) => As<RegisterAnswer>(p, "/v1/communities/register", new RegisterAsk((request ?? Guid.NewGuid()).ToString(), name, open ?? City.NewKey().Open));
     public Task<Said<NewKeyAnswer>> NewKey(Person p, string community, Guid? request = null, string? open = null) => As<NewKeyAnswer>(p, "/v1/communities/new-key", new NewKeyAsk((request ?? Guid.NewGuid()).ToString(), community, open));
     /// <summary>The list as a player's program takes it: the keys from the roots, then the list with the key for it.</summary>
-    public async Task<CityRow[]> Cities(string? copy = null) { var b = s.Book; _ = b.Take((await Get<KeysAnswer>("/v1/keys", null, copy)).Ok.Keys); var a = await Get<ServersAnswer>("/v1/servers", null, copy); return (b.Open(a.Ok.Cities, Kinds.Cities, Json.Default.CitiesBody, null, out var why) ?? throw new InvalidOperationException("the list of cities: " + why)).Cities; }
+    public async Task<CityRow[]> Cities(string? copy = null) { var b = new KeyBook(s.World, s.Roots, KeysMemory.None); var a = await Get<ServersAnswer>("/v1/servers", null, copy); _ = b.Take(a.Ok.Keys); return (b.Open(a.Ok.Cities, Kinds.Cities, Json.Default.CitiesBody, null, out var why) ?? throw new InvalidOperationException("the list of cities: " + why)).Cities; }
     public async Task<City> NewCity(Person owner, string name = "Test city") { var k = City.NewKey(); var r = (await Register(owner, name, null, k.Open)).Ok; return new City(this, r.Community, r.Key!, k.Secret); }
     public Task<Said<PassAnswer>> Pass(Person p, string community) => As<PassAnswer>(p, "/v1/pass", new PassAsk(community, p.PublicKey(community)));
 
@@ -141,7 +141,7 @@ public sealed class City(Client c, string id, string key, string secret, GateMem
     public void Restart(TimeProvider? with = null) => Gate = new CityGate(JsonSerializer.Deserialize(JsonSerializer.Serialize(Gate.Memory(), Json.Default.GateMemory), Json.Default.GateMemory)!, with ?? clock ?? TimeProvider.System, Open, c.Stack.Roots);
     public Task<Said<AliveAnswer>> Alive(int port = 7777, int players = 1, string? relay = null) => c.Post<AliveAnswer>("/v1/alive", new AliveAsk(port, players, 64, "0.1", relay), Auth);
     public Task<Said<NewsAnswer>> News(string? after = null) => c.Get<NewsAnswer>("/v1/news?after=" + (after ?? Gate.After), Auth);
-    public async Task<OrdersBody> Listen() { var n = (await News()).Ok; Gate.Take(n); return c.Stack.Read(n); }
+    public async Task<OrdersBody> Listen() { var n = (await News()).Ok; if (Gate.Take(n) is { } no) throw new InvalidOperationException("the city does not take the news: " + no); return c.Stack.Read(n); }
     /// <summary>The news in clear, checked as the city does.</summary>
     public async Task<OrdersBody> Read(string? after = null) => c.Stack.Read((await News(after)).Ok);
     /// <summary>null = he is in.</summary>
