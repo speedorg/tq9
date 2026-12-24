@@ -83,7 +83,7 @@ namespace Online.Contract
     public static class Labels { public const int Mods = 1, PrivatePc = 2, OwnerSeesAddress = 4, NoWordOfOurs = 8, Trial = 16, NewWithPlatform = 32, AsksPlatform = 64, HasGoods = 128, All = 65535; }
     public static class CityStates { public const int Open = 1, Full = 2, Closing = 3, Trial = 4; }
     /// <summary>Once an hour: how far the city is. It writes the word down before it sends it, and sends the same one until we say yes. So we notice a city that was put back from a copy although it does not know it itself (WORD).
-    /// Also at every start, before it opens: the word that stands on its disk, once more. And a new one after each departure that got a yes, before it says done: a copy from before the departure is behind from then on.
+    /// Also at every start, before it opens: the word that stands on its disk, once more, and then trips/work: does that hold an answer to a call the city does not know, it was put back too. And a new one after each departure that got a yes, before it says done: a copy from before the departure is behind from then on.
     /// set-back and old-life end the word that waits: it is thrown away in the same step that writes down the new life (trips/know), and the next one has the number after KnowAnswer.Last.</summary>
     /// <param name="Life">The name of its life, as for the trips.</param>
     /// <param name="Number">One higher for each new word, over all lives. New ones are at least 10 seconds apart, else slow-down.</param>
@@ -109,6 +109,9 @@ namespace Online.Contract
     public sealed record SeatPassAsk(string Number);
     /// <param name="Pass">null = nobody has confirmed yet.</param>
     public sealed record SeatPassAnswer(string? Pass, string? Person = null, DateTimeOffset? Until = null, string? City = null, string? Keys = null);
+    public sealed record LooksAsk(string Community);
+    /// <param name="Text">Signed, kind statement. His PC keeps it and brings it with him.</param>
+    public sealed record LooksAnswer(string Keys, string Text, DateTimeOffset Until);
     // signed texts, see Signed.cs: what they say counts only with a key that a root has signed
     public sealed record NewsAnswer(string Keys, string Orders);
     /// <param name="Ended">The signed words that we are no more, see Ended.cs. A city asks for them when it hears service-ended, a program when it starts.</param>
@@ -183,7 +186,7 @@ namespace Online.Contract
     [JsonSerializable(typeof(PurseAnswer)), JsonSerializable(typeof(GiftAsk)), JsonSerializable(typeof(StaffOrderAsk)), JsonSerializable(typeof(SalesAsk)), JsonSerializable(typeof(LetAsk)), JsonSerializable(typeof(ReleaseAsk)), JsonSerializable(typeof(TillAnswer))]
     [JsonSerializable(typeof(PassHead)), JsonSerializable(typeof(PassBody)), JsonSerializable(typeof(GateMemory)), JsonSerializable(typeof(KeysMemory)), JsonSerializable(typeof(KeysBody)), JsonSerializable(typeof(OrdersBody)), JsonSerializable(typeof(CitiesBody))]
     [JsonSerializable(typeof(SeatCodeAsk)), JsonSerializable(typeof(SeatCodeAnswer)), JsonSerializable(typeof(SeatAsk)), JsonSerializable(typeof(SeatLookAnswer)), JsonSerializable(typeof(SeatPassAsk)), JsonSerializable(typeof(SeatPassAnswer)), JsonSerializable(typeof(SeatBody))]
-    [JsonSerializable(typeof(BulkAsk)), JsonSerializable(typeof(BulkBody)), JsonSerializable(typeof(PlaceAsk)), JsonSerializable(typeof(WordAsk)), JsonSerializable(typeof(PlayingAsk)), JsonSerializable(typeof(PlayingAnswer))]
+    [JsonSerializable(typeof(LooksAsk)), JsonSerializable(typeof(LooksAnswer)), JsonSerializable(typeof(LooksBody)), JsonSerializable(typeof(BulkAsk)), JsonSerializable(typeof(BulkBody)), JsonSerializable(typeof(PlaceAsk)), JsonSerializable(typeof(WordAsk)), JsonSerializable(typeof(PlayingAsk)), JsonSerializable(typeof(PlayingAnswer))]
     [JsonSerializable(typeof(EndedBody)), JsonSerializable(typeof(EndedMemory)), JsonSerializable(typeof(EndAnswer)), JsonSerializable(typeof(EndAsk))]
     [JsonSerializable(typeof(LeaveAsk)), JsonSerializable(typeof(ReturnAsk)), JsonSerializable(typeof(CallAnswer)), JsonSerializable(typeof(ReserveAsk)), JsonSerializable(typeof(WorkAsk)), JsonSerializable(typeof(WorkAnswer))]
     [JsonSerializable(typeof(DoneAsk)), JsonSerializable(typeof(PermissionAsk)), JsonSerializable(typeof(PermissionAnswer)), JsonSerializable(typeof(KnowAsk)), JsonSerializable(typeof(KnowAnswer)), JsonSerializable(typeof(KnowBody)), JsonSerializable(typeof(KnowPartAsk)), JsonSerializable(typeof(KnowPart)), JsonSerializable(typeof(CallHomeAsk)), JsonSerializable(typeof(StaysAnswer))]

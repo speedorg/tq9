@@ -15,8 +15,8 @@ public sealed class Town(Client c, City door, Random dice, Func<bool> trouble)
         public string Life = Lives.L1; public string? Know;
         public Dictionary<string, One> Own = []; public Dictionary<(string Home, string Person), (long Number, string Call)> Guests = []; public HashSet<(string, string)> Rooms = []; public Dictionary<string, Out> Outs = [];
         /// <summary>The hourly word: the number of the last one that got a yes, and the one that waits for it.</summary>
-        public long N, Change; public WordAsk? Waits;
-        public Disk Copy() => new() { N = N, Change = Change, Waits = Waits, Life = Life, Know = Know, Own = new(Own), Guests = new(Guests), Rooms = [.. Rooms], Outs = new(Outs) };
+        public long N, Change; public string Sum = ""; public WordAsk? Waits;
+        public Disk Copy() => new() { N = N, Sum = Sum, Change = Change, Waits = Waits, Life = Life, Know = Know, Own = new(Own), Guests = new(Guests), Rooms = [.. Rooms], Outs = new(Outs) };
     }
     public string Id => door.Id;
     public Disk D = new();
@@ -55,7 +55,7 @@ public sealed class Town(Client c, City door, Random dice, Func<bool> trouble)
     /// <summary>WORD: only an older life may ever hear that it was put back.</summary>
     public async Task Word()
     {
-        if (D.Know != null) return; var mine = D; var w = D.Waits ??= new(D.Life, D.N + 1, ++D.Change, Guid.NewGuid().ToString("N"));
+        if (D.Know != null) return; var mine = D; var w = D.Waits ??= new(D.Life, D.N + 1, ++D.Change, D.Sum = Guid.NewGuid().ToString("N"));
         await Send<Yes>("/v1/word", w, _ => { if (D == mine && D.Waits == w) { D.N = w.Number; D.Waits = null; } }, no => { if (no.Refusal == Refusals.SetBack && !Old) Assert.Fail($"{Id[..4]} is healthy and hears set-back for its word {w.Number}, change {w.Change}"); });
     }
     public async Task Late() { if (late.Count == 0) return; var i = dice.Next(late.Count); var one = late[i]; late.RemoveAt(i); await one(); }

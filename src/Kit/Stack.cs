@@ -85,7 +85,7 @@ public sealed class Stack
         await Pg.Drop(s.Database); await Pg.Create(s.Database);        // what a broken first try left behind
         foreach (var k in KeyFolder.Names) System.IO.File.WriteAllText(Path.Combine(s.Keys, k), Convert.ToHexString(RandomNumberGenerator.GetBytes(32)));
         using (var e = ECDsa.Create(ECCurve.NamedCurves.nistP256)) System.IO.File.WriteAllText(Path.Combine(s.Keys, "token.pem"), e.ExportPkcs8PrivateKeyPem());
-        s.MakeRoots(); System.IO.File.Delete(s.ListFile); foreach (var (kind, kid) in new[] { (Kinds.Pass, "k1"), (Kinds.Orders, "o1"), (Kinds.Cities, "c1"), (Kinds.Deletion, "d1"), (Kinds.Seat, "s1") }) s.NewKey(kind, kid);
+        s.MakeRoots(); System.IO.File.Delete(s.ListFile); foreach (var (kind, kid) in new[] { (Kinds.Pass, "k1"), (Kinds.Orders, "o1"), (Kinds.Cities, "c1"), (Kinds.Deletion, "d1"), (Kinds.Seat, "s1"), (Kinds.Looks, "l1") }) s.NewKey(kind, kid);
         Directory.CreateDirectory(s.KeeperKeys); System.IO.File.WriteAllText(Path.Combine(s.KeeperKeys, "keeper.key"), (keeper ? Environment.GetEnvironmentVariable("ONLINE_KEEPER_KEY") : null) ?? Convert.ToHexString(RandomNumberGenerator.GetBytes(32)));
         s.KeeperKey("journal", s.Keys); s.File.Create(); System.IO.File.WriteAllText(s.Made, Pg.Steps);
         await s.Sql("update shell.gate set open = true, why = null");
@@ -146,7 +146,7 @@ public sealed class Stack
     public void NewKey(string kind, string kid)
     {
         if (!System.Text.RegularExpressions.Regex.IsMatch(kid, "^[a-z0-9]{1,20}$") || kid.StartsWith("root")) throw new ArgumentException("a key is called like k2");
-        if (kind is not (Kinds.Pass or Kinds.Orders or Kinds.Cities or Kinds.Deletion or Kinds.Seat or Kinds.Ended or Kinds.Bulk)) throw new ArgumentException("kinds: pass orders cities deletion seatpass ended bulk");
+        if (kind is not (Kinds.Pass or Kinds.Orders or Kinds.Cities or Kinds.Deletion or Kinds.Seat or Kinds.Ended or Kinds.Bulk or Kinds.Looks)) throw new ArgumentException("kinds: pass orders cities deletion seatpass statement ended bulk");
         if (Book.Rows.Any(k => k.Kid == kid)) throw new InvalidOperationException($"there is a key {kid} already");
         using var e = ECDsa.Create(ECCurve.NamedCurves.nistP256); System.IO.File.WriteAllText(Path.Combine(kind == Kinds.Bulk ? RootFolder : Keys, $"{kind}-{kid}.pem"), Pem(e));        // the second key is no more on our machine than a root
         PutList(Book.Rows.Prepend(new(kid, kind, Paper.Text(e.ExportSubjectPublicKeyInfo()))));

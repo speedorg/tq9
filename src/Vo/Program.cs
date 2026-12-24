@@ -227,7 +227,7 @@ sealed class Commands
         s.KillAll(); Started(await s.StartAll());          // the keeper too: it starts first and together with the others
     }
     /// <summary>Makes a further signing key and a new list of keys, signed by the first root; it is used from the next round on, without a restart.</summary>
-    /// <param name="kind">pass, orders, cities, deletion, seatpass, ended for whoever takes over from us, or bulk for orders to all cities.</param>
+    /// <param name="kind">pass, orders, cities, deletion, seatpass, statement, ended for whoever takes over from us, or bulk for orders to all cities.</param>
     /// <param name="kid">Its name, for example k2.</param>
     public void NewKey([Argument] string kind, [Argument] string kid) { Here().NewKey(kind, kid); Console.WriteLine("made " + kid); }
     /// <summary>Withdraws a signing key for ever.</summary>

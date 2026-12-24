@@ -85,6 +85,8 @@ public sealed class Places(DoorSettings set, Signers signers)
     /// <summary>The open key of an open community; null = there is none.</summary>
     public Task<string?> KeyOf(Tx t, Guid id) => t.One<string?>("select open_key from communities.community where id = @id and not closed", new { id });
     public Task<string?> NameOf(Tx t, Guid id) => t.One<string?>("select name from communities.community where id = @id and not closed", new { id });
+    /// <summary>The same, and it is held: two acts about one community stand in the journal in the order in which they count.</summary>
+    public async Task<bool> Alone(Tx t, Guid id) => await t.One<Guid?>("select id from communities.community where id = @id and not closed for update", new { id }) != null;
     public Task<bool> Open(Tx t, Guid id) => t.One<bool>("select exists (select from communities.community where id = @id and not closed)", new { id });
 
     /// <summary>A server shows "Server number.secret". One hash, compared in constant time.</summary>
@@ -143,6 +145,8 @@ public sealed class Places(DoorSettings set, Signers signers)
               and n < coalesce((select min(w.n) from communities.news w join shell.journal j on j.id = w.entry where w.community = @community and not j.written), 9223372036854775807)
             order by n limit 500
             """, new { community, from });
+        // a page is one signed text and has at most 1.4 MB: what does not fit comes with the next question
+        var size = 0; rows = [.. rows.TakeWhile(r => (size += r.Text?.Length ?? 0) <= 700_000)];
         var next = rows.Count == 0 ? from : rows[^1].N;
         // an end within a second counts to the end of that second: no ban ends early
         return new(world, community.ToString(), Math.Max(next, 1), t.Now.ToUnixTimeSeconds(), life, from, next, t.Now.ToUnixTimeMilliseconds(), [.. rows.Select(r => new Order(r.N, r.Kind, r.Person?.ToString(), r.At.ToUnixTimeSeconds(), r.Until is { } u ? (u.UtcTicks + TimeSpan.TicksPerSecond - 1) / TimeSpan.TicksPerSecond - DateTimeOffset.UnixEpoch.Ticks / TimeSpan.TicksPerSecond : null, r.Deletion, r.What, r.Text))], ask);

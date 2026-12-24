@@ -10,7 +10,7 @@ public sealed class Signers(KeyFolder folder, DoorSettings set, ILogger<Signers>
 {
     public const string File = "keys.jws", EndFile = "ended.jws";
     const string Seen = "keys-seen.json";                            // the newest list and every withdrawn name we ever took: a start with an older file must not bring one back
-    static readonly string[] Needed = [Kinds.Pass, Kinds.Orders, Kinds.Cities, Kinds.Deletion, Kinds.Seat];
+    static readonly string[] Needed = [Kinds.Pass, Kinds.Orders, Kinds.Cities, Kinds.Deletion, Kinds.Seat, Kinds.Looks];
     sealed record Ring(string Kid, string Public, ECDsa Key);
     /// <summary>The list and the keys that go with it, always changed together.</summary>
     sealed record Now(string Text, Dictionary<string, Ring> Rings, KeyRow[] Good);

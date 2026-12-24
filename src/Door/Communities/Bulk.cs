@@ -36,7 +36,7 @@ public sealed class Bulk(Places places, Signers signers, DoorSettings set)
     {
         if (!Guid.TryParse(a.Request, out var id) || !Guid.TryParse(a.Community, out var community) || a.By is not { Length: > 0 and <= 40 } || a.Back && a.Until != null || a.Until <= t.Now) throw new Refuse(Refusals.BadRequest);
         if (await t.Did(id, "place", "community", community)) return new();
-        if (!await places.Open(t, community)) throw new Refuse(Refusals.NoSuchCommunity, 404);
+        if (!await places.Alone(t, community)) throw new Refuse(Refusals.NoSuchCommunity, 404);
         var e = new PlaceEntry(id, community, a.Back ? t.Now : a.Until is { } u && u < ForGood ? u : ForGood, a.By); await t.Journal("place", e, id); await Set(t, e); return new();
     }
     public Task Set(Tx t, PlaceEntry e) => places.Hide(t, e.Community, e.Until, e.Until == ForGood ? null : e.Until);

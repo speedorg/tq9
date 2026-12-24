@@ -132,7 +132,7 @@ public sealed partial class Trips
             if (had == e) { t.Replays(entry); return new(); }        // the first yes may have been lost because the journal was away: this one waits for the same line
             if (e.N <= had.N || e.Life == had.Life && (e.Change < had.Change || e.Change == had.Change && e.Sum != had.Sum)) throw new Refuse(Refusals.SetBack, 409);
             // each new one is a line in the journal for ever
-            if (at + TimeSpan.FromSeconds(set.WordSeconds) > t.Now && at <= t.Now) throw new Refuse(Refusals.SlowDown, 429) { RetryAfter = set.WordSeconds };
+            if ((t.Now - at).Duration() < TimeSpan.FromSeconds(set.WordSeconds)) throw new Refuse(Refusals.SlowDown, 429) { RetryAfter = set.WordSeconds };
         }
         await t.Journal("word", e); await SetWord(t, e); return new();
     }

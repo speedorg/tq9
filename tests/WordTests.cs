@@ -54,6 +54,16 @@ public sealed class Words(Shared s) : Backend(s)
         Say.Is(Refusals.OldLife, await Word(city, a, 3, 300)); Say.Is(Refusals.SetBack, await Word(city, b, 2, 150)); Say.Yes(await Word(city, b, 3, 150)); Say.Is(Refusals.SetBack, await Word(city, b, 4, 149));
         Assert.Null((await C.Post<KnowAnswer>("/v1/trips/know", new KnowAsk(Life(), null), (await C.NewCity(await Somebody())).Auth)).Ok.Last);
     }
+    /// <summary>WORD-4: the city falls over right after a departure, and a copy from before it is put back. One of two things says so before it opens.</summary>
+    [Fact] public async Task PutBackAfterADeparture()
+    {
+        var l = await Land.Make(C, Environment.TickCount, 2, 2); var home = l.Towns[0]; await home.Word(); var copy = home.D.Copy(); await home.Leave(l.Towns[1], [l.Person(0, 0)]); await l.Towns[1].Work(); await l.Towns[1].Work();
+        Task<Said<WorkAnswer>> Work() => C.Post<WorkAnswer>("/v1/trips/work", new WorkAsk(copy.Life), l.Doors[0].Auth); Task<Said<Yes>> Old() => Word(l.Doors[0], copy.Life, 1, copy.Change, copy.Sum);
+        // the new word was not said yet: the old one is still good, but there is an answer to a call that this disk does not know
+        Say.Yes(await Old()); Assert.DoesNotContain((await Work()).Ok.Answers, x => copy.Outs.ContainsKey(x.Call)); Assert.Single((await Work()).Ok.Answers);
+        // it was said, and then done: nothing waits any more, but the old word is behind
+        await home.Word(); await home.Work(); await home.Work(); Assert.Empty((await Work()).Ok.Answers); Say.Is(Refusals.SetBack, await Old());
+    }
     [Fact] public async Task HisOwnPcSaysIt()
     {
         var p = await Somebody(); var eve = await Somebody(); var city = await C.NewCity(await Somebody()); var pass = (await C.Pass(p, city.Id)).Ok.Pass; Task<Said<PlayingAnswer>> Plays(Person who, string text) => C.As<PlayingAnswer>(who, "/v1/playing", new PlayingAsk(text));

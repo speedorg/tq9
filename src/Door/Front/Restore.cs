@@ -14,7 +14,7 @@ namespace Online.Front;
 public sealed class Restore(Accounts accounts, Places places, Cases cases, Forgetting forgetting, Trips trips, Bulk bulk) : IReplay
 {
     long life;
-    public string Acts => "bans, deletions, new communities and trips";
+    public string Acts => "bans, deletions, new communities, trips and orders to all cities";
     public async Task NewLife(Tx t, long life) { this.life = life; await places.NewLife(t, life); }
     public async Task<string> Done(Tx t, bool lost) { await accounts.EndEverybody(t); await Codes.Restored(t); await t.OneClock(TimeSpan.Zero); if (lost) await forgetting.JournalLost(t); return "everybody logs in again, " + await Trips.Restored(t, lost); }
     public async Task Again(Tx t, Entry a)

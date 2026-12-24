@@ -11,7 +11,7 @@ namespace Online.Contract
 {
     // Everything we sign has one form (KEY-1): head.body.signature as a JWS, ES256 only, and each kind has keys of its own. The pass is in Pass.cs; it is older and has no number.
 
-    public static class Kinds { public const string Pass = "pass", Keys = "keys", Orders = "orders", Cities = "cities", Deletion = "deletion", Seat = "seatpass", Ended = "ended", Bulk = "bulk"; }
+    public static class Kinds { public const string Pass = "pass", Keys = "keys", Orders = "orders", Cities = "cities", Deletion = "deletion", Seat = "seatpass", Ended = "ended", Bulk = "bulk", Looks = "statement"; }
 
     /// <param name="Kind">The only kind this key may sign.</param>
     public sealed record KeyRow(string Kid, string Kind, string Public, bool Withdrawn = false);
@@ -42,6 +42,15 @@ namespace Online.Contract
     public sealed record SeatBody(
         [property: JsonPropertyName("iss")] string World, [property: JsonPropertyName("aud")] string Community, [property: JsonPropertyName("num")] long Number, [property: JsonPropertyName("iat")] long At,
         [property: JsonPropertyName("exp"), JsonRequired] long Until, [property: JsonRequired] string Who, [property: JsonPropertyName("pk"), JsonRequired] string PlayerKey, [property: JsonRequired] string Pc, [property: JsonRequired] string Life);
+    /// <summary>What a person may wear and use in one community: brought by his own PC, true without us for 30 days (LOOKS).</summary>
+    /// <param name="Number">Our time in milliseconds before we looked. A lower one than the city has is older.</param>
+    /// <param name="Until">In seconds. Later the city wants a fresh one; whether it takes the old one while none can be had, the city decides.</param>
+    public sealed record LooksBody(
+        [property: JsonPropertyName("iss")] string World, [property: JsonPropertyName("aud")] string Community, [property: JsonPropertyName("num")] long Number, [property: JsonPropertyName("iat")] long At,
+        [property: JsonPropertyName("exp"), JsonRequired] long Until, [property: JsonRequired] string Who, [property: JsonRequired] LooksRow[] May);
+    /// <param name="Id">A random name of this row for this community alone. It ends when what it stands for was taken back; the same thing got again has another one.</param>
+    /// <param name="Until">In seconds; left out = as long as a statement holds it.</param>
+    public sealed record LooksRow([property: JsonRequired] string Id, [property: JsonRequired] string What, long? Until = null);
     /// <param name="After">What was asked: these are all orders after that number, up to Next. Numbers have holes after a restore of ours, so not the numbers but this says that nothing is missing.</param>
     /// <param name="Now">Our time in milliseconds.</param>
     /// <param name="Ask">The random word of the question. Only so the city knows that this is no answer of yesterday.</param>
@@ -107,7 +116,7 @@ namespace Online.Contract
     public static class Signed
     {
         public const int MaxLength = 1_400_000;
-        static readonly string[] All = { Kinds.Keys, Kinds.Orders, Kinds.Cities, Kinds.Deletion, Kinds.Seat, Kinds.Ended, Kinds.Bulk };
+        static readonly string[] All = { Kinds.Keys, Kinds.Orders, Kinds.Cities, Kinds.Deletion, Kinds.Seat, Kinds.Ended, Kinds.Bulk, Kinds.Looks };
 
         /// <summary>The text for a body that is JSON already.</summary>
         public static string Write(string kind, string kid, ECDsa key, byte[] body)

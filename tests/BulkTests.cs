@@ -22,7 +22,7 @@ public sealed class Calls
         Assert.Equal(2 * 2, await s.Ask<long>("select count(*) from communities.news")); var late = await c.NewCity(await c.Enter("late"));
         foreach (var city in new[] { one, closed, late })
         {
-            await city.Listen(); Assert.False(city.Gate.IsBack(NewsKinds.FileBack, File)); Assert.True(city.Gate.IsBack(NewsKinds.Build, "0.9.1")); Assert.False(city.Gate.IsBack(NewsKinds.Build, "0.9.2")); Assert.Equal(2, city.Gate.Backs().Length);
+            await city.Listen(); Assert.False(city.Gate.IsBack(NewsKinds.FileBack, File)); Assert.True(city.Gate.IsBack(NewsKinds.Build, "0.9.1")); Assert.False(city.Gate.IsBack(NewsKinds.Build, "0.9.2")); Assert.Equal(2, city.Gate.Backs().Count);
         }
         await c.MoveClock(TimeSpan.FromMinutes(61)); await one.Listen(); Assert.True(one.Gate.IsBack(NewsKinds.FileBack, File)); Assert.False(one.Gate.IsBack(NewsKinds.FileBack, Other)); one.Restart(); Assert.True(one.Gate.IsBack(NewsKinds.FileBack, File));
         // the second key was stolen: nothing it signed counts, and another one may sign the same
@@ -35,10 +35,12 @@ public sealed class Calls
         await using var o = await Make(); var (s, c) = (o.Stack, o.C); var city = await c.NewCity(await c.Enter("one")); var o1 = await city.Listen(); var good = s.SignBulk("b1", Body(s, NewsKinds.FileBack, File));
         string byNews = s.SignWith("orders-o1.pem", Kinds.Bulk, "o1", JsonSerializer.SerializeToUtf8Bytes(Body(s, NewsKinds.FileBack, File), Json.Default.BulkBody));
         var n = o1.Next; Order Next(string kind, string? what, string? text) => new(++n, kind, null, 1, null, null, what, text);
-        Order[] bad = [Next(NewsKinds.FileBack, File, null), Next(NewsKinds.FileBack, File, byNews), Next(NewsKinds.FileBack, File, "x"), Next(NewsKinds.FileBack, Other, good), Next(NewsKinds.Build, File, good), Next(NewsKinds.FileBack, null, null), Next("a-new-kind", null, null)];
+        Order[] bad = [Next(NewsKinds.FileBack, File, null), Next(NewsKinds.FileBack, File, byNews), Next(NewsKinds.FileBack, File, "x"), Next(NewsKinds.FileBack, File, new string('x', 3000)), Next(NewsKinds.FileBack, null, null), Next("a-new-kind", null, null)];
         var body = o1 with { After = o1.Next, Next = n + 1, Orders = [.. bad, new(n + 1, NewsKinds.Banned, "somebody", 1)], Ask = null, Now = s.Now.ToUnixTimeMilliseconds() };
         string Signs(OrdersBody b) => s.SignWith("orders-o1.pem", Kinds.Orders, "o1", JsonSerializer.SerializeToUtf8Bytes(b, Json.Default.OrdersBody)); Assert.Null(city.Gate.Take(new(s.KeysNow, Signs(body))));
         Assert.Empty(city.Gate.Backs()); Assert.False(city.Gate.IsBack(NewsKinds.FileBack, File)); Assert.False(city.Gate.IsBack(NewsKinds.FileBack, Other)); Assert.True(city.Gate.Memory().Banned.ContainsKey("somebody"));
+        // only the inner text says what is called back
+        n += 2; Assert.Null(city.Gate.Take(new(s.KeysNow, Signs(body with { After = n - 1, Next = n, Orders = [new(n, NewsKinds.Build, null, 1, null, null, Other, good)] })))); Assert.True(city.Gate.IsBack(NewsKinds.FileBack, File)); Assert.False(city.Gate.IsBack(NewsKinds.Build, Other)); n--;
         // an order about a person needs one
         Assert.Equal(Refusals.BrokenText, city.Gate.Take(new(s.KeysNow, Signs(body with { After = n + 1, Next = n + 2, Orders = [new(n + 2, NewsKinds.Banned, null, 1)] }))));
         // the same is seen before it is sent
@@ -47,11 +49,30 @@ public sealed class Calls
         // and the program does not start beside such a key
         s.KillAll(); System.IO.File.Copy(System.IO.Path.Combine(s.Folder, "roots", "bulk-b1.pem"), System.IO.Path.Combine(s.Keys, "bulk-b1.pem")); Assert.DoesNotContain("READY", await s.Start("a"));
     }
+    /// <summary>One copy of ours knows the new key already, the city does not: it keeps the order, and counts it when it knows the key.</summary>
+    [Fact] public async Task KeyComesLater()
+    {
+        await using var o = await Own.Make(); var (s, c) = (o.Stack, o.C); var city = await c.NewCity(await c.Enter("one")); var o1 = await city.Listen(); var before = s.KeysNow; s.NewKey(Kinds.Bulk, "b1"); var now = s.Now.ToUnixTimeSeconds();
+        var soon = s.SignBulk("b1", Body(s, NewsKinds.Build, "7", 200)); var good = s.SignBulk("b1", Body(s, NewsKinds.FileBack, File)); var n = o1.Next;
+        Assert.Null(city.Gate.Take(new(before, s.SignWith("orders-o1.pem", Kinds.Orders, "o1", JsonSerializer.SerializeToUtf8Bytes(o1 with { After = n, Next = n + 2, Orders = [new(n + 1, NewsKinds.FileBack, null, 1, null, null, File, good), new(n + 2, NewsKinds.Build, null, 1, null, null, "7", soon)], Ask = null }, Json.Default.OrdersBody)))));
+        Assert.False(city.Gate.IsBack(NewsKinds.FileBack, File)); city.Restart(); Assert.Null(city.Gate.TakeKeys(s.KeysNow)); Assert.True(city.Gate.IsBack(NewsKinds.FileBack, File));
+        // its clock is four minutes fast, which it may be; what counts in three minutes does not count yet
+        var fast = new Fast(TimeSpan.FromMinutes(4)); var gate = new CityGate(city.Gate.Memory(), fast, city.Open, s.Roots); Assert.Null(gate.Take((await c.Get<NewsAnswer>("/v1/news?" + gate.Question(), city.Auth)).Ok)); Assert.True(gate.IsBack(NewsKinds.FileBack, File)); Assert.False(gate.IsBack(NewsKinds.Build, "7"));
+    }
+    sealed class Fast(TimeSpan by) : TimeProvider { public override DateTimeOffset GetUtcNow() => base.GetUtcNow() + by; }
+    /// <summary>Hundreds of the longest texts there can be: page after page, none of them too long, none lost.</summary>
+    [Fact] public async Task ManyFit()
+    {
+        await using var o = await Own.Make(); var (s, c) = (o.Stack, o.C); var city = await c.NewCity(await c.Enter("one")); var o1 = await city.Listen(); var entry = await s.Ask<Guid>("select id from shell.journal limit 1");
+        await s.Sql($"insert into communities.bulk (id, kind, what, text, made) select gen_random_uuid(), 'build-dangerous', 'v' || i, rpad(i || '-', 2048, 'x'), now() from generate_series(1, 900) i; insert into communities.news (community, n, kind, entry, at, bulk) select '{city.Id}', {o1.Next} + row_number() over (order by b.id), b.kind, '{entry}', now(), b.id from communities.bulk b; update communities.community set news = {o1.Next + 900}");
+        for (var i = 0; i < 9 && city.Gate.Memory().Back?.Length != 900; i++) { var a = (await city.News()).Ok; Assert.InRange(a.Orders.Length, 1, Signed.MaxLength); Assert.Null(city.Gate.Take(a)); } Assert.Equal(900, city.Gate.Memory().Back!.Length); Assert.Empty(city.Gate.Backs());
+    }
     [Fact] public async Task WhoeverRegistersNow()
     {
         await using var o = await Make(); var (s, c) = (o.Stack, o.C); var people = new List<Person>(); for (var i = 0; i < 24; i++) people.Add(await c.Enter("p" + i));
-        // an order is on its way for a second, and all of them register meanwhile
-        var held = s.Sql("begin; select pg_advisory_xact_lock_shared(8); select pg_sleep(1); commit;"); await Task.Delay(200); var send = Send(c, s.SignBulk("b1", Body(s, NewsKinds.FileBack, File))); var cities = await Task.WhenAll(people.Select(async (p, i) => { await Task.Delay(i * 60); return await c.NewCity(p); })); await held; Say.Yes(await send);
+        // an order is on its way: it has seen who is there, and is not done for two seconds. All of them register meanwhile
+        var first = await c.NewCity(await c.Enter("first")); await s.Sql($"create function public.slow() returns trigger language plpgsql as 'begin perform pg_sleep(2); return null; end'; create trigger slow after insert on communities.news for each row when (new.community = '{first.Id}') execute function public.slow()");
+        var send = Send(c, s.SignBulk("b1", Body(s, NewsKinds.FileBack, File))); await Task.Delay(300); var cities = await Task.WhenAll(people.Select(async (p, i) => { await Task.Delay(i * 40); return await c.NewCity(p); })); Say.Yes(await send);
         foreach (var city in cities) { var heard = await city.Listen(); Assert.True(city.Gate.IsBack(NewsKinds.FileBack, File)); Assert.Equal(1, await s.Ask<long>($"select count(*) from communities.news where community = '{city.Id}'")); }
     }
     [Fact] public async Task OutOfTheList()
