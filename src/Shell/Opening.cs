@@ -25,12 +25,13 @@ public sealed class Opening(Work work, JournalFile file, Settings set, IReplay o
         // only what the database does not know is kept: the journal of years does not fit into memory
         var (ids, fresh, most, beat, last, missed) = (new HashSet<Guid>(), new List<Entry>(), 1L, 0L, 0L, false);
         var damage = new Damage();
-        file.Each(0, (l, s) =>
+        var end = file.Each(0, (l, s) =>
         {
             damage.See(l, s);
             beat = Math.Max(beat, l?.Beat ?? 0); last = Math.Max(last, l?.Life ?? 0); missed |= l?.Lost == true && l.Life > here;
             if (l?.Act is { } a && ids.Add(a.Id)) { most = Math.Max(most, a.No); if (!known.ContainsKey(a.Id)) fresh.Add(a); }
         });
+        if (end < 0) return "journal-cut: it got shorter while it was read; nothing was changed";
         var lost = known.Count(k => k.Value && !ids.Contains(k.Key));
         if (counted > beat + 1 && !journalIsLost) return $"journal-short: the database counted to {counted}, the journal only to {beat}; say --journal-is-lost if you know that {own.Acts} since then are lost";
         var bad = file.Damaged(damage);

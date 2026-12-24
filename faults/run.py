@@ -34,7 +34,7 @@ FAULTS = [  # line of SPEC, name, tests that must fail, [(file, old, new)]
  ('SHELL-9', 'journalCanBeChanged', ['Shape.ProgramCannot'], [('db/003-rights.sql', 'grant select, insert, update (written) on shell.journal', 'grant select, insert, update on shell.journal')]),
  ('SHELL-11', 'loginInTrace', ['Trace.'], [(D+'Door/Sessions.cs', 'who = await Enter(tx,', 'System.Diagnostics.Activity.Current?.SetTag("who", login); who = await Enter(tx,')]),
  ('SHELL-12', 'nakedNo', ['Crash.DatabaseAway', 'Crash.DatabaseHangs'], [('src/Shell/Web.cs', 'catch (Exception e) when (Away(e))', 'catch (Exception e) when (Away(e) && false)')]),
- ('SHELL-13', 'noBeat', ['RestoreQuiet.'], [('src/Shell/Journal.cs', 'beat = Math.Max(beat, l?.Beat ?? 0);', 'beat = row.Beat;')]),
+ ('SHELL-13', 'noBeat', ['RestoreQuiet.'], [('src/Shell/Journal.cs', 'if (lives > row.Life || beat > row.Beat)', 'if (lives > row.Life)'), ('src/Shell/Journal.cs', 'if (row.Beat > beat + 1 || row.Life > lives)', 'if (row.Life > lives)')]),
  ('SHELL-14', 'wrongOrder', ['Restore.WholeStory'], [('src/Shell/Opening.cs', '.OrderBy(a => a.No))', '.OrderByDescending(a => a.No))')]),
  ('DOOR-1', 'twoSteps', ['Door.TwoHundred'], [('db/001-login-tables.sql', 'PRIMARY KEY ("LoginProvider", "ProviderKey")', 'PRIMARY KEY ("LoginProvider", "ProviderKey", "UserId")'), (D+'Door/Sessions.cs', 'await accounts.Login(t, hash); ', ''), (D+'Door/Sessions.cs', 'await accounts.Now(t, hash, id);', '')]),
  ('BAN-1', 'accountAfterLogin', ['Bans.BansOnOld'], [(D+'Door/Accounts.cs', 'is { } now) await Take(t, now);', 'is { } now) _ = now;'), ('src/Shell/Work.cs', 'when (turn < 4 &&', 'when (turn < 1 &&')]),

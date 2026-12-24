@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
+using Microsoft.Extensions.Logging.Abstractions;
+using Npgsql;
 using Online.Contract;
 using Online.Kit;
 using Online.Shell;
@@ -32,6 +34,33 @@ public sealed class Large
             }
         }
         finally { Directory.Delete(folder, true); }
+    }
+    /// <summary>The real file in small pieces; the third, sixth and ninth reading fail, or the file is cut after the first piece.</summary>
+    sealed class Bad(string folder, bool cut) : IPlace
+    {
+        readonly FolderPlace real = new(folder); int asked;
+        public bool There => real.There; public bool Gone => real.Gone; public void Create(byte[] first) => real.Create(first); public long Append(byte[] lines) => real.Append(lines);
+        public byte[]? Read(long from, int most) => ++asked > 1 && cut ? null : asked is 3 or 6 or 9 ? throw new IOException("the line broke") : real.Read(from, Math.Min(most, 700));
+    }
+    sealed class Nothing : IReplay { public string Acts => "acts"; public Task NewLife(Tx t, long life) => Task.CompletedTask; public Task Again(Tx t, Entry act) => Task.CompletedTask; public Task<string> Done(Tx t, bool lost) => Task.FromResult(""); }
+    [Fact] public async Task ReadingFailsInTheMiddle()
+    {
+        await using var o = await Own.Make(); var s = o.Stack; foreach (var n in new[] { "kim", "lee", "sam" }) Say.Yes(await o.C.Ban((await o.C.Enter(n)).Account)); await s.Backup(); s.KillAll();
+        // a damaged line that a person has seen: counted twice it would look like new damage and shut us for good
+        await File.AppendAllTextAsync(s.File.Path, "abc\n"); var (code, said) = await s.Open(journalIsLost: true); Assert.True(code == 0, said);
+        for (var i = 0; i < 9; i++) s.File.Append([new Line(Beat: 0)]);
+        await using var db = NpgsqlDataSource.Create(await s.AdminLine()); var set = new Settings { Database = await s.AdminLine(), Keys = s.Keys }; var work = new Work(db, TimeProvider.System, new Chance(), set);
+        var gate = new Gate(work, new JournalFile(new Bad(s.Journal, false)), set, NullLogger<Gate>.Instance); var tries = 0; while (!await gate.Push()) Assert.True(++tries < 30, gate.Why);
+        Assert.True(tries > 1); Assert.Equal("open", await s.StateOf());
+        // cut while it is opened by hand: the beginning alone is not the journal
+        var life = await s.Ask<long>("select life from shell.gate"); said = await new Opening(work, new JournalFile(new Bad(s.Journal, true)), set, new Nothing()).Open(false); Assert.StartsWith("journal-cut", said); Assert.Equal(life, await s.Ask<long>("select life from shell.gate"));
+    }
+    [Fact] public async Task DamageUnderANewDatabase()
+    {
+        // the program runs, has read the file and remembers it; then a line of it goes bad and the database is put back as it was: only the file can tell
+        await using var o = await Own.Make(new() { ["BeatSeconds"] = "600" }); var s = o.Stack; var p = await o.C.Enter("kim"); Say.Yes(await o.C.Ban(p.Account)); await Task.Delay(1500); await s.Backup();
+        var path = s.File.Path; byte[] all; await using (var f = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite)) { all = new byte[f.Length]; await f.ReadExactlyAsync(all); f.Seek(all.AsSpan().IndexOf("cheating"u8), SeekOrigin.Begin); f.WriteByte((byte)'C'); }
+        await s.Restore(); await Later.Until(async () => await s.StateOf() == "shut, journal-damaged");
     }
     [Fact] public async Task OpenedAfterARestore()
     {

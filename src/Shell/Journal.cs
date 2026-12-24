@@ -45,7 +45,8 @@ public sealed class JournalFile(IPlace place)
     }
 
     /// <summary>Every line from there on, in pieces: the journal of a few years is larger than one text can be. A line that nobody can read is a null. Returns where the next reading starts, -1 = the file is shorter than that: somebody cut it.</summary>
-    public long Each(long from, Action<Line?, string> see)
+    /// <param name="till">Told after each piece: if the next one fails, go on from there, else a line would be seen twice.</param>
+    public long Each(long from, Action<Line?, string> see, Action<long>? till = null)
     {
         var rest = Array.Empty<byte>();
         while (place.Read(from + rest.Length, 4 << 20) is { } b)
@@ -53,14 +54,20 @@ public sealed class JournalFile(IPlace place)
             if (b.Length == 0) return from;
             byte[] all = [.. rest, .. b]; var end = Array.LastIndexOf(all, (byte)'\n') + 1; rest = all[end..]; from += end;
             foreach (var s in Encoding.UTF8.GetString(all, 0, end).Split('\n', StringSplitOptions.RemoveEmptyEntries)) see(Of(s), s);
+            till?.Invoke(from);
         }
         return -1;
     }
     /// <summary>All whole lines from <paramref name="from"/> on, at once: for a piece that is known to be small.</summary>
     public (List<Line> Lines, long Next) Read(long from = 0) { var all = new List<Line>(); var next = Each(from, (l, _) => { if (l != null) all.Add(l); }); return (next < 0 ? [] : all, next); }
-    public (int All, int New) Damaged() { var d = new Damage(); Each(0, d.See); return Damaged(d); }
+    public (int All, int New) Damaged() { var d = new Damage(); if (Each(0, d.See) < 0) throw Shorter(); return Damaged(d); }
     /// <summary>The same when somebody has read the file already: only if he found something it is read again, for a torn line may stand whole before itself too.</summary>
-    public (int All, int New) Damaged(Damage d) { if (d.All > 0) Each(0, (l, s) => { if (l != null) d.Whole(s); }); return (d.All, d.New); }
+    public (int All, int New) Damaged(Damage d)
+    {
+        if (d.All > 0 && !d.Sure) { if (Each(0, (l, s) => { if (l != null) d.Whole(s); }) < 0) throw Shorter(); d.Sure = true; }
+        return (d.All, d.New);
+    }
+    static IOException Shorter() => new("the journal got shorter while it was read");
 }
 /// <summary>Lines nobody can read any more, in which an act may have stood. Not a torn one that stands whole elsewhere or is still the last,
 /// not a beat. What a person had seen when he opened is told apart: nobody asks him twice.</summary>
@@ -69,9 +76,11 @@ public sealed class Damage
     readonly List<string> bad = []; int seen;
     public int All => bad.Count;
     public int New => bad.Count - seen;
+    /// <summary>The whole file was searched for the whole form of each of them.</summary>
+    public bool Sure { get; set; }
     public void See(Line? l, string s)
     {
-        if (l == null) { if (!(s.Length > 17 && s[17..].StartsWith("{\"beat\""))) bad.Add(s); return; }
+        if (l == null) { if (!(s.Length > 17 && s[17..].StartsWith("{\"beat\""))) { bad.Add(s); Sure = false; } return; }
         if (l.Life != null) seen = l.Bad ?? 0;
         Whole(s);
     }
@@ -84,12 +93,14 @@ public sealed class Gate(Work work, JournalFile file, Settings s, ILogger<Gate> 
     sealed record Row(long Life, bool Open, long Beat, long Written, string? Why, string Home);
     /// <summary>Which database this is: one that was put back has another number, or its PostgreSQL was started anew.</summary>
     const string Here = "(select oid::text from pg_database where datname = current_database()) || ' ' || extract(epoch from pg_postmaster_start_time())::text";
-    readonly HashSet<Guid> inFile = []; readonly Damage damage = new();
+    HashSet<Guid> inFile = []; Damage damage = new();
     readonly SemaphoreSlim one = new(1);
     long read, beat = -1, lives, life, nextBeat, seenBeat, seenWritten;
     bool compared;
-    /// <summary>Seconds. The first look at a journal of years takes a while, and the other copies wait for it: with the short limit of a request they would never open.</summary>
-    const int Long = 600;
+    /// <summary>The database (<see cref="Here"/>) for which the file was read.</summary>
+    string readFor = "";
+    /// <summary>Seconds, for the one question that reads the whole table: with the short limit of a request a program with a large journal would never open.</summary>
+    const int Long = 120;
     volatile string home = "";
     volatile bool open;
     public bool Open => open;
@@ -116,20 +127,35 @@ public sealed class Gate(Work work, JournalFile file, Settings s, ILogger<Gate> 
     async Task Look()
     {
         await using var c = await work.Db.OpenConnectionAsync();
-        // held over the commit, until the beat is in the file too; if we die, the database lets go of it
-        await c.ExecuteAsync($"select pg_advisory_lock({s.GateLock})", commandTimeout: Long);
-        try { await Look(c); } finally { if (c.State == System.Data.ConnectionState.Open) await c.ExecuteAsync($"select pg_advisory_unlock({s.GateLock})"); }
+        // reading a journal of years takes a while: before the lock, for the other copies write meanwhile, and outside a transaction, for an idle one is ended
+        if (!compared) Ahead();
+        if (await Locked(c)) return;
+        Ahead(); await Locked(c);
     }
-    async Task Look(NpgsqlConnection c)
+    /// <summary>False = another database than the last time. Nothing we remember of the file counts any more, it is to be read anew.</summary>
+    async Task<bool> Locked(NpgsqlConnection c)
+    {
+        // held over the commit, until the beat is in the file too; if we die, the database lets go of it
+        await c.ExecuteAsync($"select pg_advisory_lock({s.GateLock})");
+        try { return await Look(c); } finally { if (c.State == System.Data.ConnectionState.Open) await c.ExecuteAsync($"select pg_advisory_unlock({s.GateLock})"); }
+    }
+    void Ahead() { if (!file.Gone) { More(); file.Damaged(damage); } }
+    long More() => file.Each(read, (l, s) => { damage.See(l, s); if (l?.Act is { } a) inFile.Add(a.Id); lives = Math.Max(lives, l?.Life ?? 0); beat = Math.Max(beat, l?.Beat ?? 0); }, at => read = at);
+
+    async Task<bool> Look(NpgsqlConnection c)
     {
         long? told = null;
         await using (var t = await c.BeginTransactionAsync())
         {
             var row = await c.QuerySingleAsync<Row>("select life, open, beat, written, why, " + Here + $" as home from {s.Books}.gate", transaction: t);
-            if (home != row.Home) { compared = false; }
+            if (readFor != row.Home)
+            {
+                var first = readFor == ""; readFor = row.Home; compared = false;
+                if (!first) { (inFile, damage, read, beat, lives) = ([], new(), 0, -1, 0); return false; }
+            }
             var why = await Misfit(c, t, row);
-            if (why != null && row.Open) { await c.ExecuteAsync($"update {s.Books}.gate set open = false, why = @why", new { why }, t); await t.CommitAsync(); Shut(why); return; }
-            if (!row.Open) { Shut(row.Why ?? "shut"); return; }
+            if (why != null && row.Open) { await c.ExecuteAsync($"update {s.Books}.gate set open = false, why = @why", new { why }, t); await t.CommitAsync(); Shut(why); return true; }
+            if (!row.Open) { Shut(row.Why ?? "shut"); return true; }
             home = row.Home; Interlocked.Exchange(ref life, row.Life);
             var due = (await c.QueryAsync<(long No, Guid Id, DateTime At, string Kind, string Body)>(
                 $"select no, id, at, kind, body::text from {s.Books}.journal where not written order by no", transaction: t)).AsList();
@@ -151,6 +177,7 @@ public sealed class Gate(Work work, JournalFile file, Settings s, ILogger<Gate> 
             if (told != null) file.Append([new Line(Beat: told)]);
             if (!open) { open = true; Why = "open"; log.LogInformation("open, life {Life}", row.Life); }
         }
+        return true;
     }
     void Shut(string why) { if (open || Why != why) log.LogError("SHUT: {Why}", why); open = false; Why = why; }
 
@@ -159,14 +186,12 @@ public sealed class Gate(Work work, JournalFile file, Settings s, ILogger<Gate> 
     async Task<string?> Misfit(NpgsqlConnection c, NpgsqlTransaction t, Row row)
     {
         if (file.Gone) return "journal-gone";
-        var next = file.Each(read, (l, s) => { damage.See(l, s); if (l?.Act is { } a) inFile.Add(a.Id); lives = Math.Max(lives, l?.Life ?? 0); beat = Math.Max(beat, l?.Beat ?? 0); });
-        if (next < 0) return "journal-cut";
-        read = next;
+        if (More() < 0) return "journal-cut";
         if (!compared && file.Damaged(damage).New > 0) return "journal-damaged";
         if (lives > row.Life || beat > row.Beat) return "old-copy";
         if (row.Beat > beat + 1 || row.Life > lives) return "journal-short";
         if (compared && row.Written == inFile.Count) return null;
-        var (both, lost) = (0, false);
+        var (both, lost) = (0, false); await c.ExecuteAsync($"set local statement_timeout = {Long * 1000}", transaction: t);
         foreach (var (id, written) in await c.QueryAsync<(Guid, bool)>($"select id, written from {s.Books}.journal", transaction: t, commandTimeout: Long)) if (inFile.Contains(id)) both++; else lost |= written;
         if (both < inFile.Count) return "old-copy";
         if (lost) return "journal-short";
