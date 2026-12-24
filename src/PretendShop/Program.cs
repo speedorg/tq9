@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
 // A shop that takes no money and has bad days on purpose. For tests only; it knows nothing of our books and shares no code with them.
@@ -39,8 +40,7 @@ app.MapPost("/pretend/bank", (BankAsk a) => Change(a.Order, s => s is { State: "
 app.MapPost("/pretend/lie", (Sale a) => Change(a.Order, _ => a));
 app.MapPost("/pretend/mood", (Mood m) => { mood = m; return true; });
 app.MapGet("/pretend/all", () => all.Values.OrderBy(s => s.At).ToArray());
-Console.WriteLine($"READY {port} open");
-await app.RunAsync();
+await app.StartAsync(); Console.WriteLine($"READY {port} open"); await app.WaitForShutdownAsync();
 
 bool Change(string order, Func<Sale?, Sale?> how)
 {

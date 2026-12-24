@@ -24,12 +24,14 @@ create table till.orders (
     coins bigint not null check (coins between 1 and 1000000), cents bigint not null check (cents between 1 and 50000),
     state text not null check (state in ('asked', 'paid', 'back', 'failed')), made timestamptz not null, ask_at timestamptz, asks int not null default 0,
     part_cents bigint not null default 0, -- paid back in part, and a person has seen it or will
-    doubt text, judged text,              -- a word of the shop about money that went back which cannot be true: nobody has judged it yet; and the last one a person has judged
     back_at timestamptz, back_how text, unique (account, request)
 );
 create index orders_due on till.orders (ask_at) where ask_at is not null;
 create index orders_account on till.orders (account);
 create index orders_back on till.orders (back_at) where back_at is not null;
+-- words of the shop about money that went back which cannot be true. Each stays until a person has judged it, and then never comes back (TILL-4)
+create table till.doubt (order_id bigint not null references till.orders, word text not null, judged bool not null default false, primary key (order_id, word));
+create index doubt_open on till.doubt (order_id) where not judged;
 -- coins somebody has: bought (same number as the order) or given by us. hold: wish = we ask the shop to pay back, staff = a person must look. wishes: how many there were; a late "no" to an older one ends no newer one
 create table till.lot (
     id bigint primary key check (id > 0), account uuid not null references till.purse, bought bool not null, size bigint not null check (size between 1 and 1000000),
@@ -53,7 +55,7 @@ insert into till.sales (until) values (null);
 create table till.strange (order_no text not null, said text not null, at timestamptz not null, primary key (order_no, said));
 
 grant usage on schema till to till;
-grant select, insert, update on till.gate, till.orders, till.lot, till.spending, till.sales to till;
+grant select, insert, update on till.gate, till.orders, till.lot, till.spending, till.sales, till.doubt to till;
 grant select, insert on till.purse, till.part, till.strange to till;
 grant update (account) on till.purse to till;
 grant select on till.pack, till.thing to till;

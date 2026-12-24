@@ -88,10 +88,12 @@ namespace Online.Contract
     public sealed record GiftAsk(string Request, string Account, long Coins, string By, string Reason);
     public sealed record StaffOrderAsk(string Request, string Order, string By);
     /// <param name="Back">The cents that had gone back when he looked.</param>
-    public sealed record ReleaseAsk(string Request, string Order, long Back, string By);
+    /// <param name="Doubts">The odd words he saw and has judged.</param>
+    public sealed record ReleaseAsk(string Request, string Order, long Back, string By, string[]? Doubts = null);
     public sealed record LetAsk(string Request, string By);
     public sealed record SalesAsk(string Request, bool Open, string By);
-    public sealed record HeldLot(string Order, string Account, string Hold, string? Why, long Size, long Cents, long BackCents, int Asks);
+    /// <param name="Doubts">What the shop said that cannot be true, and nobody has judged.</param>
+    public sealed record HeldLot(string Order, string Account, string Hold, string? Why, long Size, long Cents, long BackCents, int Asks, string[] Doubts);
     public sealed record StrangeWord(string Order, string Said, DateTimeOffset At);
     public sealed record TillAnswer(DateTimeOffset? SalesUntil, string? Why, long Waiting, HeldLot[] Held, StrangeWord[] Strange);
 

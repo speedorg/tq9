@@ -79,7 +79,7 @@ public sealed class Books(TillSettings set)
         if (said.State is "charged" && (said.Cents, said.BackCents) != (o.Cents, 0) || said.State is "back" && (said.Cents, said.BackCents) != (o.Cents, o.Cents) || said.State is "part" && (said.Cents != o.Cents || said.BackCents < 1 || said.BackCents >= o.Cents)) return await Odd(t, o, said);
         switch (said.State)
         {
-            case "none" or "begun" or "failed" when said.BackCents != 0: return await Odd(t, o, said);
+            case not ("charged" or "part" or "back") when said.BackCents != 0: return await Odd(t, o, said);
             case "none" when o.State == "asked" && o.Made < t.Now.AddHours(-1):
             case "begun" when o.State == "asked" && o.Made < t.Now.AddDays(-1):
             case "failed" when o.State == "asked":
@@ -96,7 +96,7 @@ public sealed class Books(TillSettings set)
                 }
                 break;
             case "back": await Back(t, o); return true;
-            default: if (o.State == "paid") return await Odd(t, o, said); await Strange(t, said.Order, "a word we do not know: " + said.State); return false;
+            default: await Strange(t, said.Order, "a word we do not know: " + said.State); return false;
         }
         await Quiet(t, id); return true;
     }
@@ -107,15 +107,17 @@ public sealed class Books(TillSettings set)
         await Strange(t, said.Order, $"{said.State}: {said.Cents} cents, {said.BackCents} of them back. Our order is {o.Cents}");
         await t.Do("update till.orders set state = 'failed' where id = @Id and state = 'asked'", new { o.Id }); await Quiet(t, o.Id);
         var e = new DoubtEntry(said.Order, $"{said.State} {said.Cents} {said.BackCents}");
-        if ((said.State != "charged" || said.BackCents != 0) && o.State != "back" && await t.One<bool>("select doubt is distinct from @Word and judged is distinct from @Word from till.orders where id = @Id", new { o.Id, e.Word })) { await t.Journal("doubt", e); await SetDoubt(t, e); }
+        if ((said.State != "charged" || said.BackCents != 0) && o.State != "back" && !await t.One<bool>("select exists (select from till.doubt where order_id = @Id and word = @Word)", new { o.Id, e.Word })) { await t.Journal("doubt", e); await SetDoubt(t, e); }
         return false;
     }
     static async Task SetDoubt(Tx t, DoubtEntry e)
     {
-        var id = long.Parse(e.Order); await t.Do("update till.orders set doubt = @Word where id = @id", new { id, e.Word });
+        var id = long.Parse(e.Order); await t.Do("insert into till.doubt (order_id, word) values (@id, @Word) on conflict do nothing", new { id, e.Word });
+        await t.Do("update till.orders set state = 'failed', ask_at = null where id = @id and state = 'asked'", new { id });
         await t.Do("update till.lot set hold = 'staff', hold_why = 'odd-word' where id = @id and hold is null and not gone", new { id });
     }
-    public static Task<string?> Doubt(Tx t, long id) => t.One<string>("select doubt from till.orders where id = @id", new { id });
+    const string Unjudged = "exists (select from till.doubt where order_id = @id and not judged)";
+    static Task<List<string>> Doubts(Tx t, long id) => t.Many<string>("select word from till.doubt where order_id = @id and not judged", new { id });
     /// <summary>Nothing more to ask the shop, unless a wish still waits.</summary>
     static Task Quiet(Tx t, long id) => t.Do("update till.orders set ask_at = null where id = @id and not exists (select from till.lot l where l.id = orders.id and l.hold = 'wish')", new { id });
     static async Task Paid(Tx t, Order o)
@@ -127,7 +129,7 @@ public sealed class Books(TillSettings set)
     {
         var id = long.Parse(e.Order);
         if (await t.Do("update till.orders set state = 'paid' where id = @id and state in ('asked', 'failed')", new { id }) == 1)
-            await t.Do("insert into till.lot (id, account, bought, size, free, made, hold, hold_why) select id, account, true, coins, coins, @at, case when doubt is not null then 'staff' end, case when doubt is not null then 'odd-word' end from till.orders where id = @id", new { id, at });
+            await t.Do("insert into till.lot (id, account, bought, size, free, made, hold, hold_why) select id, account, true, coins, coins, @at, case when " + Unjudged + " then 'staff' end, case when " + Unjudged + " then 'odd-word' end from till.orders where id = @id", new { id, at });
     }
     public static Task Strange(Tx t, string order, string said) =>
         t.Do("insert into till.strange (order_no, said, at) values (@order, @said, @Now) on conflict do nothing", new { order = order.Length > 40 ? order[..40] : order, said, t.Now });
@@ -189,14 +191,14 @@ public sealed class Books(TillSettings set)
     {
         if (await Held(t, id) is not { } o || await LotOf(t, id) is not { Hold: "wish" } || await t.One<int>("select wishes from till.lot where id = @id", new { id }) != wish) return;
         // one line, not two: half of it would free coins whose money is partly gone
-        if (o.PartCents > 0 || await Doubt(t, id) != null) { var h = new HoldEntry(id.ToString(), "staff", o.PartCents > 0 ? "part-refund" : "odd-word", o.PartCents, null, true); await t.Journal("hold", h); await SetHold(t, h); }
+        if (o.PartCents > 0 || (await Doubts(t, id)).Count > 0) { var h = new HoldEntry(id.ToString(), "staff", o.PartCents > 0 ? "part-refund" : "odd-word", o.PartCents, null, true); await t.Journal("hold", h); await SetHold(t, h); }
         else { var e = new FreeEntry(id.ToString(), true, null); await t.Journal("free", e); await SetFree(t, e); }
     }
     static async Task SetFree(Tx t, FreeEntry e)
     {
         var id = long.Parse(e.Order);
         await t.Do("update till.lot set hold = null, hold_why = null, denied = denied or @Denied where id = @id and not gone", new { id, e.Denied }); await Quiet(t, id);
-        if (e.By != null) await t.Do("update till.orders set judged = coalesce(doubt, judged), doubt = null where id = @id", new { id });
+        if (e.By != null) await t.Do("update till.doubt set judged = true where order_id = @id", new { id });
     }
 
     /// <summary>TILL-5, 10: the money went back at the shop. Too many of these in one hour, and a person looks first: the lot stays frozen until he says so, however long that takes.</summary>
@@ -244,13 +246,13 @@ public sealed class Books(TillSettings set)
     }
     /// <summary>A person has looked at a lot that was paid back in part and lets it go on. Money that went back whole is never released: "let" books it, or a give-back for this one.</summary>
     /// <param name="back">So many cents he saw go back. More by now = look again.</param>
-    /// <param name="doubt">The odd word there was before the shop was asked. Another one since = look again.</param>
-    public async Task Release(Tx t, long id, long back, string? doubt, string by, Guid request)
+    /// <param name="doubts">The odd words he saw. Another one by now = look again.</param>
+    public async Task Release(Tx t, long id, long back, string[] doubts, string by, Guid request)
     {
         if (await Held(t, id) is not { } o || await LotOf(t, id) is not { } l) throw new Refuse(Refusals.NoSuchOrder, 404);
         if (await t.Did(request, "free", "order", id.ToString())) return;          // sent late once more: it frees no later hold
         if (l.Hold == "wish" || l.HoldWhy == "many-backs") throw new Refuse(Refusals.Frozen, 409);       // the shop was asked already: its answer decides
-        if (o.PartCents != back || o.State == "back" || l.Gone || await Doubt(t, id) != doubt) throw new Refuse(Refusals.AmountChanged, 409);
+        if (o.PartCents != back || o.State == "back" || l.Gone || !(await Doubts(t, id)).ToHashSet().SetEquals(doubts)) throw new Refuse(Refusals.AmountChanged, 409);
         var e = new FreeEntry(id.ToString(), false, by); await t.Journal("free", e, request); await SetFree(t, e);
     }
     /// <summary>Staff shut the sales, or open them (then the next check decides). In the journal: a restore must not open what a person shut.</summary>
@@ -278,7 +280,8 @@ public sealed class Books(TillSettings set)
     {
         var (until, why) = await t.One<(DateTimeOffset?, string?)>("select until, why from till.sales");
         var held = await t.Many<(long Id, Guid Account, string Hold, string? Why, long Size, long Cents, long Back, int Asks)>("select l.id, l.account, l.hold, l.hold_why, l.size, o.cents, o.part_cents, o.asks from till.lot l join till.orders o on o.id = l.id where l.hold is not null order by l.made limit 200");
-        return new(until, why, await t.One<long>("select count(*) from till.orders where ask_at is not null"), [.. held.Select(l => new HeldLot(l.Id.ToString(), l.Account.ToString(), l.Hold, l.Why, l.Size, l.Cents, l.Back, l.Asks))],
+        var odd = (await t.Many<(long Id, string Word)>("select order_id, word from till.doubt where not judged and order_id = any(@ids)", new { ids = held.Select(l => l.Id).ToArray() })).ToLookup(x => x.Id, x => x.Word);
+        return new(until, why, await t.One<long>("select count(*) from till.orders where ask_at is not null"), [.. held.Select(l => new HeldLot(l.Id.ToString(), l.Account.ToString(), l.Hold, l.Why, l.Size, l.Cents, l.Back, l.Asks, [.. odd[l.Id]]))],
             [.. (await t.Many<(string No, string Said, DateTimeOffset At)>("select order_no, said, at from till.strange order by at desc limit 200")).Select(x => new StrangeWord(x.No, x.Said, x.At))]);
     }
 
