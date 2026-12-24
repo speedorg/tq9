@@ -242,6 +242,8 @@ public sealed class Pass(Shared s) : Backend(s)
         hand.Go(TimeSpan.FromHours(73)); third.Restart(hand); Assert.Null(third.Gate.Take(Signs(answer, o => o with { Now = o.Now + 60_000 }))); Assert.Equal(Refusals.PassOld, third.Join(p, paper));
         // also with the word of a question that was asked long ago
         _ = third.Gate.Question(); var late = (await third.News()).Ok; hand.Go(TimeSpan.FromMinutes(2)); Assert.Null(third.Gate.Take(late)); Assert.Equal(Refusals.PassOld, third.Join(p, paper)); await third.Listen(); Assert.Null(third.Join(p, paper));
+        // and when our own clock should go back: once told, time only goes on
+        hand.Go(TimeSpan.FromHours(73)); await third.Listen(); Assert.Equal(Refusals.PassOld, third.Join(p, paper));
     }
     /// <summary>BAN: a clock four minutes ahead of ours ends no ban four minutes early; and a ban until the last day there is does not stop the news.</summary>
     [Fact] public async Task EndsOfBans()
@@ -266,12 +268,15 @@ public sealed class Keys(Shared s) : Backend(s)
         o.Stack.NewKey(Kinds.Pass, "k3"); async Task Signs(string kid) => await Later.Until(async () => Kid((await c.Pass(p, city.Id)).Ok.Pass) == kid && Kid((await c.Pass(p, city.Id)).Ok.Pass) == kid); await Signs("k3"); o.Stack.WithdrawKey("k3"); await Signs("k2");
         // one file is cut off: only this key is out, and a list that withdraws another one still counts
         File.WriteAllText(Path.Combine(o.Stack.Keys, "pass-k5.pem"), "-----BEGIN PRIVATE KEY-----"); var l = o.Stack.Book; File.WriteAllText(Path.Combine(o.Stack.Keys, "keys.jws"), o.Stack.KeyList(l.Number + 1, l.Rows.Prepend(new("k5", Kinds.Pass, City.NewKey().Open)))); await Later.Until(async () => (await c.Get<KeysAnswer>("/v1/keys")).Ok.Keys == File.ReadAllText(Path.Combine(o.Stack.Keys, "keys.jws"))); await Signs("k2");
+        // the disk takes nothing: a new list counts all the same
+        var held = new FileStream(Path.Combine(o.Stack.Keys, "keys-seen.json.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None); o.Stack.NewKey(Kinds.Pass, "k6"); await Signs("k6"); o.Stack.WithdrawKey("k6"); await Signs("k2"); held.Dispose();
         // a key of ours that is not the one in the list is not used
         System.IO.File.Copy(Path.Combine(o.Stack.Keys, "pass-k2.pem"), Path.Combine(o.Stack.Keys, "pass-k4.pem")); var b = o.Stack.Book; File.WriteAllText(Path.Combine(o.Stack.Keys, "keys.jws"), o.Stack.KeyList(b.Number + 1, b.Rows.Prepend(new("k4", Kinds.Pass, City.NewKey().Open)))); await Task.Delay(6000); await Signs("k2");
         // an older list, or one that no root has signed, changes nothing; a copy that starts now takes the one that lies there
         var file = Path.Combine(o.Stack.Keys, "keys.jws"); var good = File.ReadAllText(file); File.WriteAllText(file, "eyJ.x.y"); await Task.Delay(6000); Say.Yes(await c.Pass(p, city.Id)); Assert.Equal(good, (await c.Get<KeysAnswer>("/v1/keys")).Ok.Keys); File.WriteAllText(file, before);
         // what we know of dead keys is damaged: signing goes on while we run, but no start believes the old list
-        var seen = Path.Combine(o.Stack.Keys, "keys-seen.json"); var mind = File.ReadAllText(seen); o.Stack.KillAll(); File.WriteAllText(seen, "{}"); await o.Stack.StartAgain(); await Task.Delay(3000); Say.Is(Refusals.TryAgain, await c.Pass(p, city.Id)); File.WriteAllText(seen, mind);
+        var seen = Path.Combine(o.Stack.Keys, "keys-seen.json"); var mind = File.ReadAllText(seen); o.Stack.KillAll(); foreach (var bad in new[] { "{}", "{\"text\":\"x\",\"withdrawn\":[]}" }) { File.WriteAllText(seen, bad); await o.Stack.StartAgain(); await Task.Delay(3000); Say.Is(Refusals.TryAgain, await c.Pass(p, city.Id)); o.Stack.KillAll(); }
+        File.WriteAllText(seen, mind);
         await o.Stack.StartAgain(); await Later.Until(async () => (await c.Pass(p, city.Id)).No == null); Assert.Equal("k2", Kid((await c.Pass(p, city.Id)).Ok.Pass)); Assert.Equal(good, (await c.Get<KeysAnswer>("/v1/keys")).Ok.Keys);
     }
 }

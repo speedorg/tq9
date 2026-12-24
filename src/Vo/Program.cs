@@ -108,8 +108,18 @@ sealed class Commands
     /// <param name="city">A city of ours.</param>
     public async Task City([Argument] string city)
     {
-        var c = new Client(Here()); var n = Read(); var t = Town(n, c, city); Show(await t.Alive()); var news = await t.News(); if (news.Value is { } what) Console.WriteLine(JsonSerializer.Serialize(c.Stack.Read(what), Json.Default.OrdersBody)); else Show(news);
-        if (news.Value != null) { if (t.Gate.Take(news.Value) is { } no) { Console.WriteLine("NO " + no); Environment.ExitCode = 1; } n.Cities[city] = n.Cities[city] with { Memory = t.Gate.Memory() }; Keep(n); }
+        var c = new Client(Here()); var n = Read(); var t = Town(n, c, city); Show(await t.Alive()); await Listen(c, t, show: true); n.Cities[city] = n.Cities[city] with { Memory = t.Gate.Memory() }; Keep(n);
+    }
+    /// <summary>Asks as long as an answer brings something: only then it is the whole, also after a key was withdrawn.</summary>
+    static async Task Listen(Client c, City t, bool show)
+    {
+        while (true)
+        {
+            var news = await t.News(); if (news.Value is not { } what) { if (show) Show(news); return; }
+            var o = c.Stack.Read(what); if (show) Console.WriteLine(JsonSerializer.Serialize(o, Json.Default.OrdersBody));
+            if (t.Gate.Take(what) is { } no) { Console.WriteLine("NO " + no); Environment.ExitCode = 1; return; }
+            if (o.Next == o.After) return;
+        }
     }
     /// <summary>Gets a pass and shows it to the city; with --offline an old pass is shown and the backend is not asked.</summary>
     /// <param name="who">The player.</param>
@@ -120,7 +130,7 @@ sealed class Commands
         if (!offline)
         {
             var a = await c.Pass(p, t.Id); if (a.No != null) { Show(a); Environment.ExitCode = 1; return; }
-            n.People[who].Passes[city] = a.Ok.Pass; t.Gate.TakeKeys(a.Ok.Keys); var news = await t.News(); if (news.Value != null) t.Gate.Take(news.Value);
+            n.People[who].Passes[city] = a.Ok.Pass; t.Gate.TakeKeys(a.Ok.Keys); await Listen(c, t, show: false);
         }
         if (!n.People[who].Passes.TryGetValue(city, out var pass)) throw new InvalidOperationException("he has no pass for it yet");
         var no = t.Join(p, pass); n.People[who] = n.People[who] with { Keys = p.Keys }; n.Cities[city] = n.Cities[city] with { Memory = t.Gate.Memory() }; Keep(n);
