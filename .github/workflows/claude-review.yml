@@ -3,7 +3,7 @@ on:
   pull_request:
     types: [opened, ready_for_review, reopened]   # not on every push: one review per pull request
     # only money, login and restore: that is every module of the program (each takes part in a restore). Not the tool, tests, models, papers
-    paths: ["src/Door/**/*.cs", "src/Contract/**/*.cs", "src/Till/**/*.cs", "db/**/*.sql"]
+    paths: ["src/Door/**/*.cs", "src/Shell/**/*.cs", "src/Keeper/**/*.cs", "src/Contract/**/*.cs", "src/Till/**/*.cs", "db/**/*.sql"]
 jobs:
   review:
     if: ${{ !github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' }}

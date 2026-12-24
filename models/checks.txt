@@ -24,3 +24,15 @@ restore fileOrder LastWordCounts breaks
 restore trustsEmptyFile DoneStaysDone breaks
 restore keepsSessions ThiefStaysOut breaks
 restore noBeat ThiefStaysOut breaks
+till none all holds
+till orderNotLogged NobodyPaysForNothing breaks
+till countsTwice LotsAreWhole breaks
+till yesBeforeLog PaidStays breaks
+till spendsFrozen FrozenIsFrozen breaks
+till spendNotLogged ThingStays breaks
+till wishNotLogged WishStays breaks
+till secondRoad OnePayBack breaks
+till othersLose LotsAreWhole breaks
+till keepsTheThing NothingForNothing breaks
+till backNotLogged EndedStays breaks
+till opensAtOnce PaidStays breaks
