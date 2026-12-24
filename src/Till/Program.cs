@@ -17,6 +17,7 @@ if (Web.Begin<TillSettings>((_, x) =>
 {
     var k = KeyFile.Read(x.Keys, TillKeys.Names); keys = new(k[0], k[1], k[2]);
     if (x.Address != "127.0.0.1") throw new InvalidOperationException("the till is only reached from inside: Address stays 127.0.0.1");
+    if (!x.Real && !Uri.TryCreate(x.Shop, UriKind.Absolute, out Uri? _)) throw new InvalidOperationException("Shop is not an address");
 }) is not var (b, set)) return 3;
 b.Common(set, "till", opening: args is ["open", ..]);
 b.Services.AddSingleton(set).AddSingleton(keys).AddSingleton<Books>().AddSingleton<IReplay, Replay>().AddSingleton<Opening>().AddSingleton<Counter>().AddHostedService<Rounds>();
@@ -68,13 +69,15 @@ static class Requests
         // he said yes in the window of the shop; now the money is taken
         app.Door<OrderAsk, OrderAnswer>("/v1/purse/finish", async (h, who, a) =>
         {
-            var id = Order(a.Order); var state = await Safely(h, t => Books.StateOf(t, id, who));
+            var id = Order(a.Order); var (state, salesOpen) = await Safely(h, async t => (await Books.StateOf(t, id, who), await Books.SalesOpen(t)));
             if (state is "paid" or "back") return new(a.Order, state);
             var shop = h.Of<IShop>();
             // an order given up counts no longer against his limit, so it is not charged any more, only asked about. Else: perhaps the call worked, we ask what is true
-            if (state != "failed") try { await shop.Charge(id); } catch (ShopAway) { }
+            // While the sales are shut no new money is taken, only what is true already is heard
+            if (state != "failed" && salesOpen) try { await shop.Charge(id); } catch (ShopAway) { }
             try { await h.Of<Counter>().Look(id); } catch (ShopAway) { throw Away; }
-            return new(a.Order, await Safely(h, t => Books.StateOf(t, id, who)));
+            state = await Safely(h, t => Books.StateOf(t, id, who));
+            return state != "asked" || salesOpen ? new(a.Order, state) : throw new Refuse(Refusals.SalesShut, 503) { RetryAfter = 60 };
         });
         app.Door<SpendAsk, SpendAnswer>("/v1/purse/spend", (h, who, a) => { var request = Id(a.Request); var thing = Short(a.Thing); return Safely(h, t => h.Of<Books>().Spend(t, who, request, thing, a.Most)); });
         app.Door<OrderAsk, OrderAnswer>("/v1/purse/give-back", async (h, who, a) =>
@@ -86,8 +89,8 @@ static class Requests
 
         app.Staff<GiftAsk, OrderAnswer>("/staff/till/gift", async (h, t, a) => new(await h.Of<Books>().Gift(t, Id(a.Account), Id(a.Request), a.Coins, Short(a.By), Short(a.Reason, 200), h.Of<Gate>().Life), "given"));
         app.Staff<StaffOrderAsk, Yes>("/staff/till/give-back", async (h, t, a) => { await h.Of<Books>().Wish(t, Order(a.Order), null, Short(a.By), Id(a.Request)); return new(); });
-        app.Staff<StaffOrderAsk, Yes>("/staff/till/release", async (h, t, a) => { await h.Of<Books>().Release(t, Order(a.Order), Short(a.By), Id(a.Request)); return new(); });
-        app.Staff<Yes, Yes>("/staff/till/let", async (h, t, _) => { await h.Of<Books>().Let(t); return new(); });
+        app.Staff<ReleaseAsk, Yes>("/staff/till/release", async (h, t, a) => { await h.Of<Books>().Release(t, Order(a.Order), a.Back, Short(a.By), Id(a.Request)); return new(); });
+        app.Staff<LetAsk, Yes>("/staff/till/let", async (h, t, a) => { await Books.Let(t, Short(a.By), Id(a.Request)); return new(); });
         app.Staff<SalesAsk, Yes>("/staff/till/sales", async (h, t, a) => { await Books.Sales(t, a.Open, Short(a.By), Id(a.Request)); return new(); });
         app.Staff<Yes, TillAnswer>("/staff/till", (h, t, _) => Books.State(t));
         if (!set.Real) app.MapPost("/staff/clock", (HttpContext h, int seconds) => { Inside(h, set.StaffPort, "Staff", h.Of<TillKeys>().Staff); ((Clock)h.Of<TimeProvider>()).Move(TimeSpan.FromSeconds(seconds)); return Say(new Yes()); });
@@ -95,7 +98,7 @@ static class Requests
 }
 
 /// <summary>Asks the shop and writes down what it says. Never holds a connection of the database while the shop thinks.</summary>
-public sealed class Counter(Work work, Gate gate, IShop shop, Books books)
+public sealed class Counter(Work work, Gate gate, IShop shop, Books books, TillSettings set, ILogger<Counter> log)
 {
     Task<T> In<T>(Func<Tx, Task<T>> act, CancellationToken stop = default) => work.In(async t => { await gate.Same(t); return await act(t); }, stop: stop);
     public async Task Look(long id) { var said = await shop.Ask(id); await Hear(said); }
@@ -105,6 +108,8 @@ public sealed class Counter(Work work, Gate gate, IShop shop, Books books)
     public async Task Settle(long id)
     {
         if (!await In(t => t.One<bool>("select exists (select from till.lot where id = @id and hold = 'wish')", new { id })) || !await gate.Push()) { await Look(id); return; }
+        // the bank may have been faster: money that went back already is not asked for a second time
+        if (await shop.Ask(id) is { State: not ("charged" or "part") } gone) { await Hear(gone); return; }
         var taken = await shop.PayBack(id); var said = await shop.Ask(id);
         await Hear(said);
         if (!taken && said.State is ("charged" or "part")) await In(async t => { await books.Deny(t, id); return 0; });
@@ -112,24 +117,31 @@ public sealed class Counter(Work work, Gate gate, IShop shop, Books books)
 
     /// <summary>What is due: orders without an answer and wishes. Taking one moves its next time on, so two copies never do the same, and one that dies loses nothing.</summary>
     public Task<List<long>> Due(CancellationToken stop) => In(t => t.Many<long>("""
-        update till.orders set asks = asks + 1, ask_at = @Now + make_interval(secs => least(3600, 2 ^ least(asks, 12)))
+        update till.orders set asks = asks + 1, ask_at = @Now + make_interval(secs => least(3600, greatest(@one, 2 ^ least(asks, 12))))
         where id in (select id from till.orders where ask_at <= @Now order by ask_at limit 20 for update skip locked) returning id
-        """, new { t.Now }), stop);
+        """, new { t.Now, one = set.ShopSeconds * 4 }), stop);          // not again before three silent calls and a bit are over
+
+    /// <summary>One line nobody can book must not hide the lines after it. A database that is away is no such line: then the whole report is read again.</summary>
+    async Task HearOne(ShopOrder o)
+    {
+        try { await Hear(o); }
+        catch (Exception e) when (e is PostgresException { SqlState: ['2', '2' or '3', ..] } or not (NpgsqlException or TimeoutException or Refuse or OperationCanceledException or IOException)) { log.LogError(e, "SHOP REPORT: this line cannot be booked: {Order} {State}", o.Order, o.State); }
+    }
 
     /// <summary>TILL-4: the shop's own report, read again and again with an overlap: it finds what no question of ours finds.</summary>
     public async Task Report(TimeSpan overlap, CancellationToken stop)
     {
         const int page = 500;
-        // read on by the clock of the shop, never by ours: what it told last is where we go on
+        // read on by the clock of the shop: what it told last is where we go on, but never from a time that has not come yet
         var last = await In(t => t.One<DateTimeOffset>("select coalesce(report_to, @from) from till.sales", new { from = t.Now.AddDays(-30) }), stop);
         var since = last - overlap; var most = page; var seen = last;
         for (; !stop.IsCancellationRequested;)
         {
-            var got = await shop.Report(since, most); foreach (var o in got) { await Hear(o); if (o.At > seen) seen = o.At; }
+            var got = await shop.Report(since, most); foreach (var o in got) { await HearOne(o); if (o.At > seen) seen = o.At; }
             if (got.Length < most) break;
             if (got[^1].At > since) { since = got[^1].At; most = page; } else most = checked(most * 2);      // a whole page of one moment
         }
-        await In(t => t.Do("update till.sales set report_to = greatest(report_to, @seen)", new { seen }), stop);
+        await In(t => t.Do("update till.sales set report_to = greatest(report_to, least(@seen, @Now))", new { seen, t.Now }), stop);
     }
 
     /// <summary>TILL-9: the sales are a permission that ends by itself after 36 hours; only books that add up renew it.</summary>

@@ -13,7 +13,7 @@ namespace Online.Contract
         public const string KeyUsedElsewhere = "key-used-elsewhere", BadKey = "bad-key", NoSuchAccount = "no-such-account";
         // said by the till
         public const string SalesShut = "sales-shut", ShopAway = "shop-away", PriceChanged = "price-changed", NoSuchWare = "no-such-ware", PurseFull = "purse-full", NotEnough = "not-enough",
-            NoSuchOrder = "no-such-order", NotPaid = "not-paid", Frozen = "frozen", TooLate = "too-late", HasCoins = "has-coins";
+            NoSuchOrder = "no-such-order", NotPaid = "not-paid", Frozen = "frozen", TooLate = "too-late", HasCoins = "has-coins", AmountChanged = "amount-changed";
         // said by a city, without us
         public const string PassBad = "pass-bad", PassOld = "pass-old", PassEarly = "pass-early", PassOtherServer = "pass-other-server",
             PassKeyUnknown = "pass-key-unknown", PassKeyWithdrawn = "pass-key-withdrawn", PassNotHolder = "pass-not-holder", PassRenew = "pass-renew", Gone = "gone";
@@ -22,7 +22,7 @@ namespace Online.Contract
         {
             BadRequest, SlowDown, TryAgain, Shut, TooOld, TicketBad, TicketOld, TicketUsed, WrongGame, Banned, SessionOver, OwnsCommunity, JournalAway,
             TooMany, BadName, NotYours, NoSuchCommunity, KeyUsedElsewhere, BadKey, NoSuchAccount,
-            SalesShut, ShopAway, PriceChanged, NoSuchWare, PurseFull, NotEnough, NoSuchOrder, NotPaid, Frozen, TooLate, HasCoins,
+            SalesShut, ShopAway, PriceChanged, NoSuchWare, PurseFull, NotEnough, NoSuchOrder, NotPaid, Frozen, TooLate, HasCoins, AmountChanged,
             PassBad, PassOld, PassEarly, PassOtherServer, PassKeyUnknown, PassKeyWithdrawn, PassNotHolder, PassRenew, Gone,
         };
     }
@@ -87,8 +87,11 @@ namespace Online.Contract
     public sealed record PurseAnswer(long Coins, long Frozen, PurseThing[] Things, PurseOrder[] Orders);
     public sealed record GiftAsk(string Request, string Account, long Coins, string By, string Reason);
     public sealed record StaffOrderAsk(string Request, string Order, string By);
+    /// <param name="Back">The cents that had gone back when he looked.</param>
+    public sealed record ReleaseAsk(string Request, string Order, long Back, string By);
+    public sealed record LetAsk(string Request, string By);
     public sealed record SalesAsk(string Request, bool Open, string By);
-    public sealed record HeldLot(string Order, string Account, string Hold, string? Why, long Size, int Asks);
+    public sealed record HeldLot(string Order, string Account, string Hold, string? Why, long Size, long Cents, long BackCents, int Asks);
     public sealed record StrangeWord(string Order, string Said, DateTimeOffset At);
     public sealed record TillAnswer(DateTimeOffset? SalesUntil, string? Why, long Waiting, HeldLot[] Held, StrangeWord[] Strange);
 
@@ -101,7 +104,7 @@ namespace Online.Contract
     [JsonSerializable(typeof(AliveAnswer)), JsonSerializable(typeof(NewsAnswer)), JsonSerializable(typeof(KeysAnswer)), JsonSerializable(typeof(ServersAnswer))]
     [JsonSerializable(typeof(WellAnswer)), JsonSerializable(typeof(BanAsk)), JsonSerializable(typeof(StaffAsk)), JsonSerializable(typeof(UnbanAsk)), JsonSerializable(typeof(WithdrawAsk))]
     [JsonSerializable(typeof(DeleteAsk)), JsonSerializable(typeof(WaresAnswer)), JsonSerializable(typeof(BuyAsk)), JsonSerializable(typeof(OrderAsk)), JsonSerializable(typeof(OrderAnswer)), JsonSerializable(typeof(SpendAsk)), JsonSerializable(typeof(SpendAnswer))]
-    [JsonSerializable(typeof(PurseAnswer)), JsonSerializable(typeof(GiftAsk)), JsonSerializable(typeof(StaffOrderAsk)), JsonSerializable(typeof(SalesAsk)), JsonSerializable(typeof(TillAnswer))]
+    [JsonSerializable(typeof(PurseAnswer)), JsonSerializable(typeof(GiftAsk)), JsonSerializable(typeof(StaffOrderAsk)), JsonSerializable(typeof(SalesAsk)), JsonSerializable(typeof(LetAsk)), JsonSerializable(typeof(ReleaseAsk)), JsonSerializable(typeof(TillAnswer))]
     [JsonSerializable(typeof(PassHead)), JsonSerializable(typeof(PassBody)), JsonSerializable(typeof(GateMemory))]
     public sealed partial class Json : JsonSerializerContext { }
 }

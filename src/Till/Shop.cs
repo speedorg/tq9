@@ -40,10 +40,12 @@ public sealed class PretendShop(TillSettings set, byte[] key) : IShop, IDisposab
             using var q = new HttpRequestMessage(how, path) { Content = body == null ? null : JsonContent.Create(body) };
             using var a = await http.SendAsync(q);
             if (!a.IsSuccessStatusCode) throw new ShopAway($"{path.Split('?')[0]}: {(int)a.StatusCode}");
-            return await a.Content.ReadFromJsonAsync<T>() ?? throw new ShopAway("an empty answer");
+            return await a.Content.ReadFromJsonAsync<T>(All) ?? throw new ShopAway("an empty answer");
         }
         catch (Exception e) when (e is HttpRequestException or TaskCanceledException or JsonException or IOException) { throw new ShopAway(e.Message, e); }
     }
+    /// <summary>An answer with a piece missing is no answer: "done" left out must not read as "no, for good".</summary>
+    static readonly JsonSerializerOptions All = new(JsonSerializerDefaults.Web) { RespectRequiredConstructorParameters = true };
     sealed record Did(bool Done);
     public Task Begin(long order, string buyer, string pack, long cents) => Send<Did>(HttpMethod.Post, "/shop/begin", new { order = order.ToString(), buyer, pack, cents });
     public Task Charge(long order) => Send<Did>(HttpMethod.Post, "/shop/charge", new { order = order.ToString() });

@@ -78,7 +78,8 @@ public sealed class Work(NpgsqlDataSource db, TimeProvider clock, Chance chance,
                 using (Trace.StartActivity("commit")) await t.CommitAsync(CancellationToken.None);
                 return r;
             }
-            catch (PostgresException e) when (turn < 4 && e.SqlState is PostgresErrorCodes.DeadlockDetected or PostgresErrorCodes.SerializationFailure)
+            // journal_pkey: two acts under one request number came at the same moment; the second look finds the first (Did)
+            catch (PostgresException e) when (turn < 4 && (e.SqlState is PostgresErrorCodes.DeadlockDetected or PostgresErrorCodes.SerializationFailure || e is { SqlState: PostgresErrorCodes.UniqueViolation, ConstraintName: "journal_pkey" }))
             {
                 Activity.Current?.AddEvent(new ActivityEvent("again: " + e.SqlState));
             }

@@ -23,19 +23,19 @@ app.MapPost("/shop/charge", (HttpContext h, OrderAsk a) => Day(h, "charge", () =
 app.MapPost("/shop/pay-back", (HttpContext h, OrderAsk a) => Day(h, "pay-back", () =>
 {
     if (mood.Denies) return false;
-    return Change(a.Order, s => s is { State: "charged" or "part" } ? s with { State = "back", BackCents = s.Cents, Paybacks = s.Paybacks + 1 } : s) && all[a.Order].State == "back";
+    return Change(a.Order, s => s is { State: "charged" or "part" } ? s with { State = "back", BackCents = s.Cents, Paybacks = s.Paybacks + 1 } : s is { State: "back", ByBank: true } ? s with { Paybacks = s.Paybacks + 1 } : s) && all[a.Order].State == "back";
 }));
 app.MapGet("/shop/order", (HttpContext h, string order) => Day(h, "order", () => all.GetValueOrDefault(order) ?? new Sale(order, "", "", "none", 0, 0, 0, false, DateTimeOffset.UtcNow)));
 app.MapGet("/shop/report", (HttpContext h, string since, int most) => Day(h, "report", () =>
 {
     var from = DateTimeOffset.Parse(since, CultureInfo.InvariantCulture); var hidden = DateTimeOffset.UtcNow.AddMilliseconds(-mood.ReportLate);
-    lock (gate) return all.Values.Where(s => s.State != "begun" && s.At >= from && s.At <= hidden).OrderBy(s => s.At).Take(most).ToArray();
+    lock (gate) return all.Values.Where(s => s.State != "begun" && s.At >= from && (mood.ReportLate == 0 || s.At <= hidden)).OrderBy(s => s.At).Take(most).ToArray();
 }));
 
 // ---- what buyers, banks and tests do
 app.MapPost("/pretend/agree", (OrderAsk a) => Change(a.Order, s => s == null ? s : s with { Agreed = true }));
 app.MapPost("/pretend/refuse", (OrderAsk a) => Change(a.Order, s => s is { State: "begun" } ? s with { State = "failed" } : s));
-app.MapPost("/pretend/bank", (BankAsk a) => Change(a.Order, s => s is { State: "charged" or "part" } ? s with { BackCents = Math.Min(s.Cents, a.Cents), State = a.Cents >= s.Cents ? "back" : "part", Paybacks = s.Paybacks + (a.Cents >= s.Cents ? 1 : 0) } : s));
+app.MapPost("/pretend/bank", (BankAsk a) => Change(a.Order, s => s is { State: "charged" or "part" } ? s with { BackCents = Math.Min(s.Cents, a.Cents), ByBank = a.Cents >= s.Cents, State = a.Cents >= s.Cents ? "back" : "part", Paybacks = s.Paybacks + (a.Cents >= s.Cents ? 1 : 0) } : s));
 app.MapPost("/pretend/lie", (Sale a) => Change(a.Order, _ => a));
 app.MapPost("/pretend/mood", (Mood m) => { mood = m; return true; });
 app.MapGet("/pretend/all", () => all.Values.OrderBy(s => s.At).ToArray());
@@ -48,7 +48,8 @@ bool Change(string order, Func<Sale?, Sale?> how)
     {
         var was = all.GetValueOrDefault(order); var now = how(was); if (now == null) return false; if (now == was) return true;
         // never two changes at one moment, so that a report can be read on from a time
-        now = now with { At = new(Math.Max(DateTimeOffset.UtcNow.UtcTicks / 10 * 10, all.IsEmpty ? 0 : all.Values.Max(s => s.At).UtcTicks + 10), TimeSpan.Zero) };
+        var soon = DateTimeOffset.UtcNow.AddMinutes(1);
+        if (now.At < soon) now = now with { At = new(Math.Max(DateTimeOffset.UtcNow.UtcTicks / 10 * 10, all.Values.Select(s => s.At).Where(a => a < soon).DefaultIfEmpty().Max().UtcTicks + 10), TimeSpan.Zero) };      // a lie about next year stays one
         all[order] = now; notes.WriteLine(JsonSerializer.Serialize(now, form)); return true;
     }
 }
@@ -65,8 +66,9 @@ async Task<IResult> Day<T>(HttpContext h, string what, Func<T> act)
     return Results.Json<object>(r is bool done ? new { done } : r!, form);
 }
 
+/// <param name="ByBank">The bank took it back. Whoever asks for it once more then gets it twice.</param>
 /// <param name="Paybacks">How often all the money really went back: more than once would be our worst mistake.</param>
-sealed record Sale(string Order, string Buyer, string Pack, string State, long Cents, long BackCents, int Paybacks, bool Agreed, DateTimeOffset At);
+sealed record Sale(string Order, string Buyer, string Pack, string State, long Cents, long BackCents, int Paybacks, bool Agreed, DateTimeOffset At, bool ByBank = false);
 sealed record BeginAsk(string Order, string Buyer, string Pack, long Cents);
 sealed record OrderAsk(string Order);
 sealed record BankAsk(string Order, long Cents);
