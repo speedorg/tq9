@@ -30,7 +30,7 @@ public sealed class Land(Client c, Random dice)
     {
         var ids = string.Join(",", Doors.Select(d => $"'{d.Id}'")); var by = $"interval '{(long)t.TotalSeconds} seconds'";
         await c.Stack.Sql($"""
-            begin;
+            begin; select 1 from travel.world where community in ({ids}) order by community for update;
             update travel.world set given = given - {by}, older = older - {by} where community in ({ids});
             update travel.person set since = since - {by}, keep_until = keep_until - {by} where home in ({ids}) and at <> home;
             update travel.call set asked = asked - {by} where by in ({ids});
@@ -69,7 +69,7 @@ public sealed class Land(Client c, Random dice)
             case 17: { var p = Players[dice.Next(Players.Length)]; if ((await c.Me(p)).No != null) break; foreach (var s in (await c.As<StaysAnswer>(p, "/v1/trips/where")).Ok.Stays.Take(1)) _ = await c.As<StaysAnswer>(p, "/v1/trips/home", new CallHomeAsk(s.Home, s.Number)); break; }
             default: await Pass(TimeSpan.FromSeconds(new[] { 5, 5, 20, 30, 70, 70, 300, 600, 1500, 3500, 7300 }[dice.Next(11)])); foreach (var t in Towns) if (dice.Next(2) == 0) await t.Permission(); break;        // a town asks again and again by itself
         }
-        await w.Asks(); await Learn(); OneAwake();
+        await w.Asks(); if (dice.Next(3) == 0) await all.Word(); await Learn(); OneAwake();
     }
     /// <summary>No more trouble: then everybody is somewhere, once, and we and the towns say the same.</summary>
     public async Task Settle()

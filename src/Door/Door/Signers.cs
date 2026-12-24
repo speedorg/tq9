@@ -43,7 +43,7 @@ public sealed class Signers(KeyFolder folder, DoorSettings set, ILogger<Signers>
         word = found; looked = read;       // in this order: whoever sees "looked" sees the word too
     }
     /// <summary>The open half of a key of ours that counts, for a text that comes back to us.</summary>
-    public string? Open(string kind, string kid) => now?.Good.FirstOrDefault(k => k.Kind == kind && k.Kid == kid)?.Public;
+    public string? Open(string kind, string kid) => (now ?? throw new Refuse(Refusals.TryAgain, 503) { RetryAfter = 2 }).Good.FirstOrDefault(k => k.Kind == kind && k.Kid == kid)?.Public;
     public bool Ready => now is { } n && Needed.All(n.Rings.ContainsKey);
     public bool Can(string kind) => now is { } n && n.Rings.ContainsKey(kind);
 

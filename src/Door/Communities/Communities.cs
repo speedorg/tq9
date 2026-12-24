@@ -34,10 +34,16 @@ public sealed class Places(DoorSettings set, Signers signers)
         return new(id.ToString(), key, false);
     }
     /// <summary>In the journal: a community made after the copy that was put back is still there, and its owner comes back with his number (COMM-11).</summary>
-    public Task Set(Tx t, CommunityEntry e, long life) => t.Do("""
+    public async Task Set(Tx t, CommunityEntry e, long life)
+    {
+        await t.Do("select pg_advisory_xact_lock_shared(8)");
+        if (await t.Do("""
         insert into communities.community (id, owner, request, name, key_hash, key_no, open_key, news, made)
         values (@Id, @Owner, @Request, @Name, @Hash, 1, @Open, @news, @Made) on conflict do nothing
-        """, new { e.Id, e.Owner, e.Request, e.Name, e.Hash, e.Open, e.Made, news = life << 32 });
+        """, new { e.Id, e.Owner, e.Request, e.Name, e.Hash, e.Open, e.Made, news = life << 32 }) == 0) return;
+        // what was called back before it was made
+        foreach (var id in await t.Many<Guid>("select id from communities.bulk order by made, id")) await TellAll(t, id, e.Id);
+    }
     public Task Disown(Tx t, Guid owner) => t.Do("update communities.community set owner = null where owner = @owner", new { owner });
     /// <summary>TRIP: only between open communities of one owner.</summary>
     public Task<bool> SameOwner(Tx t, Guid a, Guid b) => t.One<bool>("select exists (select from communities.community a join communities.community b on b.owner = a.owner where a.id = @a and b.id = @b)", new { a, b });
@@ -95,11 +101,12 @@ public sealed class Places(DoorSettings set, Signers signers)
     public async Task<AliveAnswer> Alive(Tx t, Guid id, AliveAsk a, IPAddress from)
     {
         if (a.Port is < 0 or > 65534 || a.Port == 0 && a.Relay == null || a.Relay != null && !Relay(a.Relay) || a.Players < 0 || a.Places is < 1 or > 1000 || a.Version is not { Length: > 0 and <= 40 }
-            || a.Set?.Length > 40 || a.By?.Length > 40 || $"{a.Version}{a.Set}{a.By}".Any(x => char.IsControl(x) || char.IsSurrogate(x)) || a.Network < 0 || a.Labels is < 0 or > Labels.All || a.Until is <= 0 or > 253402300799 || a.State is < CityStates.Open or > CityStates.Trial) throw new Refuse(Refusals.BadRequest);
+            || a.Set?.Length > 40 || $"{a.Version}{a.Set}".Any(char.IsControl) || a.Network < 0 || a.Labels is < 0 or > Labels.All || a.Until is <= 0 or > 253402300799 || a.State is < CityStates.Open or > CityStates.Trial) throw new Refuse(Refusals.BadRequest);
+        var by = a.By is { Length: > 0 and <= 40 } && !a.By.Any(char.IsControl) ? a.By : null;       // a slip in his own words does not take his city out of the list
         await t.Do("""
-            insert into communities.alive (community, addresses, players, places, version, set, network, labels, by, until, state, at) values (@id, @addresses, @Players, @Places, @Version, @Set, @Network, @Labels, @By, @Until, @State, @Now)
-            on conflict (community) do update set addresses = @addresses, players = @Players, places = @Places, version = @Version, set = @Set, network = @Network, labels = @Labels, by = @By, until = @Until, state = @State, at = @Now
-            """, new { id, addresses = new[] { a.Port == 0 ? null : Ip(from, a.Port), a.Relay }.OfType<string>().ToArray(), Players = Math.Min(a.Players, a.Places), a.Places, a.Version, a.Set, a.Network, a.Labels, a.By, a.Until, a.State, t.Now });
+            insert into communities.alive (community, addresses, players, places, version, set, network, labels, by, until, state, at) values (@id, @addresses, @Players, @Places, @Version, @Set, @Network, @Labels, @by, @Until, @State, @Now)
+            on conflict (community) do update set addresses = @addresses, players = @Players, places = @Places, version = @Version, set = @Set, network = @Network, labels = @Labels, by = @by, until = @Until, state = @State, at = @Now
+            """, new { id, addresses = new[] { a.Port == 0 ? null : Ip(from, a.Port), a.Relay }.OfType<string>().ToArray(), Players = Math.Min(a.Players, a.Places), a.Places, a.Version, a.Set, a.Network, a.Labels, by, a.Until, a.State, t.Now });
         return new(set.NextAlive, (await t.One<long>("select news from communities.community where id = @id", new { id })).ToString(), t.Now);
     }
 
@@ -107,24 +114,38 @@ public sealed class Places(DoorSettings set, Signers signers)
     bool Relay(string s) => s.Split(':') is [var kind, var n] && set.Relays.Split(',').Contains(kind) && kind != "" && ulong.TryParse(n, out var v) && v > 0 && v.ToString() == n;
 
     /// <summary>COMM-7: the number is taken by changing the community's own row, which stays held until the commit. So no higher one is ever seen first.</summary>
-    public async Task Tell(Tx t, Guid community, string kind, Guid person, DateTimeOffset? until, long? deletion = null)
+    public async Task Tell(Tx t, Guid community, string kind, Guid? person, DateTimeOffset? until, long? deletion = null)
     {
         var n = await t.One<long>("update communities.community set news = news + 1 where id = @community returning news", new { community });
         if (n == 0) return;                                        // the copy that was put back is older than the community
         await t.Do("insert into communities.news (community, n, kind, person, until, entry, at, deletion) values (@community, @n, @kind, @person, @until, @Entry, @Now, @deletion)", new { community, n, kind, person, until, t.Entry, t.Now, deletion });
     }
+    /// <summary>One order for all communities, or for one that is new.</summary>
+    public async Task TellAll(Tx t, Guid bulk, Guid? only = null)
+    {
+        const string these = "not closed and (@only::uuid is null or id = @only)";
+        await t.Do($"select 1 from communities.community where {these} order by id for update", new { only });
+        await t.Do($"""
+            with told as (update communities.community set news = news + 1 where {these} returning id, news)
+            insert into communities.news (community, n, kind, entry, at, bulk) select told.id, told.news, b.kind, @Entry, @Now, b.id from told, communities.bulk b where b.id = @bulk
+            """, new { bulk, only, t.Entry, t.Now });
+    }
+    public async Task Hide(Tx t, Guid community, DateTimeOffset until, DateTimeOffset? say)
+    {
+        await t.Do("update communities.community set hidden = @until where id = @community", new { community, until }); await Tell(t, community, NewsKinds.Place, null, say);
+    }
     /// <summary>COMM-10: never past a piece whose journal line is not written.</summary>
     public async Task<OrdersBody> News(Tx t, Guid community, string? after, string? ask, string world, long life)
     {
         if (!long.TryParse(after ?? "0", out var from) || from < 0 || ask is { Length: > 43 } || ask != null && !ask.All(x => char.IsAsciiLetterOrDigit(x) || x is '-' or '_')) throw new Refuse(Refusals.BadRequest);
-        var rows = await t.Many<(long N, string Kind, Guid Person, DateTimeOffset? Until, DateTimeOffset At, long? Deletion)>("""
-            select n, kind, person, until, at, deletion from communities.news where community = @community and n > @from
+        var rows = await t.Many<(long N, string Kind, Guid? Person, DateTimeOffset? Until, DateTimeOffset At, long? Deletion, string? What, string? Text)>("""
+            select n, news.kind, person, until, at, deletion, b.what, b.text from communities.news left join communities.bulk b on b.id = news.bulk where community = @community and n > @from
               and n < coalesce((select min(w.n) from communities.news w join shell.journal j on j.id = w.entry where w.community = @community and not j.written), 9223372036854775807)
             order by n limit 500
             """, new { community, from });
         var next = rows.Count == 0 ? from : rows[^1].N;
         // an end within a second counts to the end of that second: no ban ends early
-        return new(world, community.ToString(), Math.Max(next, 1), t.Now.ToUnixTimeSeconds(), life, from, next, t.Now.ToUnixTimeMilliseconds(), [.. rows.Select(r => new Order(r.N, r.Kind, r.Person.ToString(), r.At.ToUnixTimeSeconds(), r.Until is { } u ? (u.UtcTicks + TimeSpan.TicksPerSecond - 1) / TimeSpan.TicksPerSecond - DateTimeOffset.UnixEpoch.Ticks / TimeSpan.TicksPerSecond : null, r.Deletion))], ask);
+        return new(world, community.ToString(), Math.Max(next, 1), t.Now.ToUnixTimeSeconds(), life, from, next, t.Now.ToUnixTimeMilliseconds(), [.. rows.Select(r => new Order(r.N, r.Kind, r.Person?.ToString(), r.At.ToUnixTimeSeconds(), r.Until is { } u ? (u.UtcTicks + TimeSpan.TicksPerSecond - 1) / TimeSpan.TicksPerSecond - DateTimeOffset.UnixEpoch.Ticks / TimeSpan.TicksPerSecond : null, r.Deletion, r.What, r.Text))], ask);
     }
     /// <summary>DEL-9: the last word this community was told about a deletion; like the news only when its journal line is written.</summary>
     /// <summary>Have communities heard of this deletion about anybody but these?</summary>
@@ -149,7 +170,7 @@ public sealed class Places(DoorSettings set, Signers signers)
     {
         var rows = await t.Many<(string Id, string Name, string Key, string Addresses, int Players, int Places, string Version, string? Set, int Network, int Labels, string? By, long? Until, int State)>("""
             select c.id::text, c.name, c.open_key, array_to_string(a.addresses, ' '), a.players, a.places, a.version, a.set, a.network, a.labels, a.by, a.until, a.state from communities.alive a join communities.community c on c.id = a.community
-            left join door.account o on o."Id" = c.owner where a.at > @from and not c.closed and coalesce(o."ShutUntil" <= @Now, true)
+            left join door.account o on o."Id" = c.owner where a.at > @from and not c.closed and coalesce(c.hidden <= @Now, true) and coalesce(o."ShutUntil" <= @Now, true)
               and not exists (select from door.buyer b join door.shut_by s on s.hash = b.hash where b.account = c.owner and s.until > @Now) order by a.players desc, c.id limit 1000
             """, new { from = t.Now - Silent, t.Now });
         // a signed text has at most 1.4 MB, with a third on top for its form: the emptiest cities go first

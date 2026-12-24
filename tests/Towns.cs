@@ -14,7 +14,9 @@ public sealed class Town(Client c, City door, Random dice, Func<bool> trouble)
     {
         public string Life = Lives.L1; public string? Know;
         public Dictionary<string, One> Own = []; public Dictionary<(string Home, string Person), (long Number, string Call)> Guests = []; public HashSet<(string, string)> Rooms = []; public Dictionary<string, Out> Outs = [];
-        public Disk Copy() => new() { Life = Life, Know = Know, Own = new(Own), Guests = new(Guests), Rooms = [.. Rooms], Outs = new(Outs) };
+        /// <summary>The hourly word: the number of the last one that got a yes, and the one that waits for it.</summary>
+        public long N, Change; public WordAsk? Waits;
+        public Disk Copy() => new() { N = N, Change = Change, Waits = Waits, Life = Life, Know = Know, Own = new(Own), Guests = new(Guests), Rooms = [.. Rooms], Outs = new(Outs) };
     }
     public string Id => door.Id;
     public Disk D = new();
@@ -39,16 +41,22 @@ public sealed class Town(Client c, City door, Random dice, Func<bool> trouble)
     /// <summary>A letter: it may never arrive, arrive twice or much later; and so may its answer.</summary>
     async Task Send<T>(string path, object body, Action<T> then, Action<No>? no = null)
     {
-        async Task Go(bool listen) { var a = await c.Post<T>("/v1/trips/" + path, body, door.Auth); if (!listen || Dead) return; if (a.No is { } n) { Note($"{path}: {n.Refusal}"); if (n.Refusal == Refusals.OldLife && Old) Dead = true; no?.Invoke(n); } else then(a.Ok); }
+        async Task Go(bool listen) { var a = await c.Post<T>((path[0] == '/' ? path : "/v1/trips/" + path), body, door.Auth); if (!listen || Dead) return; if (a.No is { } n) { Note($"{path}: {n.Refusal}"); if (n.Refusal == Refusals.OldLife && Old) Dead = true; no?.Invoke(n); } else then(a.Ok); }
         if (!trouble()) { await Go(true); return; }
         switch (dice.Next(5))
         {
             case 0: break;
             case 1: await Go(false); break;
             case 2: late.Add(() => Go(false)); break;
-            case 3: { var a = await c.Post<T>("/v1/trips/" + path, body, door.Auth); if (a.No == null) late.Add(() => { if (!Dead) then(a.Ok); return Task.CompletedTask; }); break; }
+            case 3: { var a = await c.Post<T>((path[0] == '/' ? path : "/v1/trips/" + path), body, door.Auth); if (a.No == null) late.Add(() => { if (!Dead) then(a.Ok); return Task.CompletedTask; }); break; }
             default: await Go(true); await Go(true); break;
         }
+    }
+    /// <summary>WORD: only an older life may ever hear that it was put back.</summary>
+    public async Task Word()
+    {
+        if (D.Know != null) return; var mine = D; var w = D.Waits ??= new(D.Life, D.N + 1, ++D.Change, Guid.NewGuid().ToString("N"));
+        await Send<Yes>("/v1/word", w, _ => { if (D == mine && D.Waits == w) { D.N = w.Number; D.Waits = null; } }, no => { if (no.Refusal == Refusals.SetBack && !Old) Assert.Fail($"{Id[..4]} is healthy and hears set-back for its word {w.Number}, change {w.Change}"); });
     }
     public async Task Late() { if (late.Count == 0) return; var i = dice.Next(late.Count); var one = late[i]; late.RemoveAt(i); await one(); }
 
@@ -136,7 +144,7 @@ public sealed class Town(Client c, City door, Random dice, Func<bool> trouble)
         if (head is not { } h || h.Life != D.Know) return;
         for (var n = 0; n < h.Parts; n++) if (!got.ContainsKey(n)) await Send<KnowPart>("know-part", new KnowPartAsk(h.Life, h.Revision, n), p => { if (p.Revision == head?.Revision) got[p.Part] = p; }, no => { if (no.Refusal == Refusals.NoSuchRevision) head = null; });
         if (head != h || D.Know != h.Life || got.Count < h.Parts || h.Whole([.. got.OrderBy(g => g.Key).Select(g => g.Value)]) is not { } all) return;
-        D = new() { Life = h.Life, Own = D.Own.Keys.ToDictionary(p => p, _ => new One(0, At.Here)) };        // whom the centre does not name has never travelled
+        D = new() { Life = h.Life, N = h.Last?.Number ?? 0, Own = D.Own.Keys.ToDictionary(p => p, _ => new One(0, At.Here)) };        // whom the centre does not name has never travelled
         foreach (var s in all.Residents) D.Own[s.Person] = new(s.Number, s.Here ? At.Here : At.Away);
         foreach (var g in all.Guests) D.Guests[(g.From, g.Person)] = (g.Number, g.Call); Note($"knows: {all.Residents.Length} own, {all.Guests.Length} guests"); head = null;
     }

@@ -114,20 +114,25 @@ public sealed partial class Trips
 
     // ---------------------------------------------------------------- the hourly word (WORD)
 
+    const long MostAhead = 1_000_000;                          // more than a hundred years of words. A broken number must not use up all of them
     static Task<WordEntry?> Last(Tx t, Guid me) => t.One<WordEntry?>("select community, life, n, change, sum from travel.word where community = @me", new { me });
     static Task SetWord(Tx t, WordEntry e) => t.Do("""
-        insert into travel.word (community, n, life, change, sum, at) values (@Community, @N, @Life, @Change, @Sum, @Now)
-        on conflict (community) do update set n = @N, life = @Life, change = @Change, sum = @Sum, at = @Now where word.n < @N
-        """, new { e.Community, e.N, e.Life, e.Change, e.Sum, t.Now });
-    /// <summary>The same word again is the same yes. Another word under a number we have, a lower number, or an earlier change of the same life: its disk was put back.</summary>
+        insert into travel.word (community, n, life, change, sum, at, entry) values (@Community, @N, @Life, @Change, @Sum, @Now, @Entry)
+        on conflict (community) do update set n = @N, life = @Life, change = @Change, sum = @Sum, at = @Now, entry = @Entry where word.n < @N
+        """, new { e.Community, e.N, e.Life, e.Change, e.Sum, t.Now, t.Entry });
+    /// <summary>The same word again is the same yes. Another word under a number we have, a lower number, or an earlier or another state of the same life: its disk was put back.</summary>
     public async Task<Yes> Word(Tx t, Guid me, WordAsk a)
     {
         if (a.Number < 1 || a.Change < 0 || a.Sum is not { Length: > 0 and <= 64 } || !a.Sum.All(x => char.IsAsciiLetterOrDigit(x) || x is '-' or '_')) throw new Refuse(Refusals.BadRequest);
-        await Begin(t, me, a.Life); var e = new WordEntry(me, Id(a.Life), a.Number, a.Change, a.Sum);
-        if (await Last(t, me) is { } had)
+        await Begin(t, me, a.Life); var e = new WordEntry(me, Id(a.Life), a.Number, a.Change, a.Sum); var had = await Last(t, me);
+        if (e.N > (had?.N ?? 0) + MostAhead) throw new Refuse(Refusals.BadRequest);
+        if (had != null)
         {
-            if (had == e) return new();
-            if (e.N <= had.N || e.Life == had.Life && e.Change < had.Change) throw new Refuse(Refusals.SetBack, 409);
+            var (at, entry) = await t.One<(DateTimeOffset, Guid)>("select at, entry from travel.word where community = @me", new { me });
+            if (had == e) { t.Replays(entry); return new(); }        // the first yes may have been lost because the journal was away: this one waits for the same line
+            if (e.N <= had.N || e.Life == had.Life && (e.Change < had.Change || e.Change == had.Change && e.Sum != had.Sum)) throw new Refuse(Refusals.SetBack, 409);
+            // each new one is a line in the journal for ever
+            if (at + TimeSpan.FromSeconds(set.WordSeconds) > t.Now && at <= t.Now) throw new Refuse(Refusals.SlowDown, 429) { RetryAfter = set.WordSeconds };
         }
         await t.Journal("word", e); await SetWord(t, e); return new();
     }

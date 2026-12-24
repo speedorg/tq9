@@ -61,7 +61,7 @@ Class normal.
 | COMM-10 | News leave us only when their journal line is written, and never past one that is not. Else a restore gives the same number to other news, and the server never asks for it again (found by the model) | `restore.qnt` NewsGoOn, fault `newsBeforeJournal` | `Journal.AwaySaysSoAndNewsWait` |
 | COMM-8 | After a restore the next news number is higher than any ever given | `restore.qnt`, faults `sameLife`, `lifeFromCopy` | `Restore.WholeStory` |
 | COMM-11 | A new community is in the journal with its owner. A restore from an older copy brings it back under the same number and key, and its owner gets his number back when he logs in | | `TripsAlone.StormWithRestore` |
-| COMM-12 | In its sign of life a city also says which content it runs, its network number, what it is like (bits: mods, a private PC, its owner sees addresses, no word of ours, on trial, newcomers by a platform, asks the platform, has goods for its players), who runs it, until when, and its state (open, full, closing, on trial). All of it stands in the list as the city says it: we vouch for none of it. Bits are only added, and a program leaves alone what it does not know | | `Words.SaysOfItself` |
+| COMM-12 | In its sign of life a city also says which content it runs, its network number, what it is like (bits: mods, a private PC, its owner sees addresses, no word of ours, on trial, newcomers by a platform, asks the platform, has goods for its players), who runs it, until when, and its state (open, full, closing, on trial). All of it stands in the list as the city says it: we vouch for none of it. The owner's own words are left out if they are longer than 40 letters or hold a line break. Bits are only added, and a program leaves alone what it does not know | | `Words.SaysOfItself` |
 | COMM-9 | A community of a banned owner leaves the list, but it still gets its news | | `Bans.Owner` |
 
 ### PASS: into a city, also while we are away
@@ -169,15 +169,28 @@ Class dangerous. Part of the door (`src/Door/Travel`). We are the *centre*: we a
 **Paper:** two models of the whole contract between the cities and us (home, target, centre), with 17 and 11 planted faults, are kept with the contract, not here.
 **What a city must do:** it writes down first and speaks then; a call goes out again until it is decided; it believes about a character only what has a higher number than it has, or the answer to its own call. `tests/Towns.cs` is such a city.
 
+### BULK: orders about no person
+Class dangerous: a stolen key of ours could stop every city at once. `src/Door/Communities/Bulk.cs`, and in the city `CityGate.IsBack`.
+**For the player:** a file that turned out to be harmful is out of all cities within minutes, also of one that starts only next week.
+
+| Line | What must be true | Paper | Test |
+|---|---|---|---|
+| BULK-1 | Two orders go to all cities: `file-called-back` (by the SHA-256 of the file) and `build-dangerous` (by the version of the program). They come as news, and hold a text of the kind `bulk`, signed with a second key that is on none of our machines: our program does not start when one lies beside its keys. The city looks at both signatures; without the second one, or with other words in it, the order counts nothing, its number is taken all the same, and the news after it come through | faults `oneKeyIsEnough`, `otherWordsThanSigned` | `Calls.OnlyWithTheSecondKey` |
+| BULK-2 | The signed text says from when on it counts, at most 30 days ahead. Until then the owner sees it, and we can notice a stolen key: withdrawn, everything it signed counts no more, also what has begun to count | faults `countsAtOnce`, `deadSecondKeyCounts` | `Calls.ToEverybody` |
+| BULK-3 | Every city that is not closed gets it, also one that registers later or in the same moment | faults `newOnesHearNothing`, `noLockAtRegistering` | `Calls.ToEverybody`, `Calls.WhoeverRegistersNow` |
+| BULK-4 | Staff take a city out of our list, for good or until a day, and back; it hears so (`lost-place`). Its players come in as before | fault `hiddenStaysInTheList` | `Calls.OutOfTheList` |
+| BULK-5 | All of it stands in the journal: after a restore every city has it still, and the ones that had heard it already may hear it once more | fault `callNotLogged` | `CallsAlone.WeWerePutBack` |
+
 ### WORD: the hourly word of a city
 Class usual. `src/Door/Travel/Stays.cs`.
 **For the player:** a city whose whole machine was put back from a copy of yesterday does not go on as if nothing had happened: it stays closed until it knows who has left it since.
 
 | Line | What must be true | Paper | Test |
 |---|---|---|---|
-| WORD-1 | A city says every hour how far it is: its life, the number of its last change, a sum, and a number of the word that is one higher each time, over all its lives. It writes the word down before it sends it and sends the same one until it hears yes; the same word is always the same yes. Another word under a number we have, a lower number, or an earlier change of the same life is `set-back`, and changes nothing here | faults `anotherWordIsFine`, `earlierChangeIsFine` | `Words.OnlyForward` |
-| WORD-2 | Whoever hears `set-back` stays closed, gives itself a new life and asks `trips/know`. The answer also holds its last word: what is later than that change we do not know either. The older life is `old-life` from then on | fault `oldLifeSpeaks` | `Words.AfterItWasPutBack` |
+| WORD-1 | A city says every hour how far it is: its life, the number of its last change, a sum, and a number of the word that is one higher each time, over all its lives. It writes the word down before it sends it and sends the same one until it hears yes; the same word is always the same yes. Another word under a number we have, a lower number, or an earlier change of the same life, or another sum at the same change, is `set-back`, and changes nothing here. A number more than a million ahead is a mistake: `bad-request` | faults `anotherWordIsFine`, `earlierChangeIsFine`, `anyNumberIsFine` | `Words.OnlyForward` |
+| WORD-2 | Whoever hears `set-back` stays closed, gives itself a new life and asks `trips/know`. The answer also holds its last word: what is later than that change we do not know either. The older life is `old-life` from then on. Both refusals end the word that waits; the next one has the number after the last we have. A healthy city never hears `set-back`, whatever is lost or comes late | fault `oldLifeSaysAWord` | `Words.AfterItWasPutBack`, `Trips.Storm` |
 | WORD-3 | The word stands in the journal before the yes: else after a restore of ours the older disk would be believed | faults `wordNotLogged`, `replayGoesBack` | `WordsAlone.WeWerePutBack` |
+| WORD-4 | When a city speaks: once an hour; at every start before it opens, the word on its disk once more; and a new one after each departure that got a yes, before it says `done`. So a copy from before a departure is noticed at the start, or with the next word. **What nobody notices:** a copy that is younger than the last word and than the last departure; nothing of it has reached anybody else. New words are at least 10 seconds apart (`slow-down`), for each is a line in the journal | fault `aLineEachSecond` | `WordsAlone.NotTooOften` |
 
 ### PLAY: who plays where
 | Line | What must be true | Paper | Test |
@@ -232,7 +245,8 @@ Everything is `POST` with JSON under `/v1/`. Two exceptions: what only reads is 
 | `alive` | server | `bad-key` |
 | `news?after=N&ask=<random word>` | server | `bad-key` |
 | `trips/permission` after our end | server | `service-ended` |
-| `playing` | player | `session-over`, `pass-bad`, `pass-old`, `pass-key-unknown`, `not-yours` |
+| `staff/bulk`, `staff/place` | staff | `broken-text`, `wrong-key` (bulk), `no-such-community` (place), `journal-away` |
+| `playing` | player | `session-over`, `banned`, `being-settled`, `pass-bad`, `pass-old`, `pass-key-unknown`, `not-yours` |
 | `trips/leave`, `trips/reserve`, `trips/return`, `trips/work`, `trips/done`, `trips/permission`, `trips/know`, `trips/know-part`, `word` | server | `bad-key`, `old-life`, `set-back` (word), `trips-shut`, `no-such-call`, `older-life-runs`, `no-such-revision`, `journal-away` |
 | `trips/home`, `trips/where` | player | `session-over`, `banned`, `trips-shut`, `journal-away` |
 | `staff/trips/open` | staff port with staff key | `too-early`, `journal-away` |

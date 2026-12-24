@@ -72,19 +72,22 @@ namespace Online.Contract
     /// <summary>What a city says of itself every 30 seconds. All of it but the port goes into the list as it is: we vouch for none of it.</summary>
     /// <param name="Port">0 = not to be reached by its network address, only by the relay.</param>
     /// <param name="Relay">A further address of a kind we know, as name:number.</param>
-    /// <param name="Set">Which content it runs.</param>
+    /// <param name="Version">Of its program; 1 to 40 letters, no line breaks.</param>
+    /// <param name="Set">Which content it runs; at most 40 letters, no line breaks.</param>
     /// <param name="Network">Only a program with the same number can go in.</param>
     /// <param name="Labels">One bit each, see Labels. Bits are only added; a program leaves alone what it does not know.</param>
-    /// <param name="By">Who runs it, in the owner's own words.</param>
+    /// <param name="By">Who runs it, in the owner's own words; at most 40 letters, else it is left out.</param>
     /// <param name="Until">When it closes, in seconds since 1970, if it knows.</param>
     /// <param name="State">See CityStates.</param>
     public sealed record AliveAsk(int Port, int Players, int Places, string Version, string? Relay = null, string? Set = null, int Network = 0, int Labels = 0, string? By = null, long? Until = null, int State = CityStates.Open);
     public static class Labels { public const int Mods = 1, PrivatePc = 2, OwnerSeesAddress = 4, NoWordOfOurs = 8, Trial = 16, NewWithPlatform = 32, AsksPlatform = 64, HasGoods = 128, All = 65535; }
     public static class CityStates { public const int Open = 1, Full = 2, Closing = 3, Trial = 4; }
-    /// <summary>Once an hour: how far the city is. It writes the word down before it sends it, and sends the same one until we say yes. So we notice a city that was put back from a copy although it does not know it itself (WORD).</summary>
+    /// <summary>Once an hour: how far the city is. It writes the word down before it sends it, and sends the same one until we say yes. So we notice a city that was put back from a copy although it does not know it itself (WORD).
+    /// Also at every start, before it opens: the word that stands on its disk, once more. And a new one after each departure that got a yes, before it says done: a copy from before the departure is behind from then on.
+    /// set-back and old-life end the word that waits: it is thrown away in the same step that writes down the new life (trips/know), and the next one has the number after KnowAnswer.Last.</summary>
     /// <param name="Life">The name of its life, as for the trips.</param>
-    /// <param name="Number">One higher for each new word, over all lives.</param>
-    /// <param name="Change">The number of its last change.</param>
+    /// <param name="Number">One higher for each new word, over all lives. New ones are at least 10 seconds apart, else slow-down.</param>
+    /// <param name="Change">The number of its last change that stands on the disk for certain, never of one that only the memory has.</param>
     /// <param name="Sum">Over its world at that change; at most 64 letters, digits, - and _.</param>
     public sealed record WordAsk(string Life, long Number, long Change, string Sum);
     /// <summary>A player's own PC says that it is in a city. Not the city says that: it could make visits up (PLAY-1).</summary>
@@ -117,6 +120,11 @@ namespace Online.Contract
     public sealed record WellAnswer(bool Open, long Life, string Copy);
     public sealed record BanAsk(string Request, string Account, string Reason, DateTimeOffset? Until, string By, string? Note);
     public sealed record StaffAsk(string Account, string By);
+    /// <param name="Text">The order itself, kind bulk, signed on another machine.</param>
+    public sealed record BulkAsk(string Request, string Text, string By);
+    /// <param name="Until">So long it does not stand in our list; left out = for good.</param>
+    /// <param name="Back">It stands there again from now on.</param>
+    public sealed record PlaceAsk(string Request, string Community, string By, DateTimeOffset? Until = null, bool Back = false);
     public sealed record UnbanAsk(string Request, string Account, string By);
 
     /// <param name="EvenCoins">He knows that his coins and things go with him.</param>
@@ -161,7 +169,9 @@ namespace Online.Contract
     public sealed record StrangeWord(string Order, string Said, DateTimeOffset At);
     public sealed record TillAnswer(DateTimeOffset? SalesUntil, string? Why, long Waiting, HeldLot[] Held, StrangeWord[] Strange);
 
-    public static class NewsKinds { public const string Banned = "banned", Unbanned = "unbanned", Gone = "gone", Locked = "locked", Stays = "deletion-cancelled"; }
+    /// <summary>A closed list: no order names money, goods, rights or land. What a city does not know it passes over.</summary>
+    public static class NewsKinds { public const string Banned = "banned", Unbanned = "unbanned", Gone = "gone", Locked = "locked", Stays = "deletion-cancelled",
+        FileBack = "file-called-back", Build = "build-dangerous", Place = "lost-place"; }
 
     [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
     [JsonSerializable(typeof(No)), JsonSerializable(typeof(Yes)), JsonSerializable(typeof(ChallengeAnswer)), JsonSerializable(typeof(TokenAnswer))]
@@ -173,7 +183,7 @@ namespace Online.Contract
     [JsonSerializable(typeof(PurseAnswer)), JsonSerializable(typeof(GiftAsk)), JsonSerializable(typeof(StaffOrderAsk)), JsonSerializable(typeof(SalesAsk)), JsonSerializable(typeof(LetAsk)), JsonSerializable(typeof(ReleaseAsk)), JsonSerializable(typeof(TillAnswer))]
     [JsonSerializable(typeof(PassHead)), JsonSerializable(typeof(PassBody)), JsonSerializable(typeof(GateMemory)), JsonSerializable(typeof(KeysMemory)), JsonSerializable(typeof(KeysBody)), JsonSerializable(typeof(OrdersBody)), JsonSerializable(typeof(CitiesBody))]
     [JsonSerializable(typeof(SeatCodeAsk)), JsonSerializable(typeof(SeatCodeAnswer)), JsonSerializable(typeof(SeatAsk)), JsonSerializable(typeof(SeatLookAnswer)), JsonSerializable(typeof(SeatPassAsk)), JsonSerializable(typeof(SeatPassAnswer)), JsonSerializable(typeof(SeatBody))]
-    [JsonSerializable(typeof(WordAsk)), JsonSerializable(typeof(PlayingAsk)), JsonSerializable(typeof(PlayingAnswer))]
+    [JsonSerializable(typeof(BulkAsk)), JsonSerializable(typeof(BulkBody)), JsonSerializable(typeof(PlaceAsk)), JsonSerializable(typeof(WordAsk)), JsonSerializable(typeof(PlayingAsk)), JsonSerializable(typeof(PlayingAnswer))]
     [JsonSerializable(typeof(EndedBody)), JsonSerializable(typeof(EndedMemory)), JsonSerializable(typeof(EndAnswer)), JsonSerializable(typeof(EndAsk))]
     [JsonSerializable(typeof(LeaveAsk)), JsonSerializable(typeof(ReturnAsk)), JsonSerializable(typeof(CallAnswer)), JsonSerializable(typeof(ReserveAsk)), JsonSerializable(typeof(WorkAsk)), JsonSerializable(typeof(WorkAnswer))]
     [JsonSerializable(typeof(DoneAsk)), JsonSerializable(typeof(PermissionAsk)), JsonSerializable(typeof(PermissionAnswer)), JsonSerializable(typeof(KnowAsk)), JsonSerializable(typeof(KnowAnswer)), JsonSerializable(typeof(KnowBody)), JsonSerializable(typeof(KnowPartAsk)), JsonSerializable(typeof(KnowPart)), JsonSerializable(typeof(CallHomeAsk)), JsonSerializable(typeof(StaysAnswer))]

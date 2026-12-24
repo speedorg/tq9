@@ -140,6 +140,8 @@ public static class Requests
         });
 
         app.Staff<BanAsk, Yes>("/staff/ban", (h, t, a) => h.Of<Cases>().Ban(t, a));
+        app.Staff<BulkAsk, Yes>("/staff/bulk", (h, t, a) => h.Of<Bulk>().Send(t, a));
+        app.Staff<PlaceAsk, Yes>("/staff/place", (h, t, a) => h.Of<Bulk>().Place(t, a));
         app.Staff<UnbanAsk, Yes>("/staff/unban", (h, t, a) => h.Of<Cases>().Free(t, a));
         app.Staff<StaffStayAsk, Yes>("/staff/stay", async (h, t, a) =>
         {

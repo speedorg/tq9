@@ -5,13 +5,17 @@ namespace Online.Contract
 {
     /// <summary>The highest seat pass somebody came in with, and until when it was good: when that is over no lower one can count either.</summary>
     public sealed record SeatUsed(long Number, long Until);
+    /// <param name="Kid">The second key that signed it: withdrawn, it counts no more.</param>
+    public sealed record CalledBack(string Kind, string What, long From, string Kid);
     /// <summary>What a city keeps on its disk about us, so that it can go on alone after a restart.</summary>
     /// <param name="Floor">The latest time it ever knew, moved on by what the program ran.</param>
     /// <param name="Locked">Who asked to be deleted and can still take it back, with the number of the deletion.</param>
     /// <param name="Seats">For each person and key of ours, as "person key": is a key withdrawn, anybody may have written its numbers, and they count no more; those of the other keys do.</param>
+    /// <param name="Back">Files and programs that we have called back, also those whose time has not come.</param>
+    /// <param name="Unlisted">Until then it does not stand in our list, in seconds.</param>
     /// <param name="By">The names of our keys that signed what stands here.</param>
     public sealed record GateMemory(string World, string Community, string After, long Life, DateTimeOffset Floor, KeysMemory Keys,
-        Dictionary<string, DateTimeOffset?> Banned, List<string> Gone, string[]? By = null, Dictionary<string, long>? Locked = null, Dictionary<string, SeatUsed>? Seats = null);
+        Dictionary<string, DateTimeOffset?> Banned, List<string> Gone, string[]? By = null, Dictionary<string, long>? Locked = null, Dictionary<string, SeatUsed>? Seats = null, CalledBack[]? Back = null, long? Unlisted = null);
 
     /// <summary>The door of a city: decides without a network who comes in (PASS-2 to 10). One thread at a time.</summary>
     public sealed class CityGate
@@ -98,15 +102,31 @@ namespace Online.Contract
             foreach (var i in o.Orders.Where(i => i.N > read))
                 switch (i.Kind)
                 {
-                    case NewsKinds.Banned: m.Banned[i.Who] = i.Until is { } end && end < Last ? DateTimeOffset.FromUnixTimeSeconds(end) : (DateTimeOffset?)null; break;
-                    case NewsKinds.Unbanned: m.Banned.Remove(i.Who); break;
-                    case NewsKinds.Locked: if (!gone.Contains(i.Who)) locked[i.Who] = i.Deletion ?? 0; break;
-                    case NewsKinds.Stays: Settle(i.Who, false, i.Deletion ?? 0); break;
-                    case NewsKinds.Gone: Settle(i.Who, true, 0); break;
+                    case NewsKinds.Banned: m.Banned[i.Who!] = i.Until is { } end && end < Last ? DateTimeOffset.FromUnixTimeSeconds(end) : (DateTimeOffset?)null; break;
+                    case NewsKinds.Unbanned: m.Banned.Remove(i.Who!); break;
+                    case NewsKinds.Locked: if (!gone.Contains(i.Who!)) locked[i.Who!] = i.Deletion ?? 0; break;
+                    case NewsKinds.Stays: Settle(i.Who!, false, i.Deletion ?? 0); break;
+                    case NewsKinds.Gone: Settle(i.Who!, true, 0); break;
+                    case NewsKinds.FileBack: case NewsKinds.Build: Call(i); break;
+                    case NewsKinds.Place: m = m with { Unlisted = i.Until ?? long.MaxValue }; break;
                 }
             m = m with { After = o.Next.ToString(), Life = o.Life, By = With(by) };
             return null;
         }
+        /// <summary>An order to all cities counts only with the second key. Without it the number is taken and nothing else: it must not stop the orders after it.</summary>
+        void Call(Order i)
+        {
+            if (i.Text == null || keys.Open(i.Text, Kinds.Bulk, Json.Default.BulkBody, null, out _) is not { } b || b.Kind != i.Kind || b.What != i.What || !b.Fits()) return;
+            var kid = Signed.KeyName(i.Text); var all = m.Back ?? Array.Empty<CalledBack>(); var had = all.FirstOrDefault(c => c.Kind == b.Kind && c.What == b.What && c.Kid == kid);
+            // the same once more, perhaps with another time: the earlier one holds
+            if (had == null || b.From < had.From) m = m with { Back = all.Where(c => c != had).Append(new CalledBack(b.Kind, b.What, b.From, kid)).ToArray() };
+        }
+        /// <summary>Did we call this file (by its SHA-256) or this program (by its version) back, and has its time come?</summary>
+        public bool IsBack(string kind, string what) { var now = Now().ToUnixTimeSeconds(); return Backs().Any(c => c.Kind == kind && c.What == what && c.From <= now); }
+        /// <summary>All of them, also those whose time has not come: for the owner to see.</summary>
+        public CalledBack[] Backs() => (m.Back ?? Array.Empty<CalledBack>()).Where(c => !keys.Withdrawn(c.Kid)).ToArray();
+        /// <summary>Does it stand in our list, as far as we told it?</summary>
+        public bool Listed => !(m.Unlisted > Now().ToUnixTimeSeconds());
         string[] With(string by) => m.By == null ? new[] { by } : m.By.Contains(by) ? m.By : m.By.Append(by).ToArray();
         bool Settle(string who, bool isGone, long deletion)
         {
@@ -122,11 +142,12 @@ namespace Online.Contract
             Settle(d.Who, d.What == NewsKinds.Gone, d.Deletion); m = m with { By = With(Signed.KeyName(text)) }; return null;
         }
         /// <summary>The orders rise, lie after what was asked, and the last one is where it ends: so nothing can be passed over without a word.</summary>
+        static readonly string[] OfPersons = { NewsKinds.Banned, NewsKinds.Unbanned, NewsKinds.Gone, NewsKinds.Locked, NewsKinds.Stays };
         static bool Whole(OrdersBody o)
         {
             if (o.After < 0 || o.Life < 0 || o.Now <= 0 || o.Now / 1000 > Last || o.Orders == null) return false;
             var n = o.After;
-            foreach (var i in o.Orders) { if (i?.Who == null || i.Kind == null || i.Until <= 0 || i.N <= n) return false; n = i.N; }
+            foreach (var i in o.Orders) { if (i?.Kind == null || i.Who == null && OfPersons.Contains(i.Kind) || i.Until <= 0 || i.N <= n) return false; n = i.N; }
             return o.Next == n;
         }
 

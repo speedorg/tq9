@@ -11,7 +11,7 @@ namespace Online.Contract
 {
     // Everything we sign has one form (KEY-1): head.body.signature as a JWS, ES256 only, and each kind has keys of its own. The pass is in Pass.cs; it is older and has no number.
 
-    public static class Kinds { public const string Pass = "pass", Keys = "keys", Orders = "orders", Cities = "cities", Deletion = "deletion", Seat = "seatpass", Ended = "ended"; }
+    public static class Kinds { public const string Pass = "pass", Keys = "keys", Orders = "orders", Cities = "cities", Deletion = "deletion", Seat = "seatpass", Ended = "ended", Bulk = "bulk"; }
 
     /// <param name="Kind">The only kind this key may sign.</param>
     public sealed record KeyRow(string Kid, string Kind, string Public, bool Withdrawn = false);
@@ -20,7 +20,18 @@ namespace Online.Contract
 
     /// <param name="Until">Seconds since 1970; left out = for good.</param>
     /// <param name="Deletion">The number of the deletion, for locked, deletion-cancelled and gone. An order about another number leaves this one alone.</param>
-    public sealed record Order([property: JsonRequired] long N, [property: JsonRequired] string Kind, [property: JsonRequired] string Who, long On, long? Until = null, long? Deletion = null);
+    /// <param name="Who">The person it is about; left out in an order about none.</param>
+    /// <param name="What">Which file or program, for an order about one.</param>
+    /// <param name="Text">The second signature of an order to all cities, kind bulk. Without it such an order counts nothing (BULK-1).</param>
+    public sealed record Order([property: JsonRequired] long N, [property: JsonRequired] string Kind, string? Who, long On, long? Until = null, long? Deletion = null, string? What = null, string? Text = null);
+    /// <summary>An order to all cities at once, signed with a key that is on none of our machines.</summary>
+    /// <param name="What">A file: its SHA-256, 64 small hex signs. A program: its version, at most 40 letters.</param>
+    /// <param name="From">In seconds. It does not count before: time to notice that somebody has stolen a key, and to withdraw it.</param>
+    public sealed record BulkBody(
+        [property: JsonPropertyName("iss")] string World, [property: JsonPropertyName("num")] long Number, [property: JsonPropertyName("iat")] long At, [property: JsonRequired] string Kind, [property: JsonRequired] string What, [property: JsonRequired] long From)
+    {
+        public bool Fits() => From >= At && From < 253402300799 && What != null && (Kind == NewsKinds.FileBack ? What.Length == 64 && What.All(c => c >= '0' && c <= '9' || c >= 'a' && c <= 'f') : Kind == NewsKinds.Build && What.Length > 0 && What.Length <= 40 && !What.Any(char.IsControl));
+    }
     /// <summary>Our last word on one deletion for one community.</summary>
     /// <param name="What">gone or deletion-cancelled.</param>
     public sealed record DeletionBody(
@@ -96,7 +107,7 @@ namespace Online.Contract
     public static class Signed
     {
         public const int MaxLength = 1_400_000;
-        static readonly string[] All = { Kinds.Keys, Kinds.Orders, Kinds.Cities, Kinds.Deletion, Kinds.Seat, Kinds.Ended };
+        static readonly string[] All = { Kinds.Keys, Kinds.Orders, Kinds.Cities, Kinds.Deletion, Kinds.Seat, Kinds.Ended, Kinds.Bulk };
 
         /// <summary>The text for a body that is JSON already.</summary>
         public static string Write(string kind, string kid, ECDsa key, byte[] body)

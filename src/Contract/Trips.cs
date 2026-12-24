@@ -67,7 +67,7 @@ namespace Online.Contract
     /// <summary>The head of the answer: this life counts from now on, and nothing an older one sends. The rest is fetched in parts and counts only as a whole.</summary>
     /// <param name="Revision">All parts are of this moment. What changed since comes with work and permission.</param>
     /// <param name="Sum">SHA-256 of all bytes, in hex.</param>
-    /// <param name="Last">Its last hourly word that we have: from there on its copy knows nothing. The next word has a higher number.</param>
+    /// <param name="Last">Its last hourly word that we have: from there on its copy knows nothing. The next word has a higher number. Is it of the very life that asks and later than the word on its disk, the city was put back and did not know: it names a new life.</param>
     public sealed record KnowAnswer(string Life, string Revision, int Parts, long Bytes, string Sum, DateTimeOffset? NoPermissionBefore, long Centre, WordAsk? Last = null)
     {
         /// <summary>What we know, if all parts are there and are the right ones; else null.</summary>

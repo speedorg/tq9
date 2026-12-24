@@ -7,7 +7,7 @@ using Online.Shell;
 namespace Online.Travel;
 
 /// <summary>Leaving, making room, going home (TRIP-1 to 5). Every act holds first the accounts, then the communities in the order of their numbers, then the people.</summary>
-public sealed partial class Trips(Accounts accounts, Places places, Passes passes, Gate gate)
+public sealed partial class Trips(Accounts accounts, Places places, Passes passes, Gate gate, DoorSettings set)
 {
     public const int MostTogether = 16, MostGuests = 1000;
     /// <summary>A permission lasts an hour of the community's clock. That clock may be a third slower than ours, and an hour then lasts 80 minutes; so after two nobody uses it.</summary>
