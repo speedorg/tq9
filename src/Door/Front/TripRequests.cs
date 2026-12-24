@@ -34,7 +34,7 @@ static class TripRequests
             .WithMetadata(new May(Who.Player, "/v1/trips/home"));
         app.MapPost("/v1/trips/where", async (HttpContext h) => { var me = await who(h); return Say(await Safely(h, async t => { await Time(h, t); await h.Of<Accounts>().Hold(t, me); return await h.Of<Trips>().Where(t, me.Account); })); })
             .WithMetadata(new May(Who.Player, "/v1/trips/where"));
-        app.MapPost("/staff/trips/open", async (HttpContext h) => { Requests.CheckStaff(h); return Say(await Safely(h, async t => { await Time(h, t); if (h.Of<Signers>().Word is { } word) await Trips.Ended(t, word.Last); return await Trips.Reopen(t); })); }).WithMetadata(new May(Who.Staff, "/staff/trips/open"));
+        app.MapPost("/staff/trips/open", async (HttpContext h) => { Requests.CheckStaff(h); return Say(await Safely(h, async t => { await Time(h, t); var s = h.Of<Signers>(); if (!s.Looked) throw new Refuse(Refusals.TryAgain, 503) { RetryAfter = 5 }; if (s.Word is { } word) await Trips.Ended(t, word.Last); return await Trips.Reopen(t); })); }).WithMetadata(new May(Who.Staff, "/staff/trips/open"));
         // END-4: for good. The name of our world has to be written out: nobody does this by a slip
         app.MapPost("/staff/end", async (HttpContext h) => { Requests.CheckStaff(h); var ask = await Body<EndAsk>(h); if (ask.World != h.Of<Settings>().World || ask.By is not { Length: > 0 and <= 40 }) throw new Refuse(Refusals.BadRequest); return Say(await Safely(h, t => Trips.End(t, ask.By, ((Clock)h.Of<TimeProvider>()).Ahead))); }).WithMetadata(new May(Who.Staff, "/staff/end"));
     }

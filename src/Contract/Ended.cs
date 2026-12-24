@@ -38,7 +38,8 @@ namespace Online.Contract
         {
             if (m.Said != null) return null;
             if (Open(text, out var why) == null) return why;
-            // a few of each key, so that nobody who has one fills the disk
+            // what no longer counts goes: it would stand in the way of a new text under the same name. And a few of each key, so that nobody who has one fills the disk
+            m = m with { Texts = m.Texts.Where(t => Open(t, out _) != null).ToArray() };
             if (!m.Texts.Any(t => Body(t) == Body(text) && Signed.KeyName(t) == Signed.KeyName(text))) { var by = Signed.KeyName(text); var his = m.Texts.Where(t => Signed.KeyName(t) == by).ToArray(); m = m with { Texts = m.Texts.Where(t => his.Length < MostOfOne || t != his[0]).Append(text).ToArray() }; }
             return Judge(Body(text), now);
         }

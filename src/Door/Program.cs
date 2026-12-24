@@ -72,7 +72,7 @@ sealed class Rounds(Work work, Places places, Signers signers, Accounts accounts
         {
             if (signers.Word is not { } word) { signers.Told = null; return; }
             var (last, entry) = await work.In(async t => { await gate.Same(t); return (await Trips.Ended(t, word.Last), t.Entry); }, stop: stop);
-            signers.Told = last == word.Last && (signers.Told != null || await gate.Push(entry)) ? word.Texts : null;
+            signers.Told = last == word.Last && (signers.Told != null && entry == null || await gate.Push(entry)) ? word.Texts : null;
             var say = last == word.Last ? "" : $"ended.jws names {word.Last:u} as the end of the permissions, but {(last is { } l ? $"that was {l:u}" : "staff have not ended them")}: not told"; if (say != said && say != "") log.LogWarning("{What}", say); said = say;
         }
         async Task Try(Func<Task> what)
