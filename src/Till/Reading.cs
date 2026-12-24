@@ -81,7 +81,7 @@ public sealed class Replay : IReplay
     public string Acts => "orders, coins and refunds";
     public Task NewLife(Tx t, long life) => Task.CompletedTask;
     public Task Again(Tx t, Entry act) => Books.Again(t, act);
-    public async Task<string> Done(Tx t)
+    public async Task<string> Done(Tx t, bool lost)
     {
         var n = await t.Do("update till.orders o set ask_at = @Now, asks = 0 where state = 'asked' or exists (select from till.lot l where l.id = o.id and (l.hold = 'wish' or l.hold_why = 'many-backs'))", new { t.Now });
         await t.Do("update till.sales set until = null, checked = null, heard = null, let_until = null, why = case when why = 'staff' then why else 'restored' end");

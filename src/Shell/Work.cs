@@ -16,13 +16,17 @@ public sealed class Refuse(string refusal, int status = 400) : Exception(refusal
     public string? Case { get; init; }
     public DateTimeOffset? Until { get; init; }
     public string[]? Which { get; init; }
-    public No Say() => new(Message, RetryAfter, Case, Until, Which);
+    public int? Life { get; init; }
+    public No Say() => new(Message, RetryAfter, Case, Until, Which, Life);
 }
 
 /// <summary>One transaction. All acts of one request go through it.</summary>
 public sealed class Tx(NpgsqlConnection c, NpgsqlTransaction t, DateTimeOffset now, Chance chance, string books)
 {
     public DateTimeOffset Now => now;
+    /// <summary>From here on the clock of the database, which all copies of the program share: where a few seconds between two machines would do harm.</summary>
+    /// <param name="ahead">Only at a test place: how far its clock was moved.</param>
+    public async Task OneClock(TimeSpan ahead) => now = (await One<DateTimeOffset?>("select clock_timestamp()"))!.Value + ahead;
     public Chance Chance => chance;
     /// <summary>The journal row the news of this act hang on.</summary>
     public Guid? Entry { get; private set; }

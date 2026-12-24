@@ -1,0 +1,102 @@
+using Online.Contract;
+using Online.Shell;
+
+namespace Online.Travel;
+
+// Permission, the player's own way home, a community that was put back, and what we do by ourselves (TRIP-5 to 10)
+public sealed partial class Trips
+{
+    /// <summary>TRIP-6: for one hour of its own clock, from the moment it asked, a community may use the guests we name.</summary>
+    public async Task<PermissionAnswer> Permission(Tx t, Guid me, PermissionAsk a)
+    {
+        var ids = Ids(a.Guests, MostGuests); if (a.Ran < 0 || a.HeardRan < 0 || a.Heard?.Length > 80) throw new Refuse(Refusals.BadRequest);
+        var asked = a.Guests.Select(g => (Home: Id(g.Home), Person: Id(g.Person), Mover: g)).ToArray(); if (asked.Select(g => (g.Home, g.Person)).Distinct().Count() != asked.Length || asked.Any(g => g.Home == me)) throw new Refuse(Refusals.BadRequest);
+        var w = await Begin(t, me, a.Life); var (even, wait, stamp) = await Compare(t, a);
+        var who = await passes.Who(t, me, ids); var rows = (await t.Many<Place1>(People + " where p.at = @me and p.at <> p.home order by p.home, p.account for update", new { me })).ToDictionary(p => (p.Home, p.Account));
+        var (named, letGo, drop) = (new List<Mover>(), new List<Mover>(), new List<(Guid Home, Guid Account, Mover Mover)>());
+        foreach (var g in asked)
+        {
+            var account = who.GetValueOrDefault(g.Person); var p = rows.GetValueOrDefault((g.Home, account));
+            if (p == null || p.Number != g.Mover.Number) drop.Add((g.Home, account, g.Mover)); else if (p.Recalled) letGo.Add(g.Mover); else named.Add(g.Mover);
+        }
+        var stands = await Now(t, me, drop.Select(d => (d.Home, d.Account))); var known = stands.ToDictionary(s => (s.Home, s.Person));
+        // one we know nothing about (deleted, or never a guest) is dropped under the number the community has
+        var gone = drop.Select(d => known.GetValueOrDefault((d.Home.ToString(), Id(d.Mover.Person).ToString())) ?? new Stands(d.Home.ToString(), d.Mover.Person, d.Mover.Number, false)).ToArray();
+        var until = w.OlderUntil(t.Now); var why = until != null ? TripWhy.OlderLifeRuns : !even ? TripWhy.ClockDiffers : null;
+        if (why != null) return new(false, why, a.Ran, 0, [], [.. letGo], gone, until ?? wait, stamp, gate.Life);
+        await t.Do("update travel.world set given = @Now where community = @me", new { t.Now, me });
+        await t.Do("update travel.person p set since = @Now, named = true, keep_until = null from unnest(@homes, @accounts) as n(home, account) where p.home = n.home and p.account = n.account and p.at = @me",
+            new { t.Now, me, homes = named.Select(n => Id(n.Home)).ToArray(), accounts = named.Select(n => who[Id(n.Person)]).ToArray() });
+        return new(true, null, a.Ran, (int)Hour.TotalSeconds, [.. named], [.. letGo], gone, null, stamp, gate.Life);
+    }
+    /// <summary>TRIP-7: how far its running clock came since it heard a stamp of ours, beside the time since we gave it. A letter that was long on its way makes the clock look slower, never faster.</summary>
+    static async Task<(bool Even, DateTimeOffset? Wait, string Stamp)> Compare(Tx t, PermissionAsk a)
+    {
+        var era = await t.One<Guid>("select era from travel.centre"); var stamp = $"{era:N}.{t.Now.ToUnixTimeMilliseconds()}";
+        var p = a.Heard?.Split('.') ?? []; if (p.Length != 2 || p[0] != era.ToString("N") || !long.TryParse(p[1], out var given)) return (false, t.Now + Silence, stamp);
+        var now = t.Now.ToUnixTimeMilliseconds(); if (given > now || given < now - (long)Stay.TotalMilliseconds) return (false, t.Now + Silence, stamp);
+        var ours = now - given; double theirs = (double)a.Ran - a.HeardRan; if (ours < Silence.TotalMilliseconds) return (false, t.Now + Silence - TimeSpan.FromMilliseconds(ours), stamp);
+        return theirs >= ours * 3.0 / 4 && theirs <= ours * 4.0 / 3 ? (true, null, stamp) : (false, t.Now + Silence, stamp);
+    }
+
+    /// <summary>TRIP-9: the community was put back from a copy, or has lost everything. It gets a new life and what we know.</summary>
+    public async Task<KnowAnswer> Know(Tx t, Guid me, KnowAsk a)
+    {
+        var request = Id(a.Request); await Steady(t);
+        // whoever stands in an open call of the older life is held before the community, as everywhere
+        Task<List<Guid>> Waiting() => t.Many<Guid>("select distinct p.account from travel.call c join travel.call_person p on p.by = c.by and p.id = c.id where c.by = @me and c.state = 'open'", new { me });
+        var held = await Waiting(); await accounts.Share(t, held); await Lock(t, [me]); if ((await Waiting()).Except(held).Any()) throw new Refuse(Refusals.TryAgain, 503) { RetryAfter = 1 }; var life = await t.One<int>("select life from travel.world where community = @me", new { me });
+        if (await t.Did(request, "life", "community", me))
+        {
+            // this very request made a life. If a newer one runs since, it is the older one that asks
+            if (await t.One<int>("select (body ->> 'life')::int from shell.journal where id = @request", new { request }) != life) throw new Refuse(Refusals.OldLife, 409) { Life = life };
+        }
+        else
+        {
+            if (a.Life != life) throw new Refuse(Refusals.OldLife, 409) { Life = life };
+            await BringHome(t, "p.home = @me or p.at = @me", new { me, t.Now });
+            // what the older life has asked and nobody has decided would surprise the new one
+            foreach (var c in await t.Many<Call1>(Calls + " where by = @me and state = 'open' order by id", new { me })) await Decide(t, c, TripWhy.PutBack);
+            var e = new LifeEntry(me, ++life); await t.Journal("life", e, request); await SetLife(t, e);
+            // its guests stay as long as the older life must be silent, and a little longer
+            await t.Do("update travel.person p set keep_until = w.older + @more from travel.world w where w.community = @me and p.at = @me and p.at <> p.home and not p.recalled and w.older + @more > @Now", new { me, t.Now, more = Stay + Longer });
+        }
+        await BringHome(t, "p.home = @me or p.at = @me", new { me, t.Now });
+        var w = (await t.One<World>(Worlds + " where community = @me", new { me }))!;
+        var own = await Now(t, me, (await t.Many<Place1>(People + " where p.home = @me order by p.account", new { me })).Select(p => (p.Home, p.Account)));
+        var guests = await t.Many<Place1>(People + " where p.at = @me and p.at <> p.home order by p.home, p.account", new { me }); var names = await passes.As(t, me, guests.Select(g => g.Account).ToArray());
+        return new(w.Life, own, guests.Where(g => names.ContainsKey(g.Account)).Select(g => new Guest(g.Home.ToString(), g.Call.ToString()!, names[g.Account].ToString(), g.Number)).ToArray(), w.OlderUntil(t.Now), gate.Life);
+    }
+
+    /// <summary>TRIP-5: he calls home himself. From now on no permission names him; when the last one is over he is home, whatever the other community does.</summary>
+    public async Task<StaysAnswer> CallHome(Tx t, Guid account, CallHomeAsk a)
+    {
+        var home = Id(a.Home); await Steady(t); await BringHome(t, "p.account = @account", new { account, t.Now });
+        if (await t.One<Place1>(People + " where p.home = @home and p.account = @account and p.at <> p.home and p.number = @Number for update", new { home, account, a.Number }) is { Recalled: false })
+        { var e = new RecallEntry(home, account, a.Number); await t.Journal("recall", e); await Recall(t, e); }
+        return await Stays(t, account);
+    }
+    public async Task<StaysAnswer> Where(Tx t, Guid account) { await Steady(t); await BringHome(t, "p.account = @account", new { account, t.Now }); return await Stays(t, account); }
+    static async Task<StaysAnswer> Stays(Tx t, Guid account) => new((await t.Many<Place1>(People + " where p.account = @account and p.at <> p.home order by p.home", new { account }))
+        .Select(p => new Stay(p.Home.ToString(), p.At.ToString(), p.Number, p.Recalled, p.Until)).ToArray());
+
+    /// <summary>By ourselves, every few seconds: whoever's time is over is home, and a target that says nothing has said no. False = something is left to do.</summary>
+    public async Task<bool> Round(Tx t)
+    {
+        await Steady(t);
+        // committed before the next: whoever holds people takes no account or community after them
+        if (await Batch(t, "true", new { t.Now })) return false;
+        // one after the other, each with its communities held
+        if (await t.One<Call1>(Calls + " where state = 'open' and asked < @old order by asked limit 1", new { old = t.Now - Silence }) is not { } c) return true;
+        await accounts.Share(t, (await Of(t, c.By, c.Id)).Select(p => p.Account)); await Lock(t, [c.By, c.Target]);
+        if (await Find(t, c.By, c.Id) is { State: "open" } still) await Decide(t, still, TripWhy.NoAnswer); return false;
+    }
+    /// <summary>After a lost journal a person has looked and says that trips may go on.</summary>
+    public static async Task<Yes> Reopen(Tx t)
+    {
+        // somebody of whom we know nothing may still be used where he was, as long as the last permission of before lasts
+        var (seen, shut) = await t.One<(DateTimeOffset? Seen, DateTimeOffset? Shut)>("select seen, shut from travel.centre for update"); if (Doubt(t, seen)) throw new Refuse(Refusals.TryAgain, 503) { RetryAfter = 2 };
+        if (shut is { } since && since + Stay > t.Now) throw new Refuse(Refusals.TooEarly, 409) { Until = since + Stay };
+        await t.Do("update travel.centre set shut = null"); return new();
+    }
+}

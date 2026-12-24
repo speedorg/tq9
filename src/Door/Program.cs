@@ -9,6 +9,7 @@ using Online.Door;
 using Online.Front;
 using Online.Pass;
 using Online.Shell;
+using Online.Travel;
 
 // Door                     serves
 // Door tables              prints the SQL of the login tables (db/001 is made from it)
@@ -25,9 +26,9 @@ b.Common(set, "door", opening: args is ["open", ..]);
 var s = b.Services;
 s.AddSingleton(set).AddSingleton(keys).AddSingleton(new TillLine(set, keys));
 s.AddDbContextPool<Tables>((p, o) => o.UseNpgsql(p.GetRequiredService<NpgsqlDataSource>()));
-s.AddSingleton<Accounts>().AddSingleton<Challenges>().AddSingleton<Places>().AddSingleton<Passes>().AddSingleton<Cases>().AddSingleton<Forgetting>().AddSingleton<Opening>().AddSingleton<IReplay, Restore>();
+s.AddSingleton<Accounts>().AddSingleton<Challenges>().AddSingleton<Places>().AddSingleton<Passes>().AddSingleton<Cases>().AddSingleton<Trips>().AddSingleton<Forgetting>().AddSingleton<Opening>().AddSingleton<IReplay, Restore>();
 s.AddSingleton<ITicketOpener>(set.Real ? new NoTickets() : new StandInTickets(keys.Store));
-s.AddHostedService<Rounds>().AddAuthentication();
+s.AddHostedService<Rounds>().AddHostedService<TripRounds>().AddAuthentication();
 Sessions.Add(s, set, keys); Requests.Limits(s, set);
 if (set.BehindProxy) s.Configure<ForwardedHeadersOptions>(o => { o.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto; o.ForwardLimit = 1; if (set.Proxy != "") o.KnownProxies.Add(IPAddress.Parse(set.Proxy)); });
 

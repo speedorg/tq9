@@ -175,7 +175,7 @@ public sealed class Stack
         p.UseShellExecute = OperatingSystem.IsWindows(); p.CreateNoWindow = true; p.WindowStyle = ProcessWindowStyle.Hidden; p.WorkingDirectory = Folder;
         var set = new Dictionary<string, string> { ["World"] = World, ["Copy"] = copy, ["Traces"] = Traces, ["Real"] = "false", ["Database"] = owner ? Pg.With(a, Database) : Pg.With(a, Database, kind, kind is "shop" or "keeper" ? "" : Pg.Password(kind)) };
         if (kind is "door" or "till") (set["Port"], set["StaffPort"]) = (Ports[i].ToString(), Ports[i + 6].ToString());
-        if (kind == "door") (set["Keys"], set["Journal"], set["PerMinute"]) = (Keys, Kept("journal"), "1000000");
+        if (kind == "door") (set["Keys"], set["Journal"], set["PerMinute"], set["TripsPerMinute"]) = (Keys, Kept("journal"), "1000000", "1000000");
         if (kind == "till") (set["Keys"], set["Journal"], set["Shop"], set["ReportSeconds"]) = (TillKeysFolder, Kept("till-journal"), Address("shop"), "2");
         if (kind == "door" && Till) set["Till"] = string.Join(',', Tills.Select(Address));
         foreach (var (k, v) in More) set[k] = v;

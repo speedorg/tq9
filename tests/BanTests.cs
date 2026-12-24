@@ -164,6 +164,7 @@ public sealed class Rights(Shared s) : Backend(s)
             "/v1/communities/register" => new RegisterAsk(Guid.NewGuid().ToString(), "City"), "/v1/communities/new-key" => new NewKeyAsk(Guid.NewGuid().ToString(), city.Id), "/v1/communities/close" => new CommunityAsk(city.Id), "/v1/pass" => new PassAsk(city.Id, key),
             "/v1/alive" => new AliveAsk(1, 1, 1, "1"), "/staff/ban" => new BanAsk(Guid.NewGuid().ToString(), victim, "other", null, "t", null), "/staff/unban" => new UnbanAsk(Guid.NewGuid().ToString(), victim, "t"), "/staff/delete" => new StaffAsk(victim, "t"), "/staff/withdraw-key" => new WithdrawAsk("none", "t"),
             "/v1/purse" or "/v1/purse/wares" or "/v1/purse/buy" or "/v1/purse/finish" or "/v1/purse/spend" or "/v1/purse/give-back" => null,
+            "/v1/trips/leave" or "/v1/trips/reserve" or "/v1/trips/return" or "/v1/trips/work" or "/v1/trips/done" or "/v1/trips/permission" or "/v1/trips/know" or "/v1/trips/home" or "/v1/trips/where" or "/staff/trips/open" => null,
             _ => throw new InvalidOperationException("Rights does not know " + path),
         };
         var list = (await C.Get<string[]>("/staff/requests")).Ok; Assert.True(list.Length > 20); var cells = 0;
@@ -195,7 +196,7 @@ public sealed class Contract(Shared s) : Backend(s)
         {
             var auth = l[0] switch { "Player" => Client.Bearer(p), "Server" => city.Auth, "Staff" => "Staff " + Stack.StaffKey, _ => null };
             foreach (var body in new[] { "", "{", "null", "[]", "7", "\"x\"", "{\"community\":7}", "{\"community\":null,\"account\":null,\"request\":null,\"name\":null,\"playerKey\":null,\"kid\":null,\"by\":null}", "{\"community\":\"\\u0000\",\"account\":\"' or 1=1\",\"request\":\"x\",\"name\":\"\\u0000abc\",\"playerKey\":\"****\",\"by\":\"\\u0000\",\"kid\":\"\\u0000\"}", "{\"name\":\"" + new string('x', 10_000) + "\"}", "{\"port\":99999999999999}" })
-            { var a = await C.Post<string>(l[1], body, auth); if (l[0] != "Anybody" && a.No == null) Assert.True(l[1] is "/v1/me" or "/staff/withdraw-key", l[1] + " said yes to " + body); }
+            { var a = await C.Post<string>(l[1], body, auth); if (l[0] != "Anybody" && a.No == null) Assert.True(l[1] is "/v1/me" or "/v1/trips/where" or "/staff/trips/open" or "/staff/withdraw-key", l[1] + " said yes to " + body); }
         }
         foreach (var after in new[] { "x", "-1", "", "99999999999999999999" }) Say.Is(Refusals.BadRequest, await C.Get<NewsAnswer>("/v1/news?after=" + after, city.Auth));
         foreach (var form in new Dictionary<string, string>[] { [], new() { ["grant_type"] = "password", ["username"] = "a", ["password"] = "b" }, new() { ["grant_type"] = Grants.Ticket }, new() { ["grant_type"] = "client_credentials" } }) Assert.True((await C.Token(form)).Refusal is Refusals.BadRequest or Refusals.TicketBad);
@@ -204,9 +205,12 @@ public sealed class Contract(Shared s) : Backend(s)
     }
     [Fact] public async Task TooOldAndTooMany()
     {
-        await using var o = await Own.Make(new() { ["OldestWords"] = "2", ["PerMinute"] = "20" });
+        await using var o = await Own.Make(new() { ["OldestWords"] = "2", ["PerMinute"] = "20", ["TripsPerMinute"] = "20" });
         using var h = new HttpClient(); h.DefaultRequestHeaders.Add(Heads.Words, "1"); Say.Is(Refusals.TooOld, await new Client(o.Stack, h).Get<string>("/v1/servers")); Say.Yes(await o.C.Get<string>("/v1/servers"));
         var all = new List<Said<ChallengeAnswer>>(); for (var i = 0; i < 25; i++) all.Add(await o.C.Post<ChallengeAnswer>("/v1/challenge", copy: "a"));
         Assert.Equal(20, all.Count(a => a.No == null)); Say.Is(Refusals.SlowDown, all[^1]); Assert.InRange(all[^1].No!.RetryAfter!.Value, 1, 61); Say.Yes(await o.C.Get<string>("/v1/servers"));
+        // trips: each community by itself, however it writes its number
+        var (one, two) = (Guid.NewGuid(), Guid.NewGuid()); async Task<string> Asks(string id) => (await o.C.Post<WorkAnswer>("/v1/trips/work", new WorkAsk(1), "Server " + id + ".x", copy: "a")).No!.Refusal;
+        for (var i = 0; i < 20; i++) Assert.Equal(Refusals.BadKey, await Asks(i % 2 == 0 ? one.ToString() : one.ToString("N").ToUpperInvariant())); Assert.Equal(Refusals.SlowDown, await Asks(one.ToString("B"))); Assert.Equal(Refusals.BadKey, await Asks(two.ToString()));
     }
 }

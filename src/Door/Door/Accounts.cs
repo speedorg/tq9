@@ -62,6 +62,8 @@ public sealed class Accounts(KeyFolder keys)
     public static Refuse Shut(DateTimeOffset? until, Guid? c) =>
         new(Refusals.Banned, 403) { Case = c?.ToString(), Until = until == ForGood ? null : until };
 
+    /// <summary>Held against deletion while a community acts for them; always in the same order.</summary>
+    public Task Share(Tx t, IEnumerable<Guid> accounts) => t.Do("""select 1 from door.account where "Id" = any(@ids) order by "Id" for share""", new { ids = accounts.ToArray() });
     public Task<Guid?> Take(Tx t, Guid account) => t.One<Guid?>("""select "Id" from door.account where "Id" = @account for update""", new { account });
 
     public Task EndSession(Tx t, Caller who) => t.Do("""update door."OpenIddictAuthorizations" set "Status" = 'revoked' where "Id" = @Session""", who);
@@ -97,12 +99,14 @@ public sealed class Accounts(KeyFolder keys)
         return kept;
     }
     /// <summary>TILL-14: who pays is written down with his number, so that he gets the same one again if a restore forgets the account. Returns the name the shop knows him by.</summary>
-    public async Task<string> Buyer(Tx t, Guid account)
+    public async Task<string> Buyer(Tx t, Guid account) => await Lasts(t, account) ?? throw new Refuse(Refusals.SessionOver, 401);
+    /// <summary>The same for whoever travels or owns a community. Null = a restore forgot his account and he has not come back yet: then the line is there already.</summary>
+    public async Task<string?> Lasts(Tx t, Guid account)
     {
         var logins = await t.Many<(string P, string K)>("""select "LoginProvider", "ProviderKey" from door.login where "UserId" = @account order by "LoginProvider" = 'store' desc, 1, 2""", new { account });
         foreach (var hash in logins.Select(l => Hash(l.P, l.K)))
             if (!await t.One<bool>("select exists (select from door.buyer where account = @account and hash = @hash)", new { account, hash })) { var e = new BuyerEntry(account, hash); await t.Journal("buyer", e); await SetBuyer(t, e); }
-        return logins.Count > 0 ? logins[0].K : throw new Refuse(Refusals.SessionOver, 401);
+        return logins.Count > 0 ? logins[0].K : null;
     }
     /// <summary>Has he ever paid? Known also when a restore forgot his account.</summary>
     public Task<bool> Bought(Tx t, Guid account) => t.One<bool>("select exists (select from door.buyer where account = @account)", new { account });
@@ -133,7 +137,7 @@ public sealed class Accounts(KeyFolder keys)
         {
             var who = await Held(t, hash);
             await t.Do("insert into door.shut_by (hash, case_id, account, until) values (@hash, @c, @account, @until) on conflict do nothing", new { hash, c, account, until });
-            if (who == null) continue;
+            if (who == null) { foreach (var one in await Forgotten(t, hash)) hit.Add((one, await Settle(t, hash, one))); continue; }
             await EndAll(t, who.Value); hit.Add((who.Value, await Settle(t, hash, who.Value)));
         }
         return hit;
@@ -146,10 +150,12 @@ public sealed class Accounts(KeyFolder keys)
         {
             var who = await Held(t, hash);
             await t.Do("delete from door.shut_by where hash = @hash and account = @account", new { hash, account });
-            if (who != null) hit.Add((who.Value, await Settle(t, hash, who.Value)));
+            foreach (var one in who is { } w ? [w] : await Forgotten(t, hash)) hit.Add((one, await Settle(t, hash, one)));
         }
         return hit;
     }
+    /// <summary>A restore forgot his account, the journal did not: the communities he travelled between know him still.</summary>
+    static Task<List<Guid>> Forgotten(Tx t, byte[] hash) => t.Many<Guid>("select account from door.buyer where hash = @hash order by account", new { hash });
     async Task<DateTimeOffset?> Settle(Tx t, byte[] hash, Guid who)
     {
         var last = await Last(t, hash);

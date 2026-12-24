@@ -13,7 +13,7 @@ Class dangerous. **Not here:** backups themselves (hosting).
 |---|---|---|---|
 | SHELL-1 | Yes is said after the commit, never before. What was answered survives a kill at any moment | `door.qnt` | `Kill1.*` to `Kill4.*` (25 kills each) |
 | SHELL-2 | Ban, end of a ban, deletion, closed community, changed server key and withdrawn pass key are written to the **journal** too: a file at another place that only grows. The row for it is part of the transaction, the file follows. The asker hears "done" only when the file has it; until then `journal-away`: the act counts, but a restore could still forget it | `restore.qnt`, fault `yesBeforeJournal` | `Journal.*` |
-| SHELL-3 | The journal holds only our numbers and keyed hashes, never a name or a store number | | `Journal.NoStoreNumber` |
+| SHELL-3 | The journal holds only our numbers and keyed hashes, never a name or a store number of a person. The name of a community is in it: it stands in the public list anyway | | `Journal.NoStoreNumber` |
 | SHELL-4 | The program opens only when database and journal fit: no journal line the database does not know, no written row that is gone from the file, no beat in the file that is newer than the database's. It looks at the start and every second, and every request asks in its own transaction whether this is still the database that was looked at (its number, and when its PostgreSQL started). A journal with a line nobody can read is `journal-damaged`: shut until a person opens. A folder that is away for a moment is no lost journal. The two are first made by hand, once (`vo start` does it for the test place): no file = **shut** | `restore.qnt`, faults `opensAnyway`, `trustsEmptyFile` | `Restore.WholeStory`, `RestoreQuiet.ActsThatCommittedInTheOtherOrder`, `RestoreJournal.*`, `RestoreOld.OldCopyUnderARunningRequest`, `RestoreOld.JournalFolderAwayForAMoment` |
 | SHELL-5 | Opening after a restore, in this order: write "life k" to the journal, k one higher than any there; then in one transaction take k, replay the journal, end all sessions; then open. Twice, or the same copy again, does no harm. If the journal itself is short or damaged, a person must say so by name; then k comes from the clock, because nobody knows how many lives there were. Pass keys made since the copy are found again in the key folder | `restore.qnt`, faults `forgetsToReplay`, `sameLife`, `lifeFromCopy`, `keepsSessions` | `Restore.*`, `RestoreOld.*` |
 | SHELL-13 | Once a minute both sides are counted on by one (the beat), and both count the acts written, so an old copy is seen even when nobody was banned since. **Limit:** a copy younger than a minute, without any act of SHELL-2 since, passes for the real one: a logout of that minute is undone. While the journal cannot be written the beat stands still, and that minute lasts as long | `restore.qnt`, fault `noBeat` | `RestoreQuiet.QuietDay` |
@@ -59,6 +59,7 @@ Class normal.
 | COMM-7 | **News** for a community (banned, ban over, gone) carry a number that only rises. "Everything after N" never skips one, also when two are written at once: the community's row is held from taking the number to the commit | `pass.qnt` NothingSkipped, fault `sequence` | `News.*`, `Pass.LateNews` |
 | COMM-10 | News leave us only when their journal line is written, and never past one that is not. Else a restore gives the same number to other news, and the server never asks for it again (found by the model) | `restore.qnt` NewsGoOn, fault `newsBeforeJournal` | `Journal.AwaySaysSoAndNewsWait` |
 | COMM-8 | After a restore the next news number is higher than any ever given | `restore.qnt`, faults `sameLife`, `lifeFromCopy` | `Restore.WholeStory` |
+| COMM-11 | A new community is in the journal with its owner. A restore from an older copy brings it back under the same number and key, and its owner gets his number back when he logs in | | `TripsAlone.StormWithRestore` |
 | COMM-9 | A community of a banned owner leaves the list, but it still gets its news | | `Bans.Owner` |
 
 ### PASS: into a city, also while we are away
@@ -125,6 +126,30 @@ Refusals: `sales-shut`, `shop-away`, `price-changed`, `no-such-ware`, `purse-ful
 
 **Checked on 23 December 2026:** 3 Quint models (TLC, every state) and 1 Alloy model. The right design holds: `door` 1,228,002 states, `pass` 11,926,806, `restore` 2,640,927, `rights` up to 4 of each and 6 steps. 22 + 7 planted faults, all caught. Run: `models/run.sh all`, `models/run-alloy.sh`. **What the models do not say:** more than 2 requests at once in one login, more than 2 cities, more than 3 bans and deletions, anything about OpenIddict's own code or PostgreSQL's.
 
+### TRIP: one character goes to another community and is never in two, and never lost
+Class dangerous. Part of the door (`src/Door/Travel`). We are the *centre*: we alone decide which city has a character. The cities ask, we answer; we never call a city.
+**For the player:** he walks out of one city and stands in the other. If that one dies, he is home two hours later at the latest, by his own wish or without it. **Not here:** visiting (joining another community as somebody new needs no trip), goods and money (never travel), trips between communities of two owners, what "the game has ended" does.
+
+*Home* = the community that owns the character. *Number* = the hand-over number of a character: home raises it by one when he leaves; it never falls. *Call* = one request of a city about a group, with a number made by the city. *Life* = how often a city was put back from a copy. *Permission* = our word that a city may use the guests it names for one hour.
+
+| Line | What must be true | Paper | Test |
+|---|---|---|---|
+| TRIP-1 | At any moment a character is awake in one community at most, also when letters are lost, doubled or late, when a city is put back, and when we are | `handover`, `permission` OneAwake | `Trips.Storm`, `TripsAlone.StormWithRestore` |
+| TRIP-2 | A call is decided once, for good, and the same call hears the same answer for ever, also after a restore. A no is as final as a yes. The number stays raised after both. Whom a no does not name we do not know: he has not left | OneAnswer | `Trips.SameAnswer` |
+| TRIP-3 | A group goes whole or not at all. We say yes only after the target has written down places for all of them (`reserve`). No answer of the target within 60 seconds, counted from when we first heard the call = no; after our own time was in doubt every open call is over | RoomForAll | `Trips.FourFriends`, `Trips.SilentTarget` |
+| TRIP-4 | The target gave the places back before our yes reached it: everybody who still stands there under the number of that yes goes home, one number higher. If our own time was in doubt meanwhile, only after the two hours | NobodyLost | `Trips.PlacesGivenBack` |
+| TRIP-5 | Going home needs nobody's yes: a city sends its guests home by telling us, and the player himself calls home from his own login (`trips/home`). "Noted" is said when it stands in the journal; from then on no permission names him | NotedCounts | `Trips.CallsHome` |
+| TRIP-6 | A permission lasts one hour, counted by the city's running clock from the moment it asked: we send that moment back. It names only guests the city itself named and whom we have there under the same number; the others it tells the city to drop | OneAwake, `countsFromArrival` | `Trips.Permission` |
+| TRIP-7 | A city's clock that ran less than 3/4 or more than 4/3 of ours over at least a minute gets no permission (`clock-differs`); nor does a city we cannot compare yet. We count from the moment we gave a stamp, the city from the moment it heard it: a late letter can only make its clock look slower | `clocksUnchecked` | `Trips.ClockDiffers`, `Trips.LateLettersHideNoSlowClock` |
+| TRIP-8 | Every guest is home two hours after the last permission that named him (never named: after our yes), whether he called or not, whoever else gets permissions. Guests of a city that was put back stay until ten minutes after its older life must be silent (TRIP-9) | HomeInTime | `Trips.DeadCity` |
+| TRIP-9 | A city that was put back asks what we know (`trips/know`): it gets a new life and the list of its people and guests with numbers. It says which life it knows; a question that a newer one has overtaken makes none (`old-life`, with the number). Nothing its older life sends counts from then on (`old-life`); the new one gets no permission until two hours after the last one of the older (`older-life-runs`), nor does it send home a guest whom the older one may still use. We can forbid an older life its guests, not its own people: an owner who lets two copies of his city run has them twice | `newLifeAtOnce` | `Trips.CityPutBack` |
+| TRIP-10 | After our own restore, after more than 10 minutes away and after a jump of our clock every permission counts as given now. Place, number, answers, calls home and lives come from the journal, also for characters and communities made after the copy. The time is the clock of the database, one for all copies of the program. If the journal is lost, trips stay shut (`trips-shut`) until staff open them, two hours later at the earliest (`too-early`), and no life a city remembers counts any more | `answersFromCopy`, `forgetsWhen` | `TripsAlone.StormWithRestore`, `TripsAlone.WeWereAway`, `TripsAlone.JournalLost` |
+| TRIP-11 | What waits for a city is worked out from our tables each time it asks (`trips/work`), until it says it is done; it asks every 5 seconds, every second while something is open. Its own calls it sends again itself until it has the answer. So no letter can be lost, and none leaves before its line is in the journal | | `Trips.Storm` |
+
+**How a trip goes:** home writes "leaving" and the raised number, then sends `leave`. The target sees it in `work`, writes places down and sends `reserve`: this is where we decide. Home sees the answer in `work` (or by sending `leave` again) and says `done`; the target sees "come", takes them in and says `done`, or says that it has given the places back. A guest sleeps until a permission names him. Home again: the target sends `return` with the number raised by one; home sees "awake again, number n" in `work`.
+**Paper:** two models of the whole contract between the cities and us (home, target, centre), with 17 and 11 planted faults, are kept with the contract, not here.
+**What a city must do:** it writes down first and speaks then; a call goes out again until it is decided; it believes about a character only what has a higher number than it has, or the answer to its own call. `tests/Towns.cs` is such a city.
+
 ## 4. Requests
 
 Everything is `POST` with JSON under `/v1/`. Two exceptions: what only reads is `GET` (`servers`, `keys`, `well`, `news`), and `token` is a form in the usual OAuth language (grant types `urn:game:ticket`, `urn:game:test`, `refresh_token`), because OpenIddict speaks it. Words are only added. Numbers and ids are text. Each may be sent twice.
@@ -139,11 +164,14 @@ Everything is `POST` with JSON under `/v1/`. Two exceptions: what only reads is 
 | `purse/buy` | player | `sales-shut`, `price-changed`, `no-such-ware`, `purse-full`, `too-many`, `shop-away`, `journal-away` |
 | `purse/finish`, `purse/give-back` | player | `no-such-order`, `not-paid`, `frozen`, `too-late`, `shop-away`, `journal-away` |
 | `purse/spend` | player | `price-changed`, `no-such-ware`, `not-enough`, `journal-away` |
-| `communities/register` | player | `too-many`, `bad-name` |
+| `communities/register` | player | `too-many`, `bad-name`, `journal-away` |
 | `communities/new-key` (with a request number), `communities/close` | the owner | `not-yours`, `journal-away` |
 | `pass` | player | `no-such-community`, `key-used-elsewhere`, `bad-key` |
 | `alive` | server | `bad-key` |
 | `news?after=N` | server | `bad-key` |
+| `trips/leave`, `trips/reserve`, `trips/return`, `trips/work`, `trips/done`, `trips/permission`, `trips/know` | server | `bad-key`, `old-life`, `trips-shut`, `no-such-call`, `older-life-runs`, `journal-away` |
+| `trips/home`, `trips/where` | player | `session-over`, `banned`, `trips-shut`, `journal-away` |
+| `staff/trips/open` | staff port with staff key | `too-early`, `journal-away` |
 | `servers`, `keys`, `well` | anybody | |
 | `staff/ban`, `staff/unban`, `staff/delete`, `staff/withdraw-key` | staff port with staff key | `no-such-account`, `journal-away` |
 | at the till: `staff/till`, `staff/till/gift`, `staff/till/give-back`, `staff/till/release`, `staff/till/let`, `staff/till/sales` | staff port of the till with its own staff key | `no-such-order`, `purse-full`, `frozen`, `amount-changed`, `shop-away`, `journal-away` |
@@ -152,7 +180,7 @@ A banned player cannot delete himself (`banned`); he writes to us and staff do i
 
 **Checked by the server itself, without us:** `pass-bad`, `pass-old`, `pass-early`, `pass-other-server`, `pass-key-unknown`, `pass-key-withdrawn`, `pass-not-holder`, `pass-renew`, `banned`, `gone`.
 
-**Locks, always in this order:** account, then communities by number. Two acts can wait for each other, never for ever.
+**Locks, always in this order:** account, then communities by number, then travellers. Two acts can wait for each other, never for ever.
 
 ## 5. What goes wrong (STPA) and who attacks (STRIDE)
 
@@ -163,6 +191,8 @@ A banned player cannot delete himself (`banned`); he writes to us and staff do i
 | News number 8 is written before 7, the server asks "after 8" | a counter of the database is handed out before the commit | COMM-7 |
 | Yesterday's copy goes live | an outage, an owner in a hurry | SHELL-4, 5, 13, 14, DOOR-11, PASS-10, DEL-5 |
 | Journal is full or away while banning | another machine | SHELL-2 |
+| A city is put back from a copy while the older one still runs somewhere | an owner moves to another machine | TRIP-9 |
+| We forget whom we allowed to be played where | our own restore, a long break, a clock that jumps | TRIP-10 |
 | A server's clock is wrong by a year | empty battery | PASS-8 |
 | Store is down | happens | DOOR-3, 4 |
 
@@ -193,6 +223,6 @@ Built: all lines above. **Not built:** the real store ticket (the stand-in has t
 
 ## 8. Assumed, not decided
 15 minutes, 30 days, 60 seconds, 5 minutes, 72 hours (given), 30 and 90 seconds, 3 communities, list every 5 seconds, 5 minutes of clock difference.
-**Known gap:** accounts and communities made after the last copy are lost with it (a minute at a good host); such a player gets a new number. His key for that community is still the same, so the city can give him his house back later. Not built.
+**Known gap:** accounts made after the last copy are lost with it (a minute at a good host), unless he paid, travelled or owns a community; such a player gets a new number. His key for that community is still the same, so the city can give him his house back later. Not built.
 **Price of deletion:** a city that had banned somebody by itself does not recognise him after he deleted himself at us and came back.
 **Why not "used once":** with 72 hours without us he could join once only. So the pass is bound to a key of the player and every joining signs a fresh number (PASS-4).

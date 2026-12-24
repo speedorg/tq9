@@ -14,6 +14,8 @@ namespace Online.Contract
         // said by the till
         public const string SalesShut = "sales-shut", ShopAway = "shop-away", PriceChanged = "price-changed", NoSuchWare = "no-such-ware", PurseFull = "purse-full", NotEnough = "not-enough",
             NoSuchOrder = "no-such-order", NotPaid = "not-paid", Frozen = "frozen", TooLate = "too-late", HasCoins = "has-coins", AmountChanged = "amount-changed";
+        // about trips
+        public const string TripsShut = "trips-shut", OldLife = "old-life", OlderLifeRuns = "older-life-runs", NoSuchCall = "no-such-call", TooEarly = "too-early";
         // said by a city, without us
         public const string PassBad = "pass-bad", PassOld = "pass-old", PassEarly = "pass-early", PassOtherServer = "pass-other-server",
             PassKeyUnknown = "pass-key-unknown", PassKeyWithdrawn = "pass-key-withdrawn", PassNotHolder = "pass-not-holder", PassRenew = "pass-renew", Gone = "gone";
@@ -23,6 +25,7 @@ namespace Online.Contract
             BadRequest, SlowDown, TryAgain, Shut, TooOld, TicketBad, TicketOld, TicketUsed, WrongGame, Banned, SessionOver, OwnsCommunity, JournalAway,
             TooMany, BadName, NotYours, NoSuchCommunity, KeyUsedElsewhere, BadKey, NoSuchAccount,
             SalesShut, ShopAway, PriceChanged, NoSuchWare, PurseFull, NotEnough, NoSuchOrder, NotPaid, Frozen, TooLate, HasCoins, AmountChanged,
+            TripsShut, OldLife, OlderLifeRuns, NoSuchCall, TooEarly,
             PassBad, PassOld, PassEarly, PassOtherServer, PassKeyUnknown, PassKeyWithdrawn, PassNotHolder, PassRenew, Gone,
         };
     }
@@ -36,7 +39,7 @@ namespace Online.Contract
     public static class Heads { public const string Words = "X-Words", Trace = "X-Trace", Account = "X-Account", Buyer = "X-Buyer"; public const int Newest = 1; }
 
     // Ids and numbers beyond 2^53 are text.
-    public sealed record No(string Refusal, int? RetryAfter = null, string? Case = null, DateTimeOffset? Until = null, string[]? Which = null);
+    public sealed record No(string Refusal, int? RetryAfter = null, string? Case = null, DateTimeOffset? Until = null, string[]? Which = null, int? Life = null);
     public sealed record Yes(bool Done = true);
     public sealed record ChallengeAnswer(string Challenge, DateTimeOffset Until);
     public sealed record TokenAnswer(
@@ -108,6 +111,8 @@ namespace Online.Contract
     [JsonSerializable(typeof(DeleteAsk)), JsonSerializable(typeof(WaresAnswer)), JsonSerializable(typeof(BuyAsk)), JsonSerializable(typeof(OrderAsk)), JsonSerializable(typeof(OrderAnswer)), JsonSerializable(typeof(SpendAsk)), JsonSerializable(typeof(SpendAnswer))]
     [JsonSerializable(typeof(PurseAnswer)), JsonSerializable(typeof(GiftAsk)), JsonSerializable(typeof(StaffOrderAsk)), JsonSerializable(typeof(SalesAsk)), JsonSerializable(typeof(LetAsk)), JsonSerializable(typeof(ReleaseAsk)), JsonSerializable(typeof(TillAnswer))]
     [JsonSerializable(typeof(PassHead)), JsonSerializable(typeof(PassBody)), JsonSerializable(typeof(GateMemory))]
+    [JsonSerializable(typeof(LeaveAsk)), JsonSerializable(typeof(ReturnAsk)), JsonSerializable(typeof(CallAnswer)), JsonSerializable(typeof(ReserveAsk)), JsonSerializable(typeof(WorkAsk)), JsonSerializable(typeof(WorkAnswer))]
+    [JsonSerializable(typeof(DoneAsk)), JsonSerializable(typeof(PermissionAsk)), JsonSerializable(typeof(PermissionAnswer)), JsonSerializable(typeof(KnowAsk)), JsonSerializable(typeof(KnowAnswer)), JsonSerializable(typeof(CallHomeAsk)), JsonSerializable(typeof(StaysAnswer))]
     public sealed partial class Json : JsonSerializerContext { }
 }
 

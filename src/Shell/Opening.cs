@@ -9,7 +9,7 @@ public interface IReplay
     Task NewLife(Tx t, long life);
     Task Again(Tx t, Entry act);
     /// <summary>After the acts, still in the same transaction. Returns what a person should know.</summary>
-    Task<string> Done(Tx t);
+    Task<string> Done(Tx t, bool lost);
 }
 
 /// <summary>Opening after a restore (SHELL-5). Run by hand, as its own command, while no copy of the program runs.</summary>
@@ -29,13 +29,14 @@ public sealed class Opening(Work work, JournalFile file, Settings set, IReplay o
         if (bad.New > 0 && !journalIsLost) return $"journal-damaged: {bad.New} lines cannot be read, an act may be in them; say --journal-is-lost if you know that";
         if (await work.In(t => t.One<long>($"select life from {b}.gate")) > (lines.Max(l => l.Life) ?? 0) && !journalIsLost) return "journal-short: the database knows a later life than the journal; say --journal-is-lost if you know that";
         if (lost > 0 && !journalIsLost) return $"journal-short: {lost} acts of the database are not in it; say --journal-is-lost if you know that";
-        var life = Math.Max(lines.Max(l => l.Life) ?? 0, await work.In(t => t.One<long>($"select life from {b}.gate"))) + 1;
+        var here = await work.In(t => t.One<long>($"select life from {b}.gate")); var life = Math.Max(lines.Max(l => l.Life) ?? 0, here) + 1;
+        var gone = journalIsLost || lines.Any(l => l.Lost == true && l.Life > here);
         // a third memory beside the keys, for the day when journal and database are both old, and the clock too
         var last = Path.Combine(set.Keys, "life.txt"); if (File.Exists(last) && long.TryParse(File.ReadAllText(last), out var had)) life = Math.Max(life, had + 1);
         // without a journal nobody knows how many lives there were: the clock gives a number none of them had (seconds since 2026; what is built from it leaves room for 68 years of them)
         if (journalIsLost) life = Math.Max(life, await work.In(t => Task.FromResult((long)(t.Now - new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero)).TotalSeconds)));
         File.WriteAllText(last, life.ToString());
-        file.Append([new Line(Life: life, Bad: bad.All == 0 ? null : bad.All)]);                       // first the file: a second try takes the next number
+        file.Append([new Line(Life: life, Bad: bad.All == 0 ? null : bad.All, Lost: gone ? true : null)]);                       // first the file: a second try takes the next number
         return await work.In(async t =>
         {
             await t.Do($"select pg_advisory_xact_lock({set.GateLock})");
@@ -50,7 +51,7 @@ public sealed class Opening(Work work, JournalFile file, Settings set, IReplay o
                 t.Replays(a.Id); await own.Again(t, a); n++;
             }
             await t.Do($"select setval(pg_get_serial_sequence('{b}.journal', 'no'), greatest((select max(no) from {b}.journal), @most, 1))", new { most = acts.Count == 0 ? 1 : acts[^1].No });
-            var said = await own.Done(t);
+            var said = await own.Done(t, gone);
             await t.Do($"update {b}.gate set life = @life, open = true, why = null, beat = @beat, written = @Count", new { life, beat, acts.Count });
             return $"open, life {life}, {n} acts replayed, {said}";
         }, replaying: true);
