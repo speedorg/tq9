@@ -44,22 +44,38 @@ public sealed class JournalFile(IPlace place)
         using var a = Work.Trace.StartActivity("journal to disk"); return place.Append(Encoding.UTF8.GetBytes(string.Concat(lines.Select(Write))));
     }
 
-    /// <summary>All whole lines from <paramref name="from"/> on; torn ones are skipped. Returns where the next reading starts.</summary>
-    public (List<Line> Lines, long Next) Read(long from = 0)
+    /// <summary>Every line from there on, in pieces: the journal of a few years is larger than one text can be. A line that nobody can read is a null. Returns where the next reading starts, -1 = the file is shorter than that: somebody cut it.</summary>
+    public long Each(long from, Action<Line?, string> see)
     {
-        if (place.Read(from) is not { } b) return ([], -1);                       // shorter than before: somebody cut it
-        var end = Array.LastIndexOf(b, (byte)'\n') + 1;
-        return (Encoding.UTF8.GetString(b, 0, end).Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(Of).OfType<Line>().ToList(), from + end);
+        var rest = Array.Empty<byte>();
+        while (place.Read(from + rest.Length, 4 << 20) is { } b)
+        {
+            if (b.Length == 0) return from;
+            byte[] all = [.. rest, .. b]; var end = Array.LastIndexOf(all, (byte)'\n') + 1; rest = all[end..]; from += end;
+            foreach (var s in Encoding.UTF8.GetString(all, 0, end).Split('\n', StringSplitOptions.RemoveEmptyEntries)) see(Of(s), s);
+        }
+        return -1;
     }
-    /// <summary>Lines nobody can read any more, in which an act may have stood. Not a torn one that stands whole further down or is still the last,
-    /// not a beat. What a person had seen when he opened is told apart: nobody asks him twice.</summary>
-    public (int All, int New) Damaged()
+    /// <summary>All whole lines from <paramref name="from"/> on, at once: for a piece that is known to be small.</summary>
+    public (List<Line> Lines, long Next) Read(long from = 0) { var all = new List<Line>(); var next = Each(from, (l, _) => { if (l != null) all.Add(l); }); return (next < 0 ? [] : all, next); }
+    public (int All, int New) Damaged() { var d = new Damage(); Each(0, d.See); return Damaged(d); }
+    /// <summary>The same when somebody has read the file already: only if he found something it is read again, for a torn line may stand whole before itself too.</summary>
+    public (int All, int New) Damaged(Damage d) { if (d.All > 0) Each(0, (l, s) => { if (l != null) d.Whole(s); }); return (d.All, d.New); }
+}
+/// <summary>Lines nobody can read any more, in which an act may have stood. Not a torn one that stands whole elsewhere or is still the last,
+/// not a beat. What a person had seen when he opened is told apart: nobody asks him twice.</summary>
+public sealed class Damage
+{
+    readonly List<string> bad = []; int seen;
+    public int All => bad.Count;
+    public int New => bad.Count - seen;
+    public void See(Line? l, string s)
     {
-        var lines = Encoding.UTF8.GetString(place.Read(0)!).Split('\n')[..^1].Where(s => s != "").Select(s => (Text: s, Whole: Whole(s))).ToList();
-        var good = lines.Where(l => l.Whole).Select(l => l.Text).ToList();
-        var all = lines.Count(l => !l.Whole && !(l.Text.Length > 17 && l.Text[17..].StartsWith("{\"beat\"")) && !good.Any(g => g.StartsWith(l.Text, StringComparison.Ordinal)));
-        return (all, all - (Read().Lines.LastOrDefault(l => l.Life != null)?.Bad ?? 0));
+        if (l == null) { if (!(s.Length > 17 && s[17..].StartsWith("{\"beat\""))) bad.Add(s); return; }
+        if (l.Life != null) seen = l.Bad ?? 0;
+        Whole(s);
     }
+    public void Whole(string s) { if (bad.Count > 0) bad.RemoveAll(b => s.StartsWith(b, StringComparison.Ordinal)); }
 }
 
 /// <summary>Is the backend open, and do database and journal fit? (SHELL-4, 5, 13). Runs in every copy, each second.</summary>
@@ -68,10 +84,12 @@ public sealed class Gate(Work work, JournalFile file, Settings s, ILogger<Gate> 
     sealed record Row(long Life, bool Open, long Beat, long Written, string? Why, string Home);
     /// <summary>Which database this is: one that was put back has another number, or its PostgreSQL was started anew.</summary>
     const string Here = "(select oid::text from pg_database where datname = current_database()) || ' ' || extract(epoch from pg_postmaster_start_time())::text";
-    readonly HashSet<Guid> inFile = [];
+    readonly HashSet<Guid> inFile = []; readonly Damage damage = new();
     readonly SemaphoreSlim one = new(1);
     long read, beat = -1, lives, life, nextBeat, seenBeat, seenWritten;
     bool compared;
+    /// <summary>Seconds. The first look at a journal of years takes a while, and the other copies wait for it: with the short limit of a request they would never open.</summary>
+    const int Long = 600;
     volatile string home = "";
     volatile bool open;
     public bool Open => open;
@@ -99,7 +117,7 @@ public sealed class Gate(Work work, JournalFile file, Settings s, ILogger<Gate> 
     {
         await using var c = await work.Db.OpenConnectionAsync();
         // held over the commit, until the beat is in the file too; if we die, the database lets go of it
-        await c.ExecuteAsync($"select pg_advisory_lock({s.GateLock})");
+        await c.ExecuteAsync($"select pg_advisory_lock({s.GateLock})", commandTimeout: Long);
         try { await Look(c); } finally { if (c.State == System.Data.ConnectionState.Open) await c.ExecuteAsync($"select pg_advisory_unlock({s.GateLock})"); }
     }
     async Task Look(NpgsqlConnection c)
@@ -141,17 +159,17 @@ public sealed class Gate(Work work, JournalFile file, Settings s, ILogger<Gate> 
     async Task<string?> Misfit(NpgsqlConnection c, NpgsqlTransaction t, Row row)
     {
         if (file.Gone) return "journal-gone";
-        var (lines, next) = file.Read(read);
+        var next = file.Each(read, (l, s) => { damage.See(l, s); if (l?.Act is { } a) inFile.Add(a.Id); lives = Math.Max(lives, l?.Life ?? 0); beat = Math.Max(beat, l?.Beat ?? 0); });
         if (next < 0) return "journal-cut";
         read = next;
-        inFile.UnionWith(lines.Where(l => l.Act != null).Select(l => l.Act!.Id));
-        lives = Math.Max(lives, lines.Max(l => l.Life) ?? 0); beat = Math.Max(beat, lines.Max(l => l.Beat) ?? 0);
-        if (!compared && file.Damaged().New > 0) return "journal-damaged";
+        if (!compared && file.Damaged(damage).New > 0) return "journal-damaged";
         if (lives > row.Life || beat > row.Beat) return "old-copy";
         if (row.Beat > beat + 1 || row.Life > lives) return "journal-short";
         if (compared && row.Written == inFile.Count) return null;
-        if (await c.ExecuteScalarAsync<int>($"select count(*)::int from {s.Books}.journal where id = any(@all)", new { all = inFile.ToArray() }, t) < inFile.Count) return "old-copy";
-        if (!(await c.QueryAsync<Guid>($"select id from {s.Books}.journal where written", transaction: t)).All(inFile.Contains)) return "journal-short";
+        var (both, lost) = (0, false);
+        foreach (var (id, written) in await c.QueryAsync<(Guid, bool)>($"select id, written from {s.Books}.journal", transaction: t, commandTimeout: Long)) if (inFile.Contains(id)) both++; else lost |= written;
+        if (both < inFile.Count) return "old-copy";
+        if (lost) return "journal-short";
         compared = true; return null;
     }
 

@@ -199,7 +199,7 @@ public sealed class Stack
         using var p = await Launch(copy, Log(copy), []);
         lock (pids) { pids[copy] = new(p.Id, p.StartTime.ToUniversalTime()); Save(); }
         var until = Stopwatch.StartNew();
-        while (until.Elapsed.TotalSeconds < 60)
+        while (until.Elapsed.TotalSeconds < 300)
         {
             var over = p.HasExited; var said = ReadShared(Log(copy));
             if (said.Split('\n').FirstOrDefault(l => l.StartsWith("READY") || l.StartsWith("REFUSED")) is { } l)
