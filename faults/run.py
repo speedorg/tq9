@@ -43,7 +43,7 @@ FAULTS = [  # line of SPEC, name, tests that must fail, [(file, old, new)]
  ('SHELL-4', 'remembersTheOldFile', ['Large.Damage'], [('src/Shell/Journal.cs', 'itsLife, false, [], new(), 0, -1, 0);', 'itsLife, false, inFile, damage, read, beat, lives);')]),
  ('SHELL-4', 'forgetsHowLong', ['Large.BothPutBack', 'Large.BothPutBackBetween'], [('src/Shell/Journal.cs', ': beat < beatBefore || !before.IsSubsetOf(inFile) ?', ': beatBefore < -1 ?')]),
  ('SHELL-6', 'countsWhatWasSeen', ['Large.OpenedBehind'], [('src/Shell/Journal.cs', 'bad.Count(b => !seen.Contains(JournalFile.Sum(b)))', 'bad.Count - seen.Count')]),
- ('SHELL-2', 'saysYesForOthers', ['Large.OneWrites'], [('src/Shell/Journal.cs', 'if (done <= came)', 'if (done < 1)')]),
+ ('SHELL-2', 'saysYesForOthers', ['Large.OneWrites'], [('src/Shell/Journal.cs', 'if (done <= came)', 'if (done < came || !good)')]),
  ('SHELL-6', 'losesTheLastLine', ['Large.OpenedBehind'], [('src/Shell/Opening.cs', '{ See(whole, tail); tail = ""; }', '{ tail = ""; }')]),
  ('SHELL-6', 'silentAboutATornLine', ['Large.OpenedBehind'], [('src/Shell/Opening.cs', 'if (tail != "")', 'if (tail == "x")')]),
  ('SHELL-5', 'takesTheBeginning', ['Large.Reading'], [('src/Shell/Opening.cs', 'if (end < 0) return', 'if (end < -1) return')]),
