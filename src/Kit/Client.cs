@@ -141,7 +141,15 @@ public sealed class City(Client c, string id, string key, string secret, GateMem
     public void Restart(TimeProvider? with = null) => Gate = new CityGate(JsonSerializer.Deserialize(JsonSerializer.Serialize(Gate.Memory(), Json.Default.GateMemory), Json.Default.GateMemory)!, with ?? clock ?? TimeProvider.System, Open, c.Stack.Roots);
     public Task<Said<AliveAnswer>> Alive(int port = 7777, int players = 1, string? relay = null) => c.Post<AliveAnswer>("/v1/alive", new AliveAsk(port, players, 64, "0.1", relay), Auth);
     public Task<Said<NewsAnswer>> News(string? after = null) => c.Get<NewsAnswer>("/v1/news?" + (after == null ? Gate.Question() : "after=" + after), Auth);
-    public async Task<OrdersBody> Listen() { var n = (await News()).Ok; var from = Gate.After; var no = Gate.Take(n); if (no != null && Gate.After != from) no = Gate.Take(n = (await News()).Ok); if (no != null) throw new InvalidOperationException("the city does not take the news: " + no); return c.Stack.Read(n); }
+    public async Task<OrdersBody> Listen() 
+    {
+        for (var anew = false; ;)
+        {
+            var from = Gate.After; var n = (await News()).Ok; var no = Gate.Take(n); if (no != null && Gate.After == from) throw new InvalidOperationException("the city does not take the news: " + no);
+            // a key was withdrawn: from the start, and only an answer that brings nothing ends it
+            anew |= no != null || long.Parse(Gate.After) < long.Parse(from); var o = no == null ? c.Stack.Read(n) : null; if (o != null && (!anew || o.Next == o.After)) return o;
+        }
+    }
     /// <summary>The news in clear, checked as the city does.</summary>
     public async Task<OrdersBody> Read(string? after = null) => c.Stack.Read((await News(after)).Ok);
     /// <summary>null = he is in.</summary>

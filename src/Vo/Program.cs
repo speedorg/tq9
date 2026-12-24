@@ -116,10 +116,11 @@ sealed class Commands
         while (true)
         {
             var from = t.Gate.After; var news = await t.News(); if (news.Value is not { } what) { if (show) Show(news); return null; }
-            var o = c.Stack.Read(what); if (show) Console.WriteLine(JsonSerializer.Serialize(o, Json.Default.OrdersBody));
             var no = t.Gate.Take(what); n.Cities[city] = n.Cities[city] with { Memory = t.Gate.Memory() }; Keep(n);
             if (no != null && t.Gate.After == from) return no;                    // else the answer itself took the key away that signed what we know: from the start then
-            if (no == null && o.Next == o.After) return null;
+            if (no != null) continue;
+            var o = c.Stack.Read(what); if (show) Console.WriteLine(JsonSerializer.Serialize(o, Json.Default.OrdersBody));
+            if (o.Next == o.After) return null;
         }
     }
     /// <summary>Gets a pass and shows it to the city; with --offline an old pass is shown and the backend is not asked.</summary>
@@ -131,7 +132,8 @@ sealed class Commands
         if (!offline)
         {
             var a = await c.Pass(p, t.Id); if (a.No != null) { Show(a); Environment.ExitCode = 1; return; }
-            n.People[who].Passes[city] = a.Ok.Pass; t.Gate.TakeKeys(a.Ok.Keys); await Listen(c, t, n, city, show: false);
+            n.People[who].Passes[city] = a.Ok.Pass; t.Gate.TakeKeys(a.Ok.Keys); n.Cities[city] = n.Cities[city] with { Memory = t.Gate.Memory() }; Keep(n);
+            if (await Listen(c, t, n, city, show: false) is { } why) { Console.WriteLine("NO, the city does not take the news: " + why); Environment.ExitCode = 1; return; }
         }
         if (!n.People[who].Passes.TryGetValue(city, out var pass)) throw new InvalidOperationException("he has no pass for it yet");
         var no = t.Join(p, pass); n.People[who] = n.People[who] with { Keys = p.Keys }; n.Cities[city] = n.Cities[city] with { Memory = t.Gate.Memory() }; Keep(n);

@@ -244,6 +244,8 @@ public sealed class Pass(Shared s) : Backend(s)
         _ = third.Gate.Question(); var late = (await third.News()).Ok; hand.Go(TimeSpan.FromMinutes(2)); Assert.Null(third.Gate.Take(late)); Assert.Equal(Refusals.PassOld, third.Join(p, paper)); await third.Listen(); Assert.Null(third.Join(p, paper));
         // and when our own clock should go back: once told, time only goes on
         hand.Go(TimeSpan.FromHours(73)); await third.Listen(); Assert.Equal(Refusals.PassOld, third.Join(p, paper));
+        // a late answer that names a later time than we were told counts for that alone: no clock turns it back
+        third.Restart(hand); await third.Listen(); Assert.Null(third.Join(p, paper)); hand.Go(TimeSpan.FromMinutes(2)); Assert.Null(third.Gate.Take(Signs(answer, o => o with { Now = o.Now + 73L * 3_600_000 }))); Assert.Equal(Refusals.PassOld, third.Join(p, paper)); hand.Go(TimeSpan.FromSeconds(1)); Assert.Equal(Refusals.PassOld, third.Join(p, paper));
     }
     /// <summary>BAN: a clock four minutes ahead of ours ends no ban four minutes early; and a ban until the last day there is does not stop the news.</summary>
     [Fact] public async Task EndsOfBans()
@@ -283,6 +285,6 @@ public sealed class Keys(Shared s) : Backend(s)
         await o.Stack.StartAgain(); await Later.Until(async () => (await c.Pass(p, city.Id)).No == null); Assert.Equal("k2", Kid((await c.Pass(p, city.Id)).Ok.Pass)); Assert.Equal(good, (await c.Get<KeysAnswer>("/v1/keys")).Ok.Keys);
         // the answer that brings the news also takes the key away that signed all before it: the city asks from the start by itself
         File.WriteAllText(file, good); Say.Yes(await c.Ban(p.Account)); await city.Listen(); Assert.Equal(Refusals.Banned, city.Join(p, fresh)); o.Stack.NewKey(Kinds.Orders, "o2"); o.Stack.WithdrawKey("o1");
-        await Later.Until(async () => { var a = await city.News("0"); return a.Value != null && Kid(a.Ok.Orders) == "o2"; }); for (var i = 0; i < 4; i++) await city.Listen(); Assert.NotEqual("0", city.Gate.After); Assert.Equal(Refusals.Banned, city.Join(p, fresh));
+        await Later.Until(async () => { foreach (var copy in Stack.Copies) { var a = await c.Get<NewsAnswer>("/v1/news?after=0", city.Auth, copy); if (a.Value == null || Kid(a.Ok.Orders) != "o2") return false; } return true; }); await city.Listen(); Assert.NotEqual("0", city.Gate.After); Assert.Equal(Refusals.Banned, city.Join(p, fresh));
     }
 }
