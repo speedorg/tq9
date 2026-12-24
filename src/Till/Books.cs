@@ -75,6 +75,7 @@ public sealed class Books(TillSettings set)
     /// <returns>True when it is a word about money that fits our order. Nothing may be freed after any other word.</returns>
     public async Task<bool> Hear(Tx t, ShopOrder said)
     {
+        if (said.State.Length > 40) said = said with { State = said.State[..40] };
         if (!long.TryParse(said.Order, out var id) || await Held(t, id) is not { } o) { await Strange(t, said.Order, $"{said.State} {said.Cents}: an order we do not know"); return false; }
         if (said.State is "charged" && (said.Cents, said.BackCents) != (o.Cents, 0) || said.State is "back" && (said.Cents, said.BackCents) != (o.Cents, o.Cents) || said.State is "part" && (said.Cents != o.Cents || said.BackCents < 1 || said.BackCents >= o.Cents)) return await Odd(t, o, said);
         switch (said.State)
@@ -96,7 +97,8 @@ public sealed class Books(TillSettings set)
                 }
                 break;
             case "back": await Back(t, o); return true;
-            default: await Strange(t, said.Order, "a word we do not know: " + said.State); return false;
+            case not ("none" or "begun" or "failed") when o.State == "paid": return await Odd(t, o, said);
+            default: if (o.State == "asked" && o.Made < t.Now.AddDays(-1)) await t.Do("update till.orders set state = 'failed', ask_at = null where id = @id", new { id }); await Strange(t, said.Order, "a word we do not know: " + said.State); return false;
         }
         await Quiet(t, id); return true;
     }
@@ -107,7 +109,7 @@ public sealed class Books(TillSettings set)
         await Strange(t, said.Order, $"{said.State}: {said.Cents} cents, {said.BackCents} of them back. Our order is {o.Cents}");
         await t.Do("update till.orders set state = 'failed' where id = @Id and state = 'asked'", new { o.Id }); await Quiet(t, o.Id);
         var e = new DoubtEntry(said.Order, $"{said.State} {said.Cents} {said.BackCents}");
-        if ((said.State != "charged" || said.BackCents != 0) && o.State != "back" && !await t.One<bool>("select exists (select from till.doubt where order_id = @Id and word = @Word)", new { o.Id, e.Word })) { await t.Journal("doubt", e); await SetDoubt(t, e); }
+        if ((said.State != "charged" || said.BackCents != 0) && o.State != "back" && !await t.One<bool>("select exists (select from till.doubt where order_id = @Id and word = @Word) or (select count(*) >= 20 from till.doubt where order_id = @Id and not judged)", new { o.Id, e.Word })) { await t.Journal("doubt", e); await SetDoubt(t, e); }
         return false;
     }
     static async Task SetDoubt(Tx t, DoubtEntry e)
@@ -252,7 +254,7 @@ public sealed class Books(TillSettings set)
         if (await Held(t, id) is not { } o || await LotOf(t, id) is not { } l) throw new Refuse(Refusals.NoSuchOrder, 404);
         if (await t.Did(request, "free", "order", id.ToString())) return;          // sent late once more: it frees no later hold
         if (l.Hold == "wish" || l.HoldWhy == "many-backs") throw new Refuse(Refusals.Frozen, 409);       // the shop was asked already: its answer decides
-        if (o.PartCents != back || o.State == "back" || l.Gone || !(await Doubts(t, id)).ToHashSet().SetEquals(doubts)) throw new Refuse(Refusals.AmountChanged, 409);
+        var open = await Doubts(t, id); if (o.PartCents != back || o.State == "back" || l.Gone || !open.ToHashSet().SetEquals(doubts)) throw new Refuse(Refusals.AmountChanged, 409) { Which = [.. open] };
         var e = new FreeEntry(id.ToString(), false, by); await t.Journal("free", e, request); await SetFree(t, e);
     }
     /// <summary>Staff shut the sales, or open them (then the next check decides). In the journal: a restore must not open what a person shut.</summary>

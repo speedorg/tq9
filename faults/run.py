@@ -97,7 +97,7 @@ FAULTS = [  # line of SPEC, name, tests that must fail, [(file, old, new)]
  ('TILL-4', 'oddWordFreezesNot', ['TillBack.DoubtStays'], [(T+'Books.cs', 'where id = @id and hold is null and not gone', 'where id = @id and false')]),
  ('TILL-4', 'noForgetsTheDoubt', ['TillBack.DoubtStays'], [(T+'Books.cs', 'if (o.PartCents > 0 || (await Doubts(t, id)).Count > 0)', 'if (o.PartCents > 0)')]),
  ('TILL-4', 'doubtNeedsALot', ['TillBack.DoubtStays'], [(T+'Books.cs', '@at, case when " + Unjudged + " then', '@at, case when false and " + Unjudged + " then')]),
- ('TILL-4', 'judgesUnseen', ['TillBack.DoubtStays'], [(T+'Books.cs', '|| !(await Doubts(t, id)).ToHashSet().SetEquals(doubts))', ')')]),
+ ('TILL-4', 'judgesUnseen', ['TillBack.DoubtStays'], [(T+'Books.cs', '|| !open.ToHashSet().SetEquals(doubts))', ')')]),
  ('TILL-8', 'doubtNotLogged', ['TillRestore.DoubtComes'], [(T+'Books.cs', 'await t.Journal("doubt", e); ', '')]),
  ('TILL-4', 'judgedComesAgain', ['TillBack.DoubtStays'], [(T+'Books.cs', 'where order_id = @Id and word = @Word)', 'where order_id = @Id and word = @Word and not judged)')]),
  ('TILL-10', 'amountNotSeen', ['TillBack.PartGoes'], [(T+'Books.cs', 'if (o.PartCents != back ||', 'if (back < 0 ||')]),
@@ -141,7 +141,7 @@ SRC = os.path.abspath(sys.argv[1]); BASE = os.path.join(os.path.dirname(SRC), 'f
 DOTNET = next(p for p in (os.environ.get('DOTNET', 'dotnet'), 'dotnet') if p == 'dotnet' or os.path.exists(p))
 want = [f for f in FAULTS if len(sys.argv) < 3 or sys.argv[2] in f[0] + ' ' + f[1]]
 if not want: sys.exit('no fault has such a name')
-if len(sys.argv) > 4: part, of = map(int, sys.argv[4].split('/')); want = want[part::of]          # 0/2 and 1/2 = half on each of two machines
+if len(sys.argv) > 4: part, of = map(int, sys.argv[4].split('/')); assert 0 <= part < of; want = want[part::of]          # 0/2 and 1/2 = half on each of two machines
 if len(sys.argv) > 3 and sys.argv[3] == 'places':          # only: does each fault still find its place? A second long, so it is asked before every commit
     lost = [f'{f[1]}: {p}' for f in want for p, old, _ in f[3] if open(p if os.path.isabs(p) else os.path.join(SRC, p), encoding='utf-8', newline='').read().replace('\r\n', '\n').count(old) != 1]
     print('\n'.join(lost) or f'{len(want)} faults find their place'); sys.exit(bool(lost))
