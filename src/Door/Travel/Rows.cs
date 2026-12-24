@@ -6,7 +6,8 @@ namespace Online.Travel;
 /// <param name="Number">The number the call asks for: one higher than before.</param>
 /// <param name="AsHome">The number his home knows him by; AsGuest the one of the other community.</param>
 public sealed record Mover1(Guid Home, Guid Account, long Number, Guid AsHome, Guid AsGuest);
-public sealed record TripEntry(Guid By, Guid Call, string Kind, Guid Other, bool Yes, string? Why, Mover1[] People);
+/// <param name="Over">Named in the call, but passed over: he does not stand there under that number any more (TRIP-5).</param>
+public sealed record TripEntry(Guid By, Guid Call, string Kind, Guid Other, bool Yes, string? Why, Mover1[] People, Mover1[]? Over = null);
 public sealed record Back1(Guid Home, Guid Account, long Number);
 /// <summary>We bring people home: Number is the new one.</summary>
 public sealed record HomeEntry(Back1[] People, string Why);
@@ -38,17 +39,18 @@ public sealed partial class Trips
 
     async Task Set(Tx t, TripEntry e)
     {
-        await t.Do("insert into travel.call (by, id, kind, target, size, state, asked) values (@By, @Call, @Kind, @Other, @Size, 'open', @Now) on conflict do nothing", new { e.By, e.Call, e.Kind, e.Other, Size = e.People.Length, t.Now });
+        await t.Do("insert into travel.call (by, id, kind, target, size, state, asked) values (@By, @Call, @Kind, @Other, @Size, 'open', @Now) on conflict do nothing", new { e.By, e.Call, e.Kind, e.Other, Size = e.People.Length + (e.Over?.Length ?? 0), t.Now });
         await t.Do("update travel.call set state = @state, why = @Why, home_done = kind = 'return', target_done = kind = 'return' or not @Yes where by = @By and id = @Call", new { state = e.Yes ? "yes" : "no", e.Why, e.Yes, e.By, e.Call });
-        foreach (var p in e.People)
+        foreach (var p in e.People.Concat(e.Over ?? []))
         {
             await Here(t, p.Home, p.Account);
             await t.Do("insert into travel.call_person (by, id, home, account, number) values (@By, @Call, @Home, @Account, @Number) on conflict do nothing", new { e.By, e.Call, p.Home, p.Account, p.Number });
+            if (t.Replaying) { await passes.Keep(t, p.Home, p.Account, p.AsHome); await passes.Keep(t, p.Home == e.By ? e.Other : e.By, p.Account, p.AsGuest); }
+            if (e.Over?.Contains(p) == true) continue;
             // a no raises the number too, for the one who asked and has him: he has written it down already (TRIP-2)
             if (!e.Yes) await t.Do("update travel.person set number = @Number where home = @Home and account = @Account and at = @By and number = @Number - 1", new { p.Number, p.Home, p.Account, e.By });
             else if (e.Kind == "leave") await t.Do("update travel.person set at = @Other, number = @Number, call = @Call, since = @Now, named = false, keep_until = null, recalled = false, told = true where home = @Home and account = @Account and number < @Number", new { e.Other, p.Number, e.Call, t.Now, p.Home, p.Account });
             else await Home(t, new(p.Home, p.Account, p.Number));
-            if (t.Replaying) { await passes.Keep(t, p.Home, p.Account, p.AsHome); await passes.Keep(t, p.Home == e.By ? e.Other : e.By, p.Account, p.AsGuest); }
         }
     }
     static Task Here(Tx t, Guid home, Guid account) => t.Do("insert into travel.person (home, account, at) values (@home, @account, @home) on conflict do nothing", new { home, account });
