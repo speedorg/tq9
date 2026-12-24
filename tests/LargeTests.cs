@@ -98,7 +98,7 @@ public sealed class Large
     sealed class Counted(string folder) : IPlace
     {
         readonly FolderPlace real = new(folder); public int Looks; public bool There => real.There; public bool Gone { get { Interlocked.Increment(ref Looks); return real.Gone; } }
-        public long Length => real.Length; public void Create(byte[] first) => real.Create(first); public long Append(byte[] lines) { Thread.Sleep(30); return real.Append(lines); } public byte[]? Read(long from, int most) => real.Read(from, most);
+        public long Length => real.Length; public void Create(byte[] first) => real.Create(first); public readonly ManualResetEventSlim Go = new(true); public long Append(byte[] lines) { Assert.True(Go.Wait(20_000)); return real.Append(lines); } public byte[]? Read(long from, int most) => real.Read(from, most);
     }
     [Fact] public async Task OneWritesForAllWhoWait()
     {
@@ -106,9 +106,10 @@ public sealed class Large
         var place = new Counted(s.Journal); var gate = new Gate(work, new JournalFile(place), set, NullLogger<Gate>.Instance); Assert.True(await gate.Push(), gate.Why); place.Looks = 0;
         async Task<Guid> Act() { var id = Guid.NewGuid(); await s.Sql($"insert into shell.journal (id, at, kind, body) values ('{id}', now(), 'ban', '{{}}')"); return id; }
         bool Stands(Guid id) => s.File.Read().Lines.Any(l => l.Act?.Id == id);
-        // each acts, waits and hears yes only when his act stands in the file; half of them do not say which act it was
-        await Task.WhenAll(Enumerable.Range(0, 60).Select(async i => { var id = await Act(); Assert.True(await gate.Push(i % 2 == 0 ? id : null)); Assert.True(Stands(id)); }));
-        Assert.True(place.Looks < 40, $"{place.Looks} looks for 60 acts"); var last = await Act(); Assert.True(await gate.Push()); Assert.True(Stands(last));
+        // the first one hangs at the disk while 59 others act and come; half of them do not say which act it was
+        place.Go.Reset(); var first = await Act(); var one = Task.Run(() => gate.Push(first)); while (place.Looks == 0) await Task.Delay(5); await Task.Delay(100);
+        var ids = new List<Guid>(); for (var i = 0; i < 59; i++) ids.Add(await Act()); var all = ids.Select(async (id, i) => { Assert.True(await gate.Push(i % 2 == 0 ? id : null)); Assert.True(Stands(id)); }).ToList();
+        place.Go.Set(); Assert.True(await one); await Task.WhenAll(all); Assert.Equal(2, place.Looks); var last = await Act(); Assert.True(await gate.Push()); Assert.True(Stands(last));
     }
     [Fact] public async Task ThousandsWait()
     {
