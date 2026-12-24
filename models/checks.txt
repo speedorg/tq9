@@ -36,3 +36,5 @@ till othersLose LotsAreWhole breaks
 till keepsTheThing NothingForNothing breaks
 till backNotLogged EndedStays breaks
 till opensAtOnce PaidStays breaks
+till newNumber OnePayBack breaks
+till forgetsRequests EndedStays breaks
