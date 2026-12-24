@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Online.Contract;
 using Online.Shell;
 
@@ -39,25 +40,21 @@ public sealed partial class Trips
         return theirs >= ours * 3.0 / 4 && theirs <= ours * 4.0 / 3 ? (true, null, stamp) : (false, t.Now + Silence, stamp);
     }
 
-    /// <summary>TRIP-9: the community was put back from a copy, or has lost everything. It gets a new life and what we know.</summary>
+    /// <summary>TRIP-9: the community was put back from a copy, or has lost everything. It has named its new life itself; we confirm it and say what we know.</summary>
     public async Task<KnowAnswer> Know(Tx t, Guid me, KnowAsk a)
     {
-        var request = Id(a.Request); await Steady(t);
+        var life = Id(a.Life); Guid? before = a.Before == null ? null : Id(a.Before); if (life == Guid.Empty || life == before) throw new Refuse(Refusals.BadRequest); await Steady(t);
         // whoever stands in an open call of the older life is held before the community, as everywhere
         Task<List<Guid>> Waiting() => t.Many<Guid>("select distinct p.account from travel.call c join travel.call_person p on p.by = c.by and p.id = c.id where c.by = @me and c.state = 'open'", new { me });
-        var held = await Waiting(); await accounts.Share(t, held); await Lock(t, [me]); if ((await Waiting()).Except(held).Any()) throw new Refuse(Refusals.TryAgain, 503) { RetryAfter = 1 }; var life = await t.One<int>("select life from travel.world where community = @me", new { me });
-        if (await t.Did(request, "life", "community", me))
+        var held = await Waiting(); await accounts.Share(t, held); await Lock(t, [me]); if ((await Waiting()).Except(held).Any()) throw new Refuse(Refusals.TryAgain, 503) { RetryAfter = 1 }; var now = await t.One<Guid?>("select life from travel.world where community = @me", new { me });
+        if (life != now)
         {
-            // this very request made a life. If a newer one runs since, it is the older one that asks
-            if (await t.One<int>("select (body ->> 'life')::int from shell.journal where id = @request", new { request }) != life) throw new Refuse(Refusals.OldLife, 409) { Life = life };
-        }
-        else
-        {
-            if (a.Life != life) throw new Refuse(Refusals.OldLife, 409) { Life = life };
+            // a life that is over, or a question that a newer one has overtaken, makes none
+            if (now != null && before != now || await t.One<bool>("select exists (select from travel.life where community = @me and life = @life)", new { me, life })) throw new Refuse(Refusals.OldLife, 409) { Life = now?.ToString() };
             await BringHome(t, "p.home = @me or p.at = @me", new { me, t.Now });
             // what the older life has asked and nobody has decided would surprise the new one
             foreach (var c in await t.Many<Call1>(Calls + " where by = @me and state = 'open' order by id", new { me })) await Decide(t, c, TripWhy.PutBack);
-            var e = new LifeEntry(me, ++life); await t.Journal("life", e, request); await SetLife(t, e);
+            var e = new LifeEntry(me, life, before); await t.Journal("life", e); await SetLife(t, e);
             // its guests stay as long as the older life must be silent, and a little longer
             await t.Do("update travel.person p set keep_until = w.older + @more from travel.world w where w.community = @me and p.at = @me and p.at <> p.home and not p.recalled and w.older + @more > @Now", new { me, t.Now, more = Stay + Longer });
         }
@@ -65,7 +62,19 @@ public sealed partial class Trips
         var w = (await t.One<World>(Worlds + " where community = @me", new { me }))!;
         var own = await Now(t, me, (await t.Many<Place1>(People + " where p.home = @me order by p.account", new { me })).Select(p => (p.Home, p.Account)));
         var guests = await t.Many<Place1>(People + " where p.at = @me and p.at <> p.home order by p.home, p.account", new { me }); var names = await passes.As(t, me, guests.Select(g => g.Account).ToArray());
-        return new(w.Life, own, guests.Where(g => names.ContainsKey(g.Account)).Select(g => new Guest(g.Home.ToString(), g.Call.ToString()!, names[g.Account].ToString(), g.Number)).ToArray(), w.OlderUntil(t.Now), gate.Life);
+        var whole = JsonSerializer.SerializeToUtf8Bytes(new KnowBody(own, guests.Where(g => names.ContainsKey(g.Account)).Select(g => new Guest(g.Home.ToString(), g.Call.ToString()!, names[g.Account].ToString(), g.Number)).ToArray()), Json.Default.KnowBody);
+        var revision = t.Chance.Id(); var parts = whole.Chunk(PartBytes).ToArray();
+        await t.Do("delete from travel.known where community = @me or made < @old", new { me, old = t.Now - TimeSpan.FromDays(1) });
+        for (var n = 0; n < parts.Length; n++) await t.Do("insert into travel.known (community, revision, part, body, made) values (@me, @revision, @n, @body, @Now)", new { me, revision, n, body = parts[n], t.Now });
+        return new(life.ToString(), revision.ToString(), parts.Length, whole.Length, KnowAnswer.SumOf(whole), w.OlderUntil(t.Now), gate.Life);
+    }
+    /// <summary>In the letter it is a third longer: at most 1 MB.</summary>
+    const int PartBytes = 750_000;
+    public async Task<KnowPart> Part(Tx t, Guid me, KnowPartAsk a)
+    {
+        var w = await t.One<World>(Worlds + " where community = @me", new { me }); await Speaks(t, me, a.Life, w?.Life, w?.Lives ?? 1);
+        var body = await t.One<byte[]>("select body from travel.known where community = @me and revision = @revision and part = @Part", new { me, revision = Id(a.Revision), a.Part }) ?? throw new Refuse(Refusals.NoSuchRevision, 404);
+        return new(a.Revision, a.Part, Paper.Text(body));
     }
 
     /// <summary>TRIP-5: he calls home himself. From now on no permission names him; when the last one is over he is home, whatever the other community does.</summary>

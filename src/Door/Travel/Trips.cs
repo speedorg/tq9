@@ -26,12 +26,18 @@ public sealed partial class Trips(Accounts accounts, Places places, Passes passe
         await t.Do("insert into travel.world (community) select id from communities.community where id = any(@ids) order by id on conflict do nothing", new { ids });
         await t.Do("select 1 from travel.world where community = any(@ids) order by community for update", new { ids });
     }
+    /// <summary>Only its newest life counts (TRIP-9). The first one we hear from a community is its first.</summary>
+    static async Task Speaks(Tx t, Guid me, string life, Guid? now, int lives)
+    {
+        var said = Id(life); if (now == null && lives == 1 && said != Guid.Empty) { await t.Do("insert into travel.world (community, life) values (@me, @said) on conflict (community) do update set life = @said", new { me, said }); now = said; }
+        if (now != said) throw new Refuse(Refusals.OldLife, 409) { Life = now?.ToString() };
+    }
     /// <summary>The start of every act of a community: our time is certain, the rows are held, it speaks with its newest life, and whoever's time is over is home.</summary>
-    async Task<World> Begin(Tx t, Guid me, int life, params Guid[] others)
+    async Task<World> Begin(Tx t, Guid me, string life, params Guid[] others)
     {
         await Steady(t); await Lock(t, [me, .. others]);
         var w = (await t.One<World>(Worlds + " where community = @me", new { me }))!;
-        if (w.Life != life) throw new Refuse(Refusals.OldLife, 409) { Life = w.Life };
+        await Speaks(t, me, life, w.Life, w.Lives);
         await BringHome(t, "p.home = any(@who) or p.at = any(@who)", new { who = others.Append(me).ToArray(), t.Now }); return w;
     }
     /// <summary>TRIP-8: two hours after the last word that he may be used there, a guest is home.</summary>
@@ -133,7 +139,7 @@ public sealed partial class Trips(Accounts accounts, Places places, Passes passe
     /// <summary>TRIP-11: worked out of the tables each time, so no letter can be lost.</summary>
     public async Task<WorkAnswer> Work(Tx t, Guid me, WorkAsk a)
     {
-        await Steady(t); var life = await t.One<int?>("select life from travel.world where community = @me", new { me }) ?? 1; if (life != a.Life) throw new Refuse(Refusals.OldLife, 409) { Life = life };
+        await Steady(t); var w = await t.One<World>(Worlds + " where community = @me", new { me }); await Speaks(t, me, a.Life, w?.Life, w?.Lives ?? 1);
         await BringHome(t, "p.home = @me or p.at = @me", new { me, t.Now });
         var answers = new List<CallAnswer>(); var (reserve, come) = (new List<Arrival>(), new List<Arrival>());
         foreach (var c in await t.Many<Call1>(Calls + " where by = @me and not home_done and state <> 'open' order by asked, id limit 100", new { me })) answers.Add(await Say(t, me, c));

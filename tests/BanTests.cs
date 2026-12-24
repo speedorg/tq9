@@ -1,5 +1,6 @@
 using Online.Contract;
 using Online.Kit;
+using static Online.Tests.Lives;
 
 namespace Online.Tests;
 
@@ -210,7 +211,7 @@ public sealed class Contract(Shared s) : Backend(s)
         var all = new List<Said<ChallengeAnswer>>(); for (var i = 0; i < 25; i++) all.Add(await o.C.Post<ChallengeAnswer>("/v1/challenge", copy: "a"));
         Assert.Equal(20, all.Count(a => a.No == null)); Say.Is(Refusals.SlowDown, all[^1]); Assert.InRange(all[^1].No!.RetryAfter!.Value, 1, 61); Say.Yes(await o.C.Get<string>("/v1/servers"));
         // trips: each community by itself, however it writes its number
-        var (one, two) = (Guid.NewGuid(), Guid.NewGuid()); async Task<string> Asks(string id) => (await o.C.Post<WorkAnswer>("/v1/trips/work", new WorkAsk(1), "Server " + id + ".x", copy: "a")).No!.Refusal;
+        var (one, two) = (Guid.NewGuid(), Guid.NewGuid()); async Task<string> Asks(string id) => (await o.C.Post<WorkAnswer>("/v1/trips/work", new WorkAsk(L1), "Server " + id + ".x", copy: "a")).No!.Refusal;
         for (var i = 0; i < 20; i++) Assert.Equal(Refusals.BadKey, await Asks(i % 2 == 0 ? one.ToString() : one.ToString("N").ToUpperInvariant())); Assert.Equal(Refusals.SlowDown, await Asks(one.ToString("B"))); Assert.Equal(Refusals.BadKey, await Asks(two.ToString()));
     }
 }

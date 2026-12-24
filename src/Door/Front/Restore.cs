@@ -15,7 +15,7 @@ public sealed class Restore(Accounts accounts, Places places, Cases cases, Forge
     long life;
     public string Acts => "bans, deletions, new communities and trips";
     public async Task NewLife(Tx t, long life) { this.life = life; await places.NewLife(t, life); }
-    public async Task<string> Done(Tx t, bool lost) { await accounts.EndEverybody(t); await t.OneClock(TimeSpan.Zero); return "everybody logs in again, " + await Trips.Restored(t, lost, life); }
+    public async Task<string> Done(Tx t, bool lost) { await accounts.EndEverybody(t); await t.OneClock(TimeSpan.Zero); return "everybody logs in again, " + await Trips.Restored(t, lost); }
     public async Task Again(Tx t, Entry a)
     {
         T Of<T>() => a.Body.Deserialize<T>(JournalFile.Form)!;

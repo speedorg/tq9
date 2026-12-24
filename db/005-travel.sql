@@ -4,10 +4,14 @@ create schema travel;
 -- era: a new one whenever our own time was in doubt; no stamp of an older one counts (TRIP-7)
 create table travel.centre (one bool primary key default true check (one), seen timestamptz, home text, shut timestamptz, era uuid not null default gen_random_uuid());
 insert into travel.centre default values;
--- a community that took part in a trip. life: how often it was put back from a copy. given: last permission of this life, older: of all lives before
+-- a community that took part in a trip. life: the name it gave itself, a new one each time it is put back from a copy; null: we have not heard one yet, or lost it. lives: how many we know of. given: last permission of this life, older: of all lives before
 create table travel.world (
-    community uuid primary key, life int not null default 1, given timestamptz, older timestamptz
+    community uuid primary key, life uuid, lives int not null default 1, given timestamptz, older timestamptz
 );
+-- lives that are over: none of them ever counts again
+create table travel.life (community uuid not null, life uuid not null, primary key (community, life));
+-- the answer to "what do you know of me", in parts of one moment. May be lost: then it is asked anew
+create unlogged table travel.known (community uuid not null, revision uuid not null, part int not null, body bytea not null, made timestamptz not null, primary key (community, revision, part));
 -- where a character is: home is its community, at where it stands. number only rises. since: the yes, then the last permission that named him. told: home has heard where he is
 create table travel.person (
     home uuid not null, account uuid not null, at uuid not null, number bigint not null default 0 check (number >= 0), call uuid, since timestamptz, named bool not null default false,

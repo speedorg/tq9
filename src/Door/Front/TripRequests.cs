@@ -29,6 +29,7 @@ static class TripRequests
         app.City<DoneAsk, Yes>("/v1/trips/done", (x, t, me, a) => x.Done(t, me, a));
         app.City<PermissionAsk, PermissionAnswer>("/v1/trips/permission", (x, t, me, a) => x.Permission(t, me, a));
         app.City<KnowAsk, KnowAnswer>("/v1/trips/know", (x, t, me, a) => x.Know(t, me, a));
+        app.City<KnowPartAsk, KnowPart>("/v1/trips/know-part", (x, t, me, a) => x.Part(t, me, a));
         app.MapPost("/v1/trips/home", async (HttpContext h) => { var me = await who(h); var ask = await Body<CallHomeAsk>(h); return Say(await Safely(h, async t => { await Time(h, t); await h.Of<Accounts>().Hold(t, me); return await h.Of<Trips>().CallHome(t, me.Account, ask); })); })
             .WithMetadata(new May(Who.Player, "/v1/trips/home"));
         app.MapPost("/v1/trips/where", async (HttpContext h) => { var me = await who(h); return Say(await Safely(h, async t => { await Time(h, t); await h.Of<Accounts>().Hold(t, me); return await h.Of<Trips>().Where(t, me.Account); })); })
