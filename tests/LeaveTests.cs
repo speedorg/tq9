@@ -44,6 +44,8 @@ public sealed class Leaving : RestoreBase
         o.Stack.WithdrawKey("c1"); await c.MoveClock(TimeSpan.FromMinutes(6)); await Later.Until(async () => (await c.Me(p)).Refusal == Refusals.SessionOver, 20); Say.Yes(await c.TryEnter(p)); Assert.NotEqual(p.Account, (await c.Me(p)).Ok.Account);
         Assert.Equal(0, await o.Stack.Ask<long>("select count(*) from door.deletion"));
         // the word is for this city alone, of its own kind, and once gone nothing brings him back
+        // he is gone a moment before the journal has it, and until then we do not say so
+        await Later.Until(async () => (await Word(c, number, city.Id)).No == null, 20);
         var word = (await Word(c, number, city.Id)).Ok; Say.Is(Refusals.NoSuchDeletion, await Word(c, number, other.Id)); Say.Is(Refusals.NoSuchDeletion, await Word(c, "12345", city.Id)); Assert.Equal(Refusals.OtherCity, Bring(other, word));
         Assert.Equal(Refusals.WrongKey, city.Gate.TakeFile(o.Stack.SignWith("orders-o1.pem", Kinds.Deletion, "o1", Paper.Bytes(word.Text.Split('.')[1])!))); Assert.Single(city.Gate.Memory().Locked!); Assert.Null(Bring(city, word)); city.Restart(); for (var i = 0; i < 2; i++) { var m = city.Gate.Memory(); Assert.Single(m.Gone); Assert.Empty(m.Locked!); await city.Listen(); }
         var orders = (await city.Read("0")).Orders; Assert.Equal([NewsKinds.Locked, NewsKinds.Gone], orders.Select(x => x.Kind)); Assert.All(orders, x => Assert.Equal(number, x.Deletion.ToString()));
