@@ -1,0 +1,78 @@
+using System.Data;
+using System.Diagnostics;
+using System.Text.Json;
+using Dapper;
+using Npgsql;
+using Online.Contract;
+
+namespace Online.Shell;
+
+/// <summary>A "no" with its name. Thrown anywhere in an act; nothing of the act stays, unless it says <see cref="Keep"/>.</summary>
+public sealed class Refuse(string refusal, int status = 400) : Exception(refusal)
+{
+    public string Refusal => Message;
+    public int Status => status;
+    public int? RetryAfter { get; init; }
+    public string? Case { get; init; }
+    public DateTimeOffset? Until { get; init; }
+    public string[]? Which { get; init; }
+    public No Say() => new(Message, RetryAfter, Case, Until, Which);
+}
+
+/// <summary>One transaction. All acts of one request go through it.</summary>
+public sealed class Tx(NpgsqlConnection c, NpgsqlTransaction t, DateTimeOffset now, Chance chance)
+{
+    public DateTimeOffset Now => now;
+    public Chance Chance => chance;
+    /// <summary>The journal row the news of this act hang on.</summary>
+    public Guid? Entry { get; private set; }
+    /// <summary>Set while the journal is replayed: the row exists already.</summary>
+    public bool Replaying { get; init; }
+
+    public Task<int> Do(string sql, object? with = null) => c.ExecuteAsync(sql, with, t);
+    public Task<T?> One<T>(string sql, object? with = null) => c.QuerySingleOrDefaultAsync<T>(sql, with, t);
+    public async Task<List<T>> Many<T>(string sql, object? with = null) => (await c.QueryAsync<T>(sql, with, t)).AsList();
+
+    /// <summary>Must be called while the row of the person or community is held: so the numbers have the order of the acts (SHELL-14).</summary>
+    /// <param name="id">The asker's own number of this request, where a late second sending must not count again.</param>
+    public async Task Journal(string kind, object body, Guid? id = null)
+    {
+        if (Replaying) return;
+        Entry = id ?? chance.Id();
+        await Do("insert into shell.journal (id, at, kind, body) values (@Entry, @now, @kind, @body::jsonb)",
+            new { Entry, now, kind, body = JsonSerializer.Serialize(body, body.GetType(), JournalFile.Form) });
+    }
+    public Task<bool> Did(Guid id) => One<bool>("select exists (select from shell.journal where id = @id)", new { id });
+    public void Replays(Guid id) => Entry = id;
+}
+
+public sealed class Work(NpgsqlDataSource db, TimeProvider clock, Chance chance)
+{
+    public static readonly ActivitySource Trace = new("Online");
+    static Work() { SqlMapper.RemoveTypeMap(typeof(DateTimeOffset)); SqlMapper.RemoveTypeMap(typeof(DateTimeOffset?)); SqlMapper.AddTypeHandler(new Utc()); }
+    /// <summary>The database knows only UTC; so do we.</summary>
+    sealed class Utc : SqlMapper.TypeHandler<DateTimeOffset>
+    {
+        public override DateTimeOffset Parse(object v) => v is DateTimeOffset o ? o : new(DateTime.SpecifyKind((DateTime)v, DateTimeKind.Utc));
+        public override void SetValue(IDbDataParameter p, DateTimeOffset v) { p.DbType = DbType.DateTimeOffset; p.Value = v.ToUniversalTime(); }
+    }
+    public NpgsqlDataSource Db => db;
+
+    /// <summary>Yes is said after the commit (SHELL-1). A clash of two acts is tried again, a refusal undoes everything.</summary>
+    public async Task<T> In<T>(Func<Tx, Task<T>> act, bool replaying = false, CancellationToken stop = default)
+    {
+        for (var turn = 1; ; turn++)
+            try
+            {
+                await using var c = await db.OpenConnectionAsync(stop);
+                await using var t = await c.BeginTransactionAsync(IsolationLevel.ReadCommitted, stop);
+                var r = await act(new Tx(c, t, clock.GetUtcNow(), chance) { Replaying = replaying });
+                using (Trace.StartActivity("commit")) await t.CommitAsync(CancellationToken.None);
+                return r;
+            }
+            catch (PostgresException e) when (turn < 4 && e.SqlState is PostgresErrorCodes.DeadlockDetected or PostgresErrorCodes.SerializationFailure)
+            {
+                Activity.Current?.AddEvent(new ActivityEvent("again: " + e.SqlState));
+            }
+    }
+}

@@ -1,0 +1,91 @@
+#!/usr/bin/env python3
+"""Planted faults: does a test really notice when a promise is broken?
+run.py <folder with a built checkout> [text in the name] [how many at once] [part/of]
+Each fault is made in a copy of the sources, built there, and the named tests must FAIL. Nothing of this is in the program itself."""
+import os, re, shutil, subprocess, sys, time, glob
+from concurrent.futures import ThreadPoolExecutor, as_completed
+
+D = 'src/Door/'
+FAULTS = [  # line of SPEC, name, tests that must fail, [(file, old, new)]
+ ('-', 'nothing', ['Restore', 'Kill1.', 'Replay1.', 'Bans.', 'Door.', 'Pass.'], []),   # the same way without a fault: nothing may fail
+ ('SHELL-1', 'yesBeforeCommit', ['Kill1.'], [(D+'Shell/Work.cs', 'await using var c = await db', 'var c = await db'), (D+'Shell/Work.cs', 'await using var t = await c.Begin', 'var t = await c.Begin'),
+    (D+'Shell/Work.cs', 'using (Trace.StartActivity("commit")) await t.CommitAsync(CancellationToken.None);', '_ = Task.Run(async () => { await Task.Delay(3); await t.CommitAsync(); await c.DisposeAsync(); });')]),
+ ('SHELL-2', 'yesBeforeJournal', ['Journal.AwaySaysSo'], [(D+'Front/Requests.cs', 'return await Of<Gate>(h).Push() ? r', 'return await Of<Gate>(h).Push() || true ? r')]),
+ ('SHELL-2', 'writtenBeforeFile', ['Kill1.', 'Kill2.'], [(D+'Shell/Journal.cs', '                file.Append(due.Select(', '                late = () => file.Append(due.Select('), (D+'Shell/Journal.cs', 'JsonDocument.Parse(d.Body).RootElement))));', 'JsonDocument.Parse(d.Body).RootElement))).ToList());'),
+    (D+'Shell/Journal.cs', '        long? told = null;', '        long? told = null; Action? late = null;'), (D+'Shell/Journal.cs', '            await t.CommitAsync();\n            // the database first', '            await t.CommitAsync(); if (late != null) { Thread.Sleep(40); late(); }\n            // the database first')]),
+ ('SHELL-4', 'opensAnyway', ['Restore.WholeStory'], [(D+'Shell/Journal.cs', 'var why = await Misfit(c, t, row);', 'var why = await Misfit(c, t, row); if (why == "old-copy") why = null;')]),
+ ('SHELL-4', 'looksOnlyAtTheBeat', ['RestoreQuiet.ActsThat'], [(D+'Shell/Journal.cs', 'new { all = inFile.ToArray() }, t) < inFile.Count)', 'new { all = inFile.ToArray() }, t) < 0)')]),
+ ('SHELL-5', 'opensWithACutJournal', ['Restore'], [(D+'Front/Restore.cs', 'if (counted > beat + 1 && !journalIsLost)', 'if (counted < 0)')]),
+ ('PASS-7', 'withdrawnComesBack', ['Pass.LateNews'], [('src/Contract/CityGate.cs', 'm.Keys.Concat(a.Keys).Where(', 'a.Keys.Where(')]),
+ ('SHELL-5', 'countsTwice', ['RestoreQuiet.ActsThat'], [(D+'Front/Restore.cs', 'set written = (id = any(@ids))"', 'set written = false where id <> all(@ids)"')]),
+ ('BAN-4', 'inheritsTheBan', ['Bans.UnbanOfTheNew'], [(D+'Door/Accounts.cs', ' and case_id = any(@cases)), @keep)', '), @keep)')]),
+ ('BAN-4', 'unbanTakesTheLoginsBan', ['Bans.UnbanOfTheOld'], [(D+'Door/Accounts.cs', "where case_id = any(@cases)\", new { cases });", "where case_id = any(@cases) or hash in (select hash from door.gone_account where account = @account)\", new { cases, account });")]),
+ ('SHELL-4', 'trustsEmptyFile', ['RestoreJournal.'], [(D+'Shell/Journal.cs', 'if (!file.There) return "journal-gone";', 'if (!file.There) file.Create();')]),
+ ('SHELL-5', 'forgetsToReplay', ['Restore.WholeStory'], [(D+'Front/Restore.cs', '{ await Again(t, a); n++; }', 'n++;')]),
+ ('SHELL-5', 'sameLife', ['Restore.WholeStory'], [(D+'Front/Restore.cs', 'select life from shell.gate"))) + 1;', 'select life from shell.gate")));')]),
+ ('SHELL-5', 'lifeFromCopy', ['Restore.WholeStory'], [(D+'Front/Restore.cs', 'Math.Max(lines.Max(l => l.Life) ?? 0, ', 'Math.Max(0, ')]),
+ ('SHELL-6', 'noChecksum', ['Journal.Torn'], [(D+'Shell/Journal.cs', 's.Length > 17 && s[..16] == Sum(s[17..])', 's.Length > 17')]),
+ ('SHELL-9', 'journalCanBeChanged', ['Shape.ProgramCannot'], [('db/003-rights.sql', 'grant select, insert, update (written) on shell.journal', 'grant select, insert, update on shell.journal')]),
+ ('SHELL-11', 'loginInTrace', ['Trace.'], [(D+'Door/Sessions.cs', 'who = await Enter(tx,', 'System.Diagnostics.Activity.Current?.SetTag("who", login); who = await Enter(tx,')]),
+ ('SHELL-12', 'nakedNo', ['Crash.DatabaseAway', 'Crash.DatabaseHangs'], [(D+'Front/Requests.cs', 'catch (Exception e) when (Away(e))', 'catch (Exception e) when (Away(e) && false)')]),
+ ('SHELL-13', 'noBeat', ['RestoreQuiet.'], [(D+'Shell/Journal.cs', 'beat = Math.Max(beat, lines.Max(l => l.Beat) ?? 0);', 'beat = row.Beat;')]),
+ ('SHELL-14', 'wrongOrder', ['Restore.WholeStory'], [(D+'Front/Restore.cs', '.OrderBy(a => a.No)', '.OrderByDescending(a => a.No)')]),
+ ('DOOR-1', 'twoSteps', ['Door.TwoHundred'], [('db/001-login-tables.sql', 'PRIMARY KEY ("LoginProvider", "ProviderKey")', 'PRIMARY KEY ("LoginProvider", "ProviderKey", "UserId")')]),
+ ('DOOR-2', 'ticketTwice', ['Door.TicketUsed', 'Replay1.DoorWalks'], [(D+'Door/Sessions.cs', 'until }) == 0)', 'until }) == -1)')]),
+ ('DOOR-5', 'graceForBoth', ['Door.ThiefWithinGrace', 'Door.RefreshAtOnce'], [(D+'Door/Sessions.cs', 'if (await tokens.HasStatusAsync(other, Statuses.Valid)) await tokens.TryRevokeAsync(other);', '_ = other;')]),
+ ('DOOR-5', 'keepsChain', ['Door.ThiefWithinGrace'], [(D+'Door/Sessions.cs', 'await all.TryRevokeAsync(a);', '')]),
+ ('DOOR-5', 'noQueueForOneSession', ['Door.RefreshAtOnce'], [(D+'Door/Sessions.cs', '''where "Id" = {session} for update""");''', '''where "Id" = {session}""");''')]),
+ ('DOOR-6', 'onlyAtLogin', ['Bans.EveryUse', 'Model1.'], [(D+'Door/Accounts.cs', 'if (r != null && r.ShutUntil > t.Now) throw', 'if (r != null && r.ShutUntil > t.Now && false) throw')]),
+ ('DOOR-7', 'noStamp', ['Bans.LoginDuringBan', 'Replay1.DoorWalks'], [(D+'Door/Accounts.cs', 'r.Stamp != who.Stamp ||', '')]),
+ ('DOOR-9', 'forgetsTheHash', ['Bans.DeleteDoesNotHelp', 'Bans.DeleteFirst'], [(D+'Door/Accounts.cs', '        foreach (var hash in hashes)\n        {', '        foreach (var hash in hashes.Take(0))\n        {')]),
+ ('DOOR-11', 'keepsSessions', ['Restore.WholeStory'], [(D+'Front/Restore.cs', 'await accounts.EndEverybody(t);', '')]),
+ ('COMM-1', 'countsWithoutLock', ['Communities.AtMostThree'], [(D+'Front/Requests.cs', 'Of<Places>(h).Register(t, me, a), alone: true);', 'Of<Places>(h).Register(t, me, a));')]),
+ ('COMM-5', 'believesTheCaller', ['Communities.AddressIsTheirs'], [(D+'Program.cs', 'if (set.BehindProxy) s.Conf', 's.Conf'), (D+'Program.cs', 'if (set.BehindProxy) app.', 'app.')]),
+ ('COMM-7', 'numberNotHeld', ['News.'], [('db/002-ours.sql', 'create table pass.card (', 'create sequence communities.n; grant usage on communities.n to door;\ncreate table pass.card ('),
+    (D+'Communities/Communities.cs', 'update communities.community set news = news + 1 where id = @community returning news', "select nextval('communities.n') where @community is not null")]),
+ ('COMM-10', 'newsBeforeJournal', ['Journal.AwaySaysSo'], [(D+'Communities/Communities.cs', 'and not j.written)', 'and false)')]),
+ ('PASS-2', 'anyServer', ['Pass.TwoCommunities', 'Replay1.PassWalks'], [('src/Contract/CityGate.cs', 'if (body.Community != m.Community) return Refusals.PassOtherServer;', '')]),
+ ('PASS-3', 'signatureNotLookedAt', ['Pass.Oracle'], [('src/Contract/Pass.cs', 'if (!key.VerifyData(', 'if (key.KeySize == 0 && !key.VerifyData(')]),
+ ('PASS-4', 'noProof', ['Pass.CopiedPass', 'Replay1.PassWalks'], [('src/Contract/CityGate.cs', '|| !player.VerifyData(', '|| player.KeySize == 0 && !player.VerifyData(')]),
+ ('PASS-6', 'noLock', ['Bans.PassDuringBan'], [(D+'Door/Accounts.cs', '''for {(alone ? "update" : "share")} of a''', '''{(alone ? "for update of a" : "")}''')]),
+ ('PASS-8', 'believesClock', ['Pass.ClockBack', 'Replay1.PassWalks'], [('src/Contract/CityGate.cs', 'if (now < least) now = least;', '')]),
+ ('PASS-10', 'oldLife', ['Restore.WholeStory'], [('src/Contract/CityGate.cs', 'if (body.Life < m.Life) return Refusals.PassRenew;', '')]),
+ ('BAN-3', 'staffFromOutside', ['Rights.'], [(D+'Front/Requests.cs', "if (h.Connection.LocalPort != Of<Settings>(h).StaffPort) throw new Refuse(Refusals.BadRequest, 404);", '')]),
+ ('DEL-1', 'keepsTheTokens', ['Deletion.Everywhere'], [(D+'Door/Accounts.cs', '''        await t.Do("""delete from door."OpenIddictTokens" where "Subject" = @s""", new { s = account.ToString() });\n        await t.Do("""delete from door."OpenIddictAuthorizations" where "Subject" = @s""", new { s = account.ToString() });''', '')]),
+]
+
+def one(f):
+    line, name, tests, edits = f; to = os.path.join(BASE, name); t0 = time.time()
+    shutil.rmtree(to, ignore_errors=True)
+    shutil.copytree(SRC, to, ignore=lambda d, n: [x for x in n if x in ('run', '.git', 'models', 'faults') or x == 'bin' and 'tests' not in d and False])
+    os.makedirs(to + '/run/pg'); [shutil.copy(p, to + '/run/pg/') for p in glob.glob(SRC + '/run/pg/*.txt') if 'log' not in p]
+    for file, old, new in edits:
+        p = os.path.join(to, file); s = open(p, encoding='utf-8', newline='').read().replace('\r\n', '\n')
+        if s.count(old) != 1: return line, name, 'BROKEN', f'{s.count(old)} places for: {old[:60]}', 0
+        open(p, 'w', encoding='utf-8', newline='').write(s.replace(old, new))
+    b = subprocess.run([DOTNET, 'build', to + '/Online.slnx', '-c', 'Release', '-v', 'q', '--nologo', '-tl:off', '-clp:ErrorsOnly;NoSummary', '-m:2', '-p:TreatWarningsAsErrors=false', '-nodeReuse:false', '-p:UseSharedCompilation=false'], capture_output=True, text=True, encoding='utf-8', errors='replace')
+    if b.returncode: return line, name, 'BROKEN', b.stdout[-300:], 0
+    said = []
+    for t in tests:
+        r = subprocess.run([DOTNET, 'exec', to + '/tests/bin/Release/net10.0/Online.Tests.dll', '-maxthreads', '2', '-method', f'*.{t}*'], capture_output=True, text=True, encoding='utf-8', errors='replace', cwd=to)
+        failed = [l.strip() for l in r.stdout.splitlines() if '[FAIL]' in l]
+        if failed: why = re.search(r'\[FAIL\]\s*\n\s*(.*)', r.stdout); why = why.group(1)[:110] if why else ''
+        said.append(f"{t.rstrip('.')} " + (f'noticed ({why})' if failed else 'DID NOT NOTICE' if 'Total: ' in r.stdout and 'Total: 0' not in r.stdout else 'DID NOT RUN'))
+    shutil.rmtree(to, ignore_errors=True)
+    return line, name, 'caught' if any(' noticed (' in x for x in said) else 'NOT CAUGHT', ', '.join(said), time.time() - t0
+
+SRC = os.path.abspath(sys.argv[1]); BASE = os.path.join(os.path.dirname(SRC), 'faults-work'); os.makedirs(BASE, exist_ok=True)
+DOTNET = next(p for p in (os.environ.get('DOTNET', 'dotnet'), 'dotnet') if p == 'dotnet' or os.path.exists(p))
+want = [f for f in FAULTS if len(sys.argv) < 3 or sys.argv[2] in f[0] + ' ' + f[1]]
+if len(sys.argv) > 4: part, of = map(int, sys.argv[4].split('/')); want = want[part::of]          # 0/2 and 1/2 = half on each of two machines
+# one PostgreSQL for all copies: this test starts it if it is not up, and none of them starts one of its own
+up = subprocess.run([DOTNET, 'exec', SRC + '/tests/bin/Release/net10.0/Online.Tests.dll', '-method', '*.Door.OnlyHashes*'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, cwd=SRC)
+if up.returncode: sys.exit('the sources without a fault do not even pass Door.OnlyHashes')
+if 'ONLINE_PG' not in os.environ:
+    word = open(SRC + '/run/pg/postgres.txt', encoding='utf-8').read().strip()
+    os.environ['ONLINE_PG'] = f'Host=127.0.0.1;Port=5480;Username=postgres;Password={word};Database=postgres;Timeout=15;Include Error Detail=true'
+bad = 0
+with ThreadPoolExecutor(int(sys.argv[3]) if len(sys.argv) > 3 else 3) as x:
+    for r in (d.result() for d in as_completed([x.submit(one, f) for f in want])):
+        bad += r[2] != ('NOT CAUGHT' if r[1] == 'nothing' else 'caught'); print(f'{r[0]:<9} {r[1]:<22} {r[2]:<10} {r[4]:4.0f} s  {r[3]}', flush=True)
+print(f'{len(want)} runs (nothing = no fault planted), {len(want) - bad} as they should be'); sys.exit(bad != 0)
