@@ -54,7 +54,7 @@ Class normal.
 | COMM-1 | A person registers a community and gets its number and, once, its key. At most 3 living ones per account, also when 200 requests come at once | `rights.als` | `Communities.AtMostThree*` |
 | COMM-2 | The same request number twice makes one community. The second answer says so and shows no key; who lost it asks for a new one | | `Communities.SameRequest` |
 | COMM-3 | Only the owner changes the key or closes it. The old key is dead at once, also for a question that is on its way. A change carries a request number: asked twice, it makes one key, and only the first answer shows it | `rights.als` | `Rights.CellByCell`, `Communities.NewKey*` |
-| COMM-4 | A server reports every 30 seconds or as we tell it; 90 seconds silent and it leaves the list. Signs of life lie in one table without log that both copies of the program read; the lasting tables are never written | | `Later.SilentServerLeavesTheList` |
+| COMM-4 | A server reports every 30 seconds or as we tell it; 90 seconds silent and it leaves the list. Signs of life lie in one table without log that both copies of the program read; the lasting tables are never written. The answer says for passes, for trips and for orders, each for itself, whether they work: one part that is down is no sign that all of us are | | `Later.SilentServerLeavesTheList`, `Leaving.EachPartForItself` |
 | COMM-5 | Addresses in the list have their kind in front: `ip:203.0.113.7:7777`, `ip:[2001:db8::1]:7777`. The network address is the one the report came from, only the port is told, so nobody can point players at a stranger's machine that way. An address at a relay (kinds in the setting `Relays`) is what the server says; there KEY-5 protects. A kind a program does not know it leaves alone | | `Communities.AddressIsTheirs`, `Pass.AddressesHaveAKind` |
 | COMM-6 | The list is made ready every 5 seconds; asking for it costs the database nothing. It is one signed text, for everybody the same, with the 1,000 fullest cities (a signed text has at most 1.4 MB; parts come later); until the first one is made: `try-again` | | `Crash.DatabaseAway` |
 | COMM-7 | **News** for a community (banned, ban over, gone) carry a number that only rises. "Everything after N" never skips one, also when two are written at once: the community's row is held from taking the number to the commit. Numbers jump after a restore (COMM-8), so the signed text itself says after which number it begins, and a server that has not read so far does not take it (`orders-missing`); the numbers in it rise, and it ends where its last one stands | `pass.qnt` NothingSkipped, faults `sequence`, `skipsAHole`, `holesWithinAnAnswer` | `News.*`, `Pass.LateNews`, `Pass.NothingMissing` |
@@ -101,12 +101,15 @@ Class dangerous.
 | BAN-5 | Of several bans on one login the one that ends last counts, for him and in the news; lifting one leaves the others | | `Bans.ShorterBanLeavesTheLonger`, `Later.BanOutlivesTheKeptNumber` |
 | BAN-2 | Every ban has a reason, an end or "for good", and who did it. The player hears `banned` with the end and the number of the ban | | `Bans.Says` |
 | BAN-3 | Only staff ban or delete somebody else, and only over a port that the internet does not reach, with a key of its own | `rights.als` | `Rights.CellByCell` |
-| DEL-1 | "Delete me" removes account, logins, sessions and person numbers in one transaction; every community where he was hears `gone` with his number there, also when only a restore replays it | `door.qnt` | `Deletion.EverywhereAndInNoTable`, `RestoreOld.WhatTheCopyDoesNotKnow` |
+| DEL-1 | When his days are over (DEL-8), or staff say so, one transaction removes account, logins, sessions and person numbers in one transaction; every community where he was hears `gone` with his number there, also when only a restore replays it | `door.qnt` | `Deletion.EverywhereAndInNoTable`, `RestoreOld.WhatTheCopyDoesNotKnow` |
 | DEL-2 | Afterwards nothing in the database holds his store number or account number, except the journal rows, the keyed hash of DOOR-9, and the books of the till, which keep his account number (not his store number) as books must | | `Deletion.EverywhereAndInNoTable` |
 | DEL-3 | Whoever owns a community closes it first: `owns-community` names them. When staff delete him, his communities are closed with him | | `Deletion.Owner` |
 | DEL-4 | Deleting twice says yes twice. Coming back later is a new person with new numbers | | `Deletion.EverywhereAndInNoTable` |
 | DEL-5 | A deleted person stays deleted after a restore | `restore.qnt` DeletedStaysOut | `Restore.WholeStory` |
 | DEL-6 | Who still has coins, or an order that may be paid already, is asked first (`has-coins`); he has to say that he knows they go with him. While the till is away nobody is deleted by himself | | `TillDoor.CoinsDoNotVanishUnasked`, `TillDoorAlone.TillAway` |
+| DEL-7 | "Delete me" locks him first, for 7 days. He gets a number and the day; asking again gives the same two. From then on nothing of him works (`being-settled`, with number and day); he can only look, log in and out, and take it back with `me/stay`. His communities hear `locked` with the number at once and keep everything of him. Taken back: they hear `deletion-cancelled` with that number, and it changes nothing where another deletion is open. Staff can take it back for him | `leave.qnt` OldWordsOpenNothing, CityKnowsTheSame, faults `oldWordOpens`, `lockedMayPlay`, `gateLetsTheLockedIn` | `Leaving.HeTakesItBack` |
+| DEL-8 | We alone count the days; a community never does. When they are over he goes as in DEL-1, and `gone` carries the number. Who took it back in time stays, also when both come in the same moment: "yes" to `me/stay` and `gone` never both. A wish, its end and its number are in the journal: a restore that forgot his account still lets him go on his day | `leave.qnt` HisLastWordCounts, faults `doesNotLookAgain`, `restoreForgetsTheWish`, `wishNeedsHisAccount`, `aDayEarly` | `Leaving.GoneWhenTheDaysAreOver`, `.InTheLastMoment`, `.AWishOutlivesARestore` |
+| DEL-9 | A community that does not hear us any more takes our last word as a file, brought by the player or its owner: signed with a key of its own kind, for one community, one person, one deletion. Whoever has the number fetches it, also without an account. It opens or erases only where this deletion is open: else `no-such-deletion` | fault `fileForAnyDeletion` | `Leaving.HeTakesItBack`, `.GoneWhenTheDaysAreOver` |
 
 ### TILL: coins for money, things for coins
 Class dangerous. A program of its own with a database user, keys and a journal of its own. Only the door and staff reach it. The shop that takes the money is a stand-in (`src/PretendShop`) with bad days on purpose; it shares no code with our books.
@@ -173,6 +176,8 @@ Everything is `POST` with JSON under `/v1/`. Two exceptions: what only reads is 
 | `token` (Store ticket, test login, refresh) | anybody | `ticket-bad`, `ticket-old`, `ticket-used`, `wrong-game`, `banned`, `session-over` |
 | `me`, `logout`, `logout-all` | player | `session-over`, `banned` |
 | `me/delete` | player | `session-over`, `banned`, `owns-community`, `has-coins`, `journal-away` |
+| `me/stay` | player | `session-over`, `banned`, `journal-away` |
+| `deletion` | anybody who knows the number | `no-such-deletion`, `being-settled` |
 | `purse`, `purse/wares` | player | `sales-shut` |
 | `purse/buy` | player | `sales-shut`, `price-changed`, `no-such-ware`, `purse-full`, `too-many`, `shop-away`, `journal-away` |
 | `purse/finish`, `purse/give-back` | player | `no-such-order`, `not-paid`, `frozen`, `too-late`, `shop-away`, `journal-away` |
@@ -186,12 +191,12 @@ Everything is `POST` with JSON under `/v1/`. Two exceptions: what only reads is 
 | `trips/home`, `trips/where` | player | `session-over`, `banned`, `trips-shut`, `journal-away` |
 | `staff/trips/open` | staff port with staff key | `too-early`, `journal-away` |
 | `servers`, `keys`, `well` | anybody | |
-| `staff/ban`, `staff/unban`, `staff/delete` | staff port with staff key | `no-such-account`, `journal-away` |
+| `staff/ban`, `staff/unban`, `staff/delete`, `staff/stay` | staff port with staff key | `no-such-account`, `no-such-deletion`, `journal-away` |
 | at the till: `staff/till`, `staff/till/gift`, `staff/till/give-back`, `staff/till/release`, `staff/till/let`, `staff/till/sales` | staff port of the till with its own staff key | `no-such-order`, `purse-full`, `frozen`, `amount-changed`, `shop-away`, `journal-away` |
 
 A banned player cannot delete himself (`banned`); he writes to us and staff do it.
 
-**Checked by the server itself, without us:** `pass-bad`, `pass-old`, `pass-early`, `pass-other-server`, `pass-key-unknown`, `pass-key-withdrawn`, `pass-not-holder`, `pass-renew`, `banned`, `gone`. By whoever opens a signed text: `too-large`, `broken-text`, `unknown-kind`, `wrong-key`, `other-city`, `not-newer`, `orders-missing`. `too-old` is kept for a call older than we keep answers: final, never "update".
+**Checked by the server itself, without us:** `pass-bad`, `pass-old`, `pass-early`, `pass-other-server`, `pass-key-unknown`, `pass-key-withdrawn`, `pass-not-holder`, `pass-renew`, `banned`, `gone`, `being-settled`. By whoever opens a signed text: `too-large`, `broken-text`, `unknown-kind`, `wrong-key`, `other-city`, `not-newer`, `orders-missing`. `too-old` is kept for a call older than we keep answers: final, never "update".
 
 **Locks, always in this order:** account, then communities by number, then travellers. Two acts can wait for each other, never for ever.
 

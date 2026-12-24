@@ -23,6 +23,8 @@ public sealed class Restore(Accounts accounts, Places places, Cases cases, Forge
         {
             case "ban": await cases.Set(t, Of<BanEntry>()); break;
             case "free": await cases.Set(t, Of<FreeEntry>()); break;
+            case "lock": await forgetting.Set(t, Of<LockEntry>()); break;
+            case "stay": await forgetting.Set(t, Of<StayEntry>()); break;
             case "forget": await forgetting.Set(t, Of<ForgetEntry>()); break;
             case "key": await places.SetKey(t, Of<KeyEntry>()); break;
             case "close": await places.SetClosed(t, a.Body.GetProperty("community").GetGuid()); break;

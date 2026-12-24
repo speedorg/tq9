@@ -38,8 +38,12 @@ create unlogged table communities.alive (
 ) with (fillfactor = 50);
 create table communities.news (
     community uuid not null references communities.community, n bigint not null, kind text not null, person uuid not null,
-    until timestamptz, entry uuid not null references shell.journal, at timestamptz not null, primary key (community, n)
+    until timestamptz, entry uuid not null references shell.journal, at timestamptz not null, deletion bigint, primary key (community, n)
 );
+create index news_deletion on communities.news (deletion) where deletion is not null;
+-- who asked to be deleted, and when it happens. All that his going needs stands here: a restore may forget his account
+create table door.deletion (account uuid primary key, id bigint not null unique, due timestamptz not null, hashes bytea[] not null, communities uuid[] not null, persons uuid[] not null);
+create index deletion_due on door.deletion (due);
 
 create table pass.card (
     community uuid not null references communities.community, account uuid not null references door.account, person uuid not null unique,

@@ -11,7 +11,7 @@ namespace Online.Contract
 {
     // Everything we sign has one form (KEY-1): head.body.signature as a JWS, ES256 only, and each kind has keys of its own. The pass is in Pass.cs; it is older and has no number.
 
-    public static class Kinds { public const string Pass = "pass", Keys = "keys", Orders = "orders", Cities = "cities"; }
+    public static class Kinds { public const string Pass = "pass", Keys = "keys", Orders = "orders", Cities = "cities", Deletion = "deletion"; }
 
     /// <param name="Kind">The only kind this key may sign.</param>
     public sealed record KeyRow(string Kid, string Kind, string Public, bool Withdrawn = false);
@@ -19,7 +19,13 @@ namespace Online.Contract
         [property: JsonPropertyName("iss")] string World, [property: JsonPropertyName("num")] long Number, [property: JsonPropertyName("iat")] long At, [property: JsonRequired] KeyRow[] Keys);
 
     /// <param name="Until">Seconds since 1970; left out = for good.</param>
-    public sealed record Order([property: JsonRequired] long N, [property: JsonRequired] string Kind, [property: JsonRequired] string Who, long On, long? Until = null);
+    /// <param name="Deletion">The number of the deletion, for locked, deletion-cancelled and gone. An order about another number leaves this one alone.</param>
+    public sealed record Order([property: JsonRequired] long N, [property: JsonRequired] string Kind, [property: JsonRequired] string Who, long On, long? Until = null, long? Deletion = null);
+    /// <summary>Our last word on one deletion for one community.</summary>
+    /// <param name="What">gone or deletion-cancelled.</param>
+    public sealed record DeletionBody(
+        [property: JsonPropertyName("iss")] string World, [property: JsonPropertyName("aud")] string Community, [property: JsonPropertyName("num")] long Number, [property: JsonPropertyName("iat")] long At,
+        [property: JsonRequired] long Deletion, [property: JsonRequired] string Who, [property: JsonRequired] string What, long On);
     /// <param name="After">What was asked: these are all orders after that number, up to Next. Numbers have holes after a restore of ours, so not the numbers but this says that nothing is missing.</param>
     /// <param name="Now">Our time in milliseconds.</param>
     /// <param name="Ask">The random word of the question. Only so the city knows that this is no answer of yesterday.</param>
@@ -79,7 +85,7 @@ namespace Online.Contract
     public static class Signed
     {
         public const int MaxLength = 1_400_000;
-        static readonly string[] All = { Kinds.Keys, Kinds.Orders, Kinds.Cities };
+        static readonly string[] All = { Kinds.Keys, Kinds.Orders, Kinds.Cities, Kinds.Deletion };
 
         /// <summary>The text for a body that is JSON already.</summary>
         public static string Write(string kind, string kid, ECDsa key, byte[] body)

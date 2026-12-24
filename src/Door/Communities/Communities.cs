@@ -105,24 +105,35 @@ public sealed class Places(TimeProvider clock, DoorSettings set, Signers signers
     bool Relay(string s) => s.Split(':') is [var kind, var n] && set.Relays.Split(',').Contains(kind) && kind != "" && ulong.TryParse(n, out var v) && v > 0 && v.ToString() == n;
 
     /// <summary>COMM-7: the number is taken by changing the community's own row, which stays held until the commit. So no higher one is ever seen first.</summary>
-    public async Task Tell(Tx t, Guid community, string kind, Guid person, DateTimeOffset? until)
+    public async Task Tell(Tx t, Guid community, string kind, Guid person, DateTimeOffset? until, long? deletion = null)
     {
         var n = await t.One<long>("update communities.community set news = news + 1 where id = @community returning news", new { community });
         if (n == 0) return;                                        // the copy that was put back is older than the community
-        await t.Do("insert into communities.news (community, n, kind, person, until, entry, at) values (@community, @n, @kind, @person, @until, @Entry, @Now)", new { community, n, kind, person, until, t.Entry, t.Now });
+        await t.Do("insert into communities.news (community, n, kind, person, until, entry, at, deletion) values (@community, @n, @kind, @person, @until, @Entry, @Now, @deletion)", new { community, n, kind, person, until, t.Entry, t.Now, deletion });
     }
     /// <summary>COMM-10: never past a piece whose journal line is not written.</summary>
     public async Task<OrdersBody> News(Tx t, Guid community, string? after, string? ask, string world, long life)
     {
         if (!long.TryParse(after ?? "0", out var from) || from < 0 || ask is { Length: > 43 } || ask != null && !ask.All(x => char.IsAsciiLetterOrDigit(x) || x is '-' or '_')) throw new Refuse(Refusals.BadRequest);
-        var rows = await t.Many<(long N, string Kind, Guid Person, DateTimeOffset? Until, DateTimeOffset At)>("""
-            select n, kind, person, until, at from communities.news where community = @community and n > @from
+        var rows = await t.Many<(long N, string Kind, Guid Person, DateTimeOffset? Until, DateTimeOffset At, long? Deletion)>("""
+            select n, kind, person, until, at, deletion from communities.news where community = @community and n > @from
               and n < coalesce((select min(w.n) from communities.news w join shell.journal j on j.id = w.entry where w.community = @community and not j.written), 9223372036854775807)
             order by n limit 500
             """, new { community, from });
         var next = rows.Count == 0 ? from : rows[^1].N;
         // an end within a second counts to the end of that second: no ban ends early
-        return new(world, community.ToString(), Math.Max(next, 1), t.Now.ToUnixTimeSeconds(), life, from, next, t.Now.ToUnixTimeMilliseconds(), [.. rows.Select(r => new Order(r.N, r.Kind, r.Person.ToString(), r.At.ToUnixTimeSeconds(), r.Until is { } u ? (u.UtcTicks + TimeSpan.TicksPerSecond - 1) / TimeSpan.TicksPerSecond - DateTimeOffset.UnixEpoch.Ticks / TimeSpan.TicksPerSecond : null))], ask);
+        return new(world, community.ToString(), Math.Max(next, 1), t.Now.ToUnixTimeSeconds(), life, from, next, t.Now.ToUnixTimeMilliseconds(), [.. rows.Select(r => new Order(r.N, r.Kind, r.Person.ToString(), r.At.ToUnixTimeSeconds(), r.Until is { } u ? (u.UtcTicks + TimeSpan.TicksPerSecond - 1) / TimeSpan.TicksPerSecond - DateTimeOffset.UnixEpoch.Ticks / TimeSpan.TicksPerSecond : null, r.Deletion))], ask);
+    }
+    /// <summary>DEL-9: the last word this community was told about a deletion; like the news only when its journal line is written.</summary>
+    public async Task<DeletionBody> LastWord(Tx t, Guid community, long deletion, string world)
+    {
+        var r = await t.One<(long N, string Kind, Guid Person, DateTimeOffset At)?>("""
+            select w.n, w.kind, w.person, w.at from communities.news w join shell.journal j on j.id = w.entry
+            where w.community = @community and w.deletion = @deletion and j.written order by w.n desc limit 1
+            """, new { community, deletion });
+        if (r is not { } x) throw new Refuse(Refusals.NoSuchDeletion, 404);
+        if (x.Kind == NewsKinds.Locked) throw new Refuse(Refusals.BeingSettled, 409);
+        return new(world, community.ToString(), x.N, t.Now.ToUnixTimeSeconds(), deletion, x.Person.ToString(), x.Kind, x.At.ToUnixTimeSeconds());
     }
     public Task NewLife(Tx t, long life) => t.Do("update communities.community set news = @first", new { first = life << 32 });
 

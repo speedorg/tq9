@@ -50,7 +50,7 @@ await Web.Serve(app, set);
 return 0;
 
 /// <summary>What every copy does again and again: list, keys, sweeping. All of it can be thrown away and done anew.</summary>
-sealed class Rounds(Work work, Places places, Signers signers, Accounts accounts, Gate gate, ILogger<Rounds> log) : BackgroundService
+sealed class Rounds(Work work, Places places, Signers signers, Accounts accounts, Forgetting forgetting, Gate gate, ILogger<Rounds> log) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stop)
     {
@@ -58,7 +58,7 @@ sealed class Rounds(Work work, Places places, Signers signers, Accounts accounts
         {
             try
             {
-                if (gate.Open) { signers.Load(); if (n % 600 == 60) await work.In(async t => { await accounts.Sweep(t); return 0; }, stop: stop); await work.In(async t => { await places.MakeList(t); return 0; }, stop: stop); }
+                if (gate.Open) { signers.Load(); if (n % 600 == 60) await work.In(async t => { await accounts.Sweep(t); return 0; }, stop: stop); await work.In(async t => { await places.MakeList(t); return 0; }, stop: stop); for (var i = 0; i < 100 && await work.In(async t => { await gate.Same(t); return await forgetting.Due(t); }, stop: stop); i++) { } }
             }
             catch (Exception e) when (e is NpgsqlException or TimeoutException or IOException or UnauthorizedAccessException or InvalidOperationException or Refuse) { log.LogWarning("round: {Why}", e.Message); }
             try { await Task.Delay(gate.Open && signers.Ready ? Places.ListSeconds * 1000 : 200, stop); } catch (OperationCanceledException) { return; }

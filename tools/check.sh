@@ -4,7 +4,7 @@ set -eu; cd "$(dirname "$0")/.."; D=${DOTNET:-dotnet}; P=${1:-all}; mkdir -p run
 if [ $P = models ] || [ $P = all ]; then
   export E=$PWD/run/models; mkdir -p $E/tools $E/logs $E/quint-home
   (cd $E/tools && [ -d node_modules ] || npm install --silent --no-audit --no-fund @informalsystems/quint@0.35.1)
-  JOBS=4 bash models/run.sh all '\(restore\|till\|pass\)' || exit 1
+  JOBS=4 bash models/run.sh all '\(restore\|till\|pass\|leave\)' || exit 1
   [ $P = all ] || exit 0
 fi
 $D build Online.slnx -c Release -v q --nologo -tl:off -clp:NoSummary -p:RestoreLockedMode=true

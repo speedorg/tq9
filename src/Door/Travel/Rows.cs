@@ -90,6 +90,11 @@ public sealed partial class Trips
         if (shut != null) throw new Refuse(Contract.Refusals.TripsShut, 503) { RetryAfter = 600 };
         if (home != here || Doubt(t, seen)) throw new Refuse(Contract.Refusals.TryAgain, 503) { RetryAfter = 2 };
     }
+    /// <summary>What a sign of life says about trips.</summary>
+    public static async Task<bool> Works(Tx t)
+    {
+        var (seen, home, shut, here) = await t.One<(DateTimeOffset? Seen, string? Home, DateTimeOffset? Shut, string Here)>($"select seen, home, shut, {Now1} from travel.centre"); return shut == null && home == here && !Doubt(t, seen);
+    }
     static bool Doubt(Tx t, DateTimeOffset? seen) => seen is not { } s || t.Now < s.AddSeconds(-5) || t.Now > s + MostAway;
     /// <summary>Every few seconds, in each copy: we are here. After a gap, a jump of the clock or another database everything counts as given now.</summary>
     /// <param name="jumped">This program saw its clock jump.</param>
