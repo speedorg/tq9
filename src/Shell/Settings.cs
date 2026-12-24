@@ -61,6 +61,7 @@ public static class KeyFile
 public sealed class Clock : TimeProvider
 {
     long ahead;
+    public TimeSpan Ahead => TimeSpan.FromTicks(Interlocked.Read(ref ahead));
     public void Move(TimeSpan by) => Interlocked.Add(ref ahead, by.Ticks);
     public override DateTimeOffset GetUtcNow() => TimeProvider.System.GetUtcNow() + TimeSpan.FromTicks(Interlocked.Read(ref ahead));
 }

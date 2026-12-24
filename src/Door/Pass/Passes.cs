@@ -26,7 +26,7 @@ public sealed class Passes(Places places, KeyFolder folder, Settings set)
         if (await t.One<(Guid Person, byte[] Key)?>("select person, player_key from pass.card where community = @community and account = @Account", new { community, me.Account }) is { } had
             && had.Key.AsSpan().SequenceEqual(key)) return had.Person;
         var mine = await t.One<Guid>("""
-            insert into pass.card (community, account, person, player_key, made) values (@community, @Account, @person, @key, @Now)
+            insert into pass.card (community, account, person, player_key, made) values (@community, @Account, coalesce((select k.person from pass.kept k where k.community = @community and k.account = @Account), @person), @key, @Now)
             on conflict (community, account) do update set player_key = @key returning person
             """, new { community, me.Account, person = t.Chance.Id(), key, t.Now });
         // every key he ever showed: passes with an older one are still good for 72 hours
@@ -42,8 +42,18 @@ public sealed class Passes(Places places, KeyFolder folder, Settings set)
         lock (r) return new(Paper.Write(body, r.Kid, r.Key), person.ToString(), until);
     }
 
+    const string Cards = "(select community, account, person from pass.card union select community, account, person from pass.kept)";
+    /// <summary>Every community that knows him, also those of which only the journal still knows.</summary>
     public Task<List<(Guid Community, Guid Person)>> CardsOf(Tx t, Guid account) =>
-        t.Many<(Guid, Guid)>("select community, person from pass.card where account = @account order by community", new { account });
+        t.Many<(Guid, Guid)>($"select community, person from {Cards} c where account = @account order by community", new { account });
+    /// <summary>Who are these, as this community knows them? Whoever is missing in the answer has no card there or is gone.</summary>
+    public async Task<Dictionary<Guid, Guid>> Who(Tx t, Guid community, Guid[] people) =>
+        (await t.Many<(Guid Person, Guid Account)>($"select person, account from {Cards} c where community = @community and person = any(@people)", new { community, people })).ToDictionary(r => r.Person, r => r.Account);
+    /// <summary>The other way round.</summary>
+    public async Task<Dictionary<Guid, Guid>> As(Tx t, Guid community, Guid[] accounts) =>
+        (await t.Many<(Guid Account, Guid Person)>($"select account, person from {Cards} c where community = @community and account = any(@accounts)", new { community, accounts })).ToDictionary(r => r.Account, r => r.Person);
+    /// <summary>From the journal: under this number the community knows him, also if the card is younger than the copy.</summary>
+    public Task Keep(Tx t, Guid community, Guid account, Guid person) => person == Guid.Empty ? Task.CompletedTask : t.Do("insert into pass.kept (community, account, person) select @community, @account, @person where not exists (select from pass.card where community = @community and account = @account) on conflict do nothing", new { community, account, person });
     public async Task Tell(Tx t, Guid account, string kind, DateTimeOffset? until)
     {
         foreach (var (community, person) in await CardsOf(t, account)) await places.Tell(t, community, kind, person, until);
@@ -51,7 +61,7 @@ public sealed class Passes(Places places, KeyFolder folder, Settings set)
     public async Task Forget(Tx t, Guid account)
     {
         await t.Do("delete from pass.player_key where person in (select person from pass.card where account = @account)", new { account });
-        await t.Do("delete from pass.card where account = @account", new { account });
+        await t.Do("delete from pass.card where account = @account", new { account }); await t.Do("delete from pass.kept where account = @account", new { account });
     }
 
     /// <summary>All valid keys are public; the newest one whose private half lies in our folder signs (PASS-9).</summary>

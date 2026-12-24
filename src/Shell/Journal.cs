@@ -11,7 +11,8 @@ namespace Online.Shell;
 public sealed record Entry(long No, Guid Id, DateTimeOffset At, string Kind, JsonElement Body);
 /// <summary>One line of the file is one of three: an act, a beat (both sides counted on), or a new life after a restore.</summary>
 /// <param name="Bad">With a new life: so many damaged lines the person who opened had seen.</param>
-public sealed record Line(Entry? Act = null, long? Beat = null, long? Life = null, int? Bad = null);
+/// <param name="Lost">With a new life: acts were lost before it. A copy older than this life misses them too, however often it is put back.</param>
+public sealed record Line(Entry? Act = null, long? Beat = null, long? Life = null, int? Bad = null, bool? Lost = null);
 
 /// <summary>The journal: a file at another place that only grows (SHELL-2, 3, 6).</summary>
 public sealed class JournalFile(IPlace place)

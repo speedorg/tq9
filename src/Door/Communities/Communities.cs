@@ -7,6 +7,8 @@ using Online.Shell;
 
 namespace Online.Communities;
 
+public sealed record CommunityEntry(Guid Id, Guid Owner, Guid Request, string Name, byte[] Hash, DateTimeOffset Made);
+
 public sealed class Places(TimeProvider clock, DoorSettings set)
 {
     public const int Most = 3, ListSeconds = 5;
@@ -25,12 +27,17 @@ public sealed class Places(TimeProvider clock, DoorSettings set)
         if (await t.One<Guid?>("select id from communities.community where owner = @Account and request = @request", new { me.Account, request }) is { } had) return new(had.ToString(), null, true);
         if (await t.One<int>("select count(*)::int from communities.community where owner = @Account and not closed", me) >= Most) throw new Refuse(Refusals.TooMany, 409);
         var (id, key) = (t.Chance.Id(), NewSecret(t.Chance));
-        await t.Do("""
-            insert into communities.community (id, owner, request, name, key_hash, key_no, news, made)
-            values (@id, @Account, @request, @name, @hash, 1, (select life << 32 from shell.gate), @Now)
-            """, new { id, me.Account, request, name, hash = Hash(key), t.Now });
+        var e = new CommunityEntry(id, me.Account, request, name, Hash(key), t.Now); await t.Journal("community", e); await Set(t, e, await t.One<long>("select life from shell.gate"));
         return new(id.ToString(), key, false);
     }
+    /// <summary>In the journal: a community made after the copy that was put back is still there, and its owner comes back with his number (COMM-11).</summary>
+    public Task Set(Tx t, CommunityEntry e, long life) => t.Do("""
+        insert into communities.community (id, owner, request, name, key_hash, key_no, news, made)
+        values (@Id, @Owner, @Request, @Name, @Hash, 1, @news, @Made) on conflict do nothing
+        """, new { e.Id, e.Owner, e.Request, e.Name, e.Hash, e.Made, news = life << 32 });
+    public Task Disown(Tx t, Guid owner) => t.Do("update communities.community set owner = null where owner = @owner", new { owner });
+    /// <summary>TRIP: only between open communities of one owner.</summary>
+    public Task<bool> SameOwner(Tx t, Guid a, Guid b) => t.One<bool>("select exists (select from communities.community a join communities.community b on b.owner = a.owner where a.id = @a and b.id = @b)", new { a, b });
 
     async Task<Row> Mine(Tx t, Caller me, string text)
     {
@@ -114,7 +121,8 @@ public sealed class Places(TimeProvider clock, DoorSettings set)
     {
         var rows = await t.Many<ServerRow>("""
             select c.id::text as community, c.name, a.address, a.port, a.players, a.places, a.version from communities.alive a join communities.community c on c.id = a.community
-            join door.account o on o."Id" = c.owner where a.at > @from and not c.closed and coalesce(o."ShutUntil" <= @Now, true) order by a.players desc, c.id
+            left join door.account o on o."Id" = c.owner where a.at > @from and not c.closed and coalesce(o."ShutUntil" <= @Now, true)
+              and not exists (select from door.buyer b join door.shut_by s on s.hash = b.hash where b.account = c.owner and s.until > @Now) order by a.players desc, c.id
             """, new { from = clock.GetUtcNow() - Silent, t.Now });
         list = JsonSerializer.SerializeToUtf8Bytes(new ServersAnswer(t.Now, rows.ToArray()), Json.Default.ServersAnswer);
     }
