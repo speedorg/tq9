@@ -12,3 +12,4 @@ secrets*
 appsettings.*.local.json
 /out/
 /logs/
+/run/
