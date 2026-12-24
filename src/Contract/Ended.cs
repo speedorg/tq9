@@ -11,10 +11,10 @@ namespace Online.Contract
 
     /// <summary>What a program keeps on its disk about our end.</summary>
     /// <param name="Said">The word that counted: we have ended.</param>
-    /// <param name="Heard">The time in the last working answer of ours.</param>
+    /// <param name="Heard">The time in the last working answer of ours; Here: what the clock here said then.</param>
     /// <param name="Successors">The keys for this word that our list held at that time, name and key: a list that came only in the silence names nobody and changes no key.</param>
     /// <param name="Texts">Good texts, also those that lack a second one.</param>
-    public sealed record EndedMemory(EndedBody? Said, DateTimeOffset? Heard, KeyRow[] Successors, string[] Texts) { public static EndedMemory None => new EndedMemory(null, null, Array.Empty<KeyRow>(), Array.Empty<string>()); }
+    public sealed record EndedMemory(EndedBody? Said, DateTimeOffset? Heard, DateTimeOffset Here, KeyRow[] Successors, string[] Texts) { public static EndedMemory None => new EndedMemory(null, null, DateTimeOffset.MinValue, Array.Empty<KeyRow>(), Array.Empty<string>()); }
 
     /// <summary>Has the service ended? For a city and for a player's program. Two keys must say the same: both roots; or one root and a successor, 90 days after we were last heard (END-2, 3).</summary>
     public sealed class Ending
@@ -28,9 +28,10 @@ namespace Online.Contract
         public EndedBody? Said => m.Said;
         public EndedMemory Memory() => m;
 
-        /// <summary>At each working answer of ours, whatever it says.</summary>
-        /// <param name="ours">The time in that answer, not that of the clock here: it may be wrong by years.</param>
-        public void Heard(DateTimeOffset ours) => m = m with { Heard = ours, Successors = keys.Successors() };
+        /// <summary>At each working answer of ours, whatever it says. An old one that arrives late changes nothing: the list of keys may have changed in the silence.</summary>
+        /// <param name="ours">The time in that answer.</param>
+        /// <param name="now">The clock here, as for the others. It may be wrong by years: the 90 days are counted from the later of the two.</param>
+        public void Heard(DateTimeOffset ours, DateTimeOffset now) { if (m.Heard is { } h && ours <= h) return; m = m with { Heard = ours, Here = now, Successors = keys.Successors() }; }
 
         /// <summary>A signed word, from whoever brings it. null = we have ended, for good.</summary>
         public string? Take(string text, DateTimeOffset now)
@@ -38,7 +39,7 @@ namespace Online.Contract
             if (m.Said != null) return null;
             if (Open(text, out var why) == null) return why;
             // a few of each key, so that nobody who has one fills the disk
-            if (!m.Texts.Contains(text)) { var by = Signed.KeyName(text); var his = m.Texts.Where(t => Signed.KeyName(t) == by).ToArray(); m = m with { Texts = m.Texts.Where(t => his.Length < MostOfOne || t != his[0]).Append(text).ToArray() }; }
+            if (!m.Texts.Any(t => Body(t) == Body(text) && Signed.KeyName(t) == Signed.KeyName(text))) { var by = Signed.KeyName(text); var his = m.Texts.Where(t => Signed.KeyName(t) == by).ToArray(); m = m with { Texts = m.Texts.Where(t => his.Length < MostOfOne || t != his[0]).Append(text).ToArray() }; }
             return Judge(Body(text), now);
         }
         /// <summary>Once a day, and when the program starts: two words that came too early may count by now.</summary>
@@ -49,7 +50,7 @@ namespace Online.Contract
             // each is looked at once more: its key may have been withdrawn since
             var same = m.Texts.Where(t => Body(t) == body && Open(t, out _) != null).ToArray(); var by = same.Select(Signed.KeyName).Distinct().ToArray(); var roots = by.Count(k => keys.Root(k) != null);
             if (roots < 2 && (roots == 0 || by.Length < 2)) return Refusals.TwoKeysNeeded;
-            if (roots < 2 && !(m.Heard is { } heard && now >= heard + Silence)) return Refusals.NotYet;
+            if (roots < 2 && !(m.Heard is { } heard && now >= (m.Here > heard ? m.Here : heard) + Silence)) return Refusals.NotYet;
             m = m with { Said = Open(same[0], out _), Texts = same }; return null;
         }
         static string Body(string text) => text.Split('.')[1];

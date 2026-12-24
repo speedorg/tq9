@@ -53,6 +53,8 @@ public sealed class TripsAlone
         // whoever is away can still be sent home
         await l.Towns[1].Return(l.Towns[1].D.Guests.Keys.ToArray()); Assert.Empty((await c.As<StaysAnswer>(l.Players[0], "/v1/trips/where")).Ok.Stays);
         await PutBack(s); await Shut(); Assert.Equal(last, (await c.Post<EndAnswer>("/staff/end", new EndAsk(s.World, "tester"))).Ok.Last);
+        // the journal is lost and forgot the end; both roots have not. Also when staff open the trips in the very first moment
+        await s.Sql("update travel.centre set last = null, ended = null, shut = now() - interval '3 hours'"); Say.Yes(await c.Post<Yes>("/staff/trips/open")); await Shut(); await Later.Until(async () => (await Keys()).Ended is { Length: 2 } && (await Keys()).Ended is { Length: 2 }, 20);
     }
     [Fact] public async Task WeWereAway()
     {

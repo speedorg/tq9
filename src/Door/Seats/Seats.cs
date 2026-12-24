@@ -14,8 +14,8 @@ public sealed class Codes(Accounts accounts, Places places, Passes passes, Trips
     public static readonly TimeSpan CodeLife = TimeSpan.FromMinutes(5), PassLife = TimeSpan.FromHours(12), Window = TimeSpan.FromMinutes(10);
     public const int MostWrong = 5, AskSeconds = 2;
     const string Letters = "ABCDEFGHJKLMNPQRSTUVWXYZ", Digits = "23456789";
-    const string Row1 = "select id, by, community, player_key as key, pc, life, until, who, num, made from seats.code";
-    sealed record Row(Guid Id, Guid By, Guid Community, string Key, string Pc, string Life, DateTimeOffset Until, Guid? Who, long? Num, DateTimeOffset? Made);
+    const string Row1 = "select id, by, community, player_key as key, pc, life, until, who, num, made, entry from seats.code";
+    sealed record Row(Guid Id, Guid By, Guid Community, string Key, string Pc, string Life, DateTimeOffset Until, Guid? Who, long? Num, DateTimeOffset? Made, Guid? Entry);
 
     static string Mark(string? s) => s is { Length: 32 } && s.All(char.IsAsciiHexDigitLower) ? s : throw new Refuse(Refusals.BadRequest);
     static string New(Chance c)
@@ -63,18 +63,19 @@ public sealed class Codes(Accounts accounts, Places places, Passes passes, Trips
         if (!await places.Open(t, r.Community)) throw new Refuse(Refusals.NoSuchCommunity, 404);
         await trips.NumberThere(t, r.Community, me.Account);
         var num = await t.One<long>("insert into seats.number as n (account, num) select @Account, (life << 32) + 1 from shell.gate on conflict (account) do update set num = greatest(n.num + 1, excluded.num) returning num", me);
-        await t.Do("update seats.code set who = @Account, num = @num, made = @Now, until = @until where id = @Id", new { me.Account, num, t.Now, until = t.Now + CodeLife, r.Id }); return (new(), null);
+        await t.Do("update seats.code set who = @Account, num = @num, made = @Now, until = @until, entry = @Entry where id = @Id", new { me.Account, num, t.Now, t.Entry, until = t.Now + CodeLife, r.Id }); return (new(), null);
     }
     /// <summary>The PC asks every two seconds. The same pass again when an answer was lost: it counts once in the city anyway.</summary>
-    public async Task<Func<SeatPassAnswer>> Fetch(Tx t, Caller me, SeatPassAsk a)
+    /// <returns>Entry: the journal must have it before the paper is given out: nobody plays under a number that a restore could forget.</returns>
+    public async Task<(Func<SeatPassAnswer>? Sign, Guid? Entry)> Fetch(Tx t, Caller me, SeatPassAsk a)
     {
         if (!Guid.TryParse(a.Number, out var id) || await t.One<Row>(Row1 + " where id = @id and by = @Account and until > @Now", new { id, me.Account, t.Now }) is not { } r) throw new Refuse(Refusals.NoSuchCode, 404);
-        if (r.Who is not { } who) return () => new(null);
+        if (r.Who is not { } who) return (null, null);
         // banned or leaving since he said yes: no paper for him
         await accounts.Share(t, [who]); if ((await accounts.Barred(t, [who])).Count > 0) throw new Refuse(Refusals.NoSuchCode, 404);
         if (await places.KeyOf(t, r.Community) is not { } city || !(await passes.As(t, r.Community, [who])).TryGetValue(who, out var person)) throw new Refuse(Refusals.NoSuchCode, 404);
         var until = r.Made!.Value + PassLife; var body = new SeatBody(set.World, r.Community.ToString(), r.Num!.Value, r.Made.Value.ToUnixTimeSeconds(), until.ToUnixTimeSeconds(), person.ToString(), r.Key, r.Pc, r.Life);
-        return () => { var (keys, pass) = signers.Both(Kinds.Seat, JsonSerializer.SerializeToUtf8Bytes(body, Json.Default.SeatBody)); return new(pass, person.ToString(), until, city, keys); };
+        return (() => { var (keys, pass) = signers.Both(Kinds.Seat, JsonSerializer.SerializeToUtf8Bytes(body, Json.Default.SeatBody)); return new(pass, person.ToString(), until, city, keys); }, r.Entry);
     }
     /// <summary>After a restore: a code of the old copy may have been confirmed since.</summary>
     public static Task Restored(Tx t) => t.Do("delete from seats.code");

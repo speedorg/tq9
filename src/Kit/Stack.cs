@@ -123,6 +123,7 @@ public sealed class Stack
     public string[] Roots => roots ??= [.. new[] { 1, 2 }.Select(n => { using var e = Root(n); return Paper.Text(e.ExportSubjectPublicKeyInfo()); })];
     void MakeRoots() { Directory.CreateDirectory(RootFolder); foreach (var n in new[] { 1, 2 }) using (var e = ECDsa.Create(ECCurve.NamedCurves.nistP256)) System.IO.File.WriteAllText(Path.Combine(RootFolder, $"root{n}.pem"), Pem(e)); }
     string ListFile => Path.Combine(Keys, Signers.File);
+    public string KeysNow => System.IO.File.ReadAllText(ListFile);
     /// <summary>The keys as our own list says it now.</summary>
     public KeyBook Book { get { var b = new KeyBook(World, Roots, KeysMemory.None); if (System.IO.File.Exists(ListFile)) _ = b.Take(System.IO.File.ReadAllText(ListFile)); return b; } }
     public OrdersBody Read(NewsAnswer a) { var b = Book; _ = b.Take(a.Keys); return b.Open(a.Orders, Kinds.Orders, Json.Default.OrdersBody, Audience(a.Orders), out var why) ?? throw new InvalidOperationException("news: " + why); }

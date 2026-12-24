@@ -88,8 +88,8 @@ public static class Requests
         app.MapPost("/v1/seat/pass", async (HttpContext h) =>
         {
             var me = await Token(h); var ask = await Body<SeatPassAsk>(h);
-            // his number there may be new: nobody plays under one that a restore could forget
-            var sign = await Safely(h, async t => { await h.Of<Accounts>().Hold(t, me); return await h.Of<Codes>().Fetch(t, me, ask); }); return Say(sign());
+            var (sign, entry) = await Act(h, async t => { await h.Of<Accounts>().Hold(t, me); return await h.Of<Codes>().Fetch(t, me, ask); }); if (sign == null) return Say(new SeatPassAnswer(null));
+            return await h.Of<Gate>().Push(entry) ? Say(sign()) : throw new Refuse(Refusals.JournalAway, 503) { RetryAfter = 5 };
         }).WithMetadata(new May(Who.Player, "/v1/seat/pass"));
 
         // no account needed: the number is his key, nobody can guess it, and he may have no account any more (DEL-9)

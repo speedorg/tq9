@@ -134,7 +134,7 @@ public sealed partial class Trips(Accounts accounts, Places places, Passes passe
         // whoever is gone since cannot be named any more; the others still are
         if (turned.Length < unwelcome.Length && people.Count == c.Size) throw new Refuse(Refusals.BadRequest);
         if (turned.Length == 0) turned = await Barred(t, [.. people.Select(p => p.Account)]);
-        var no = c.Asked + Silence < t.Now ? TripWhy.NoAnswer : await EndedAt(t) != null ? TripWhy.ServiceEnded
+        var no = await EndedAt(t) != null ? TripWhy.ServiceEnded : c.Asked + Silence < t.Now ? TripWhy.NoAnswer
             : turned.Length > 0 ? TripWhy.NotWelcome
             : !a.Room ? TripWhy.OfTheTarget.Contains(a.Why) ? a.Why : TripWhy.NotAllowed
             : people.Count < c.Size || people.Any(p => !rows.ContainsKey(p.Account)) ? TripWhy.GoneSince

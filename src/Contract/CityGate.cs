@@ -4,11 +4,11 @@ using System.Security.Cryptography;
 namespace Online.Contract
 {
     /// <summary>The highest seat pass somebody came in with, and until when it was good: when that is over no lower one can count either.</summary>
-    /// <param name="Kid">The key it was signed with. Is that one withdrawn, anybody may have written the number, and it counts no more.</param>
-    public sealed record SeatUsed(long Number, long Until, string Kid);
+    public sealed record SeatUsed(long Number, long Until);
     /// <summary>What a city keeps on its disk about us, so that it can go on alone after a restart.</summary>
     /// <param name="Floor">The latest time it ever knew, moved on by what the program ran.</param>
     /// <param name="Locked">Who asked to be deleted and can still take it back, with the number of the deletion.</param>
+    /// <param name="Seats">For each person and key of ours, as "person key": is a key withdrawn, anybody may have written its numbers, and they count no more; those of the other keys do.</param>
     /// <param name="By">The names of our keys that signed what stands here.</param>
     public sealed record GateMemory(string World, string Community, string After, long Life, DateTimeOffset Floor, KeysMemory Keys,
         Dictionary<string, DateTimeOffset?> Banned, List<string> Gone, string[]? By = null, Dictionary<string, long>? Locked = null, Dictionary<string, SeatUsed>? Seats = null);
@@ -183,10 +183,11 @@ namespace Online.Contract
             if (!known || b.Pc != pc || player == null || sig == null || !player.VerifyData(Paper.Proof(m.Community, challenge, openKey), sig, HashAlgorithmName.SHA256)) return Refusals.PassNotHolder;
             // made before we were put back: we may not know his number any more, and no ban would reach him
             if (b.Life != life || b.Number >> 32 < m.Life) return Refusals.SeatPassOver;
-            if (seats.TryGetValue(b.Who, out var used) && !keys.Withdrawn(used.Kid) && (b.Number < used.Number || b.Number == used.Number && !stands)) return Refusals.SeatPassOver;
+            var used = seats.Where(s => s.Key.StartsWith(b.Who + " ", StringComparison.Ordinal) && !keys.Withdrawn(s.Key.Substring(b.Who.Length + 1))).Select(s => s.Value.Number).DefaultIfEmpty().Max();
+            if (b.Number < used || b.Number == used && !stands) return Refusals.SeatPassOver;
             if (NotHere(b.Who, now) is { } no) return no;
             foreach (var old in seats.Where(s => s.Value.Until + 86_400 < now.ToUnixTimeSeconds()).Select(s => s.Key).ToList()) seats.Remove(old);
-            seats[b.Who] = new SeatUsed(b.Number, b.Until, Signed.KeyName(pass)); person = b.Who; return null;
+            seats[b.Who + " " + Signed.KeyName(pass)] = new SeatUsed(b.Number, b.Until); person = b.Who; return null;
         }
     }
 }

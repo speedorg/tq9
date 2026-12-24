@@ -92,8 +92,9 @@ public sealed class SeatsAlone
         s.KillAll(); await s.Restore(); var (code, said) = await s.Open(); Assert.True(code == 0, said); foreach (var x in await s.StartAll()) Assert.StartsWith("READY", x);
         Say.Yes(await c.TryEnter(ana)); Say.Yes(await c.TryEnter(cem)); await city.Listen(); Assert.Equal(Refusals.SeatPassOver, unused.Sit(city, kept.Pass!));
         Say.Is(Refusals.NoSuchCode, await c.Confirm(await c.Enter("eve-" + Guid.NewGuid().ToString("N")[..10]), shown.Code)); var next = new Sofa(c, ana); var after = await Get(next); Assert.Equal(before.Person, after.Person); Assert.Null(next.Sit(city, after.Pass!));
-        // somebody had our key and wrote a huge number; the key is withdrawn, and so is its number
-        var body = JsonNode.Parse(Paper.Bytes(after.Pass!.Split('.')[1])!)!.AsObject(); body["num"] = long.MaxValue - 1; Assert.Null(next.Sit(city, s.SignWith("seatpass-s1.pem", Kinds.Seat, "s1", Encoding.UTF8.GetBytes(body.ToJsonString())))); s.NewKey(Kinds.Seat, "s2"); s.WithdrawKey("s1"); await Task.Delay(12_000);
+        // somebody had our newest key and wrote a huge number; the key is withdrawn, and its number with it, but not the numbers of the other key
+        s.NewKey(Kinds.Seat, "s2"); await Later.Until(async () => { await city.Listen(); return city.Gate.Memory().Keys.Text == s.KeysNow; }, 20); var body = JsonNode.Parse(Paper.Bytes(after.Pass!.Split('.')[1])!)!.AsObject(); body["num"] = long.MaxValue - 1; Assert.Null(next.Sit(city, s.SignWith("seatpass-s2.pem", Kinds.Seat, "s2", Encoding.UTF8.GetBytes(body.ToJsonString()))));
+        s.WithdrawKey("s2"); await Later.Until(async () => { await city.Listen(); return city.Gate.Memory().Keys.Text == s.KeysNow; }, 20); Assert.Equal(Refusals.SeatPassOver, next.Sit(city, after.Pass!)); await Task.Delay(6000);
         var fresh = new Sofa(c, ana); var real = await Get(fresh); city.Restart(); Assert.Null(fresh.Sit(city, real.Pass!));
     }
 }

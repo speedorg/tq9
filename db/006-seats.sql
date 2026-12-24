@@ -1,9 +1,9 @@
 -- A second player at one PC, with a code and without a login there (SEAT)
 create schema seats;
--- a code on a screen, for some minutes. id: the secret with which the PC fetches the pass. who, num, made: since somebody has confirmed. May be lost: then a new code is shown
+-- a code on a screen, for some minutes. id: the secret with which the PC fetches the pass. who, num, made: since somebody has confirmed; entry: the line in the journal that gives him his number there, if he had none. May be lost: then a new code is shown
 create unlogged table seats.code (
     id uuid primary key, code text not null unique, by uuid not null, community uuid not null, player_key text not null, pc text not null, life text not null, until timestamptz not null,
-    who uuid, num bigint, made timestamptz, check ((who is null) = (num is null) and (who is null) = (made is null))
+    who uuid, num bigint, made timestamptz, entry uuid, check ((who is null) = (num is null) and (who is null) = (made is null))
 );
 create index code_by on seats.code (by);
 create index code_who on seats.code (who);

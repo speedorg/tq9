@@ -101,7 +101,7 @@ public sealed partial class Trips
         // one after the other, each with its communities held
         if (await t.One<Call1>(Calls + " where state = 'open' and asked < @old order by asked limit 1", new { old = t.Now - Silence }) is not { } c) return true;
         await accounts.Share(t, (await Of(t, c.By, c.Id)).Select(p => p.Account)); await Lock(t, [c.By, c.Target]);
-        if (await Find(t, c.By, c.Id) is { State: "open" } still) await Decide(t, still, TripWhy.NoAnswer); return false;
+        if (await Find(t, c.By, c.Id) is { State: "open" } still) await Decide(t, still, await EndedAt(t) != null ? TripWhy.ServiceEnded : TripWhy.NoAnswer); return false;
     }
     /// <summary>After a lost journal a person has looked and says that trips may go on.</summary>
     public static async Task<Yes> Reopen(Tx t)
