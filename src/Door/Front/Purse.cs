@@ -19,14 +19,14 @@ public sealed class TillLine : IDisposable
         if (all.Length > 0) http.DefaultRequestHeaders.TryAddWithoutValidation("Authorization", "Door " + Convert.ToHexString(KeyFile.Read(keys.Folder, "till.key")[0]));
     }
     public bool There => all.Length > 0;
-    public async Task<(int Status, string Text, string? RetryAfter)> Ask(string path, string body, Guid account, string buyer, double seconds = 20)
+    public async Task<(int Status, string Text, string? RetryAfter)> Ask(string path, string body, Guid account, string buyer, double seconds = 15)
     {
-        using var end = new CancellationTokenSource(TimeSpan.FromSeconds(seconds));
         if (!There) throw new Refuse(Refusals.SalesShut, 503) { RetryAfter = 3600 };
         var first = Interlocked.Increment(ref turn) & int.MaxValue;
         for (var i = 0; i < all.Length; i++)
             try
             {
+                using var end = new CancellationTokenSource(TimeSpan.FromSeconds(seconds));        // each copy its own: one that hangs does not use up the time of the other
                 using var q = new HttpRequestMessage(HttpMethod.Post, new Uri(all[(first + i) % all.Length], path)) { Content = new StringContent(body, null, "application/json") };
                 q.Headers.Add(Heads.Account, account.ToString()); if (buyer != "") q.Headers.Add(Heads.Buyer, Uri.EscapeDataString(buyer));
                 using var a = await http.SendAsync(q, end.Token); var text = await a.Content.ReadAsStringAsync();
@@ -40,7 +40,7 @@ public sealed class TillLine : IDisposable
     public async Task<bool> Owes(Guid account)
     {
         if (!There) return false;
-        var (status, text, _) = await Ask("/v1/purse", "{}", account, "", 6);         // his account is held meanwhile
+        var (status, text, _) = await Ask("/v1/purse", "{}", account, "", 5);
         return status == 200 && JsonSerializer.Deserialize(text, typeof(PurseAnswer), Json.Default) is PurseAnswer p ? p.Coins > 0 || p.Frozen > 0 || p.Orders.Any(o => o.State == "asked") : throw new Refuse(Refusals.TryAgain, 503) { RetryAfter = 2 };
     }
     public void Dispose() => http.Dispose();
@@ -55,8 +55,10 @@ static class Purse
             {
                 var me = await who(h); using var r = new StreamReader(h.Request.Body); var body = await r.ReadToEndAsync(h.RequestAborted);
                 // the journal first: whoever pays keeps his number, also if a restore forgets his account
-                var buyer = buys ? await Safely(h, async t => { await h.Of<Accounts>().Hold(t, me); return await h.Of<Accounts>().Buyer(t, me.Account); }) : await Act(h, async t => { await h.Of<Accounts>().Hold(t, me); return ""; });
+                var (buyer, order) = buys ? await Safely(h, async t => { await h.Of<Accounts>().Hold(t, me); return (await h.Of<Accounts>().Buyer(t, me.Account), await h.Of<Accounts>().Orders(t, me.Account)); })
+                    : await Act(h, async t => { await h.Of<Accounts>().Hold(t, me); return ("", Guid.Empty); });
                 var (status, text, after) = await h.Of<TillLine>().Ask(path, body, me.Account, buyer);
+                if (buys) await Act(h, async t => { await h.Of<Accounts>().Ordered(t, order); return 0; });
                 if (after != null) h.Response.Headers.RetryAfter = after;
                 return Results.Text(text, "application/json", null, status);
             }).WithMetadata(new May(Who.Player, path));

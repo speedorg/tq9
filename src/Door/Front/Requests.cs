@@ -79,12 +79,22 @@ public static class Requests
         {
             var me = await Token(h); using var r = new StreamReader(h.Request.Body); var text = await r.ReadToEndAsync(h.RequestAborted);
             DeleteAsk ask; try { ask = text == "" ? new() : JsonSerializer.Deserialize(text, Json.Default.DeleteAsk) ?? new(); } catch (JsonException) { throw new Refuse(Refusals.BadRequest); }
+            // gone already: yes again (DEL-4). But whoever paid and was forgotten by a restore logs in first: he gets his account back, and only then can delete it
+            var asked = await Act<DateTimeOffset?>(h, async t =>
+            {
+                if (await h.Of<Accounts>().Take(t, me.Account) != null) { await h.Of<Accounts>().Hold(t, me); return await h.Of<Accounts>().Clock(t); }
+                return await h.Of<Accounts>().Bought(t, me.Account) ? throw new Refuse(Refusals.SessionOver, 401) : null;
+            });
+            if (asked is not { } then) return Say(new Yes());
+            // his coins would be lost with him: he has to say that he knows (DEL-6). The till is asked while we hold nothing; an order that began meanwhile stops the deletion
+            var owes = await h.Of<TillLine>().Owes(me.Account);
+            if (owes && !ask.EvenCoins) throw new Refuse(Refusals.HasCoins, 409);
             return Say(await Safely(h, async t =>
             {
-                var here = await h.Of<Accounts>().Take(t, me.Account) != null; if (here) await h.Of<Accounts>().Hold(t, me, alone: true); else if (!await h.Of<Accounts>().Bought(t, me.Account)) return new Yes();
-                // his coins would be lost with him: he has to say that he knows (DEL-6). Asked while his account is held, so that he begins no order meanwhile
-                if (!ask.EvenCoins && await h.Of<TillLine>().Owes(me.Account)) throw new Refuse(Refusals.HasCoins, 409);
-                if (here) await h.Of<Forgetting>().Forget(t, me.Account); else await h.Of<Forgetting>().Rest(t, me.Account); return new Yes();
+                if (await h.Of<Accounts>().Take(t, me.Account) == null) return new Yes();
+                await h.Of<Accounts>().Hold(t, me, alone: true);
+                if (await h.Of<Accounts>().Buying(t, me.Account, then)) throw new Refuse(Refusals.TryAgain, 503) { RetryAfter = 5 };
+                await h.Of<Forgetting>().Forget(t, me.Account); return new Yes();
             }));
         }).WithMetadata(new May(Who.Player, "/v1/me/delete"));
 

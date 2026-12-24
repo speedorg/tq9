@@ -18,7 +18,7 @@ public sealed class Opening(Work work, JournalFile file, Settings set, IReplay o
     public async Task<string> Open(bool journalIsLost)
     {
         var b = set.Books;
-        if (journalIsLost) try { file.Create(); } catch (IOException) { }                  // one that is there is never touched; this also makes a folder that went with its disk
+        if (journalIsLost) try { file.Create(); } catch (IOException) when (file.There) { }         // one that is there is never touched; this also makes a folder that went with its disk
         if (!file.There) { return $"journal-gone: say --journal-is-lost if you know that {own.Acts} since the copy are lost"; }
         var lines = file.Read().Lines;
         var acts = lines.Where(l => l.Act != null).Select(l => l.Act!).DistinctBy(a => a.Id).OrderBy(a => a.No).ToList();
