@@ -44,9 +44,9 @@ static class Requests
         if (!Guid.TryParse(h.Request.Headers[Heads.Account], out var who)) throw new Refuse(Refusals.BadRequest);
         return Say(await act(h, who, typeof(TAsk) == typeof(Yes) ? (TAsk)(object)new Yes() : await Body<TAsk>(h)));
     });
-    static void Staff<TAsk, TAnswer>(this WebApplication app, string path, Func<HttpContext, Tx, TAsk, Task<TAnswer>> act) => app.MapPost(path, async (HttpContext h) =>
+    static void Staff<TAsk, TAnswer>(this WebApplication app, string path, Func<HttpContext, Tx, TAsk, Task<TAnswer>> act, Func<HttpContext, TAsk, Task>? first = null) => app.MapPost(path, async (HttpContext h) =>
     {
-        Inside(h, h.Of<TillSettings>().StaffPort, "Staff", h.Of<TillKeys>().Staff); var ask = await Body<TAsk>(h); return Say(await Safely(h, t => act(h, t, ask)));
+        Inside(h, h.Of<TillSettings>().StaffPort, "Staff", h.Of<TillKeys>().Staff); var ask = await Body<TAsk>(h); if (first != null) await first(h, ask); return Say(await Safely(h, t => act(h, t, ask)));
     });
     static Guid Id(string? s) => Guid.TryParse(s, out var g) ? g : throw new Refuse(Refusals.BadRequest);
     static long Order(string? s) => long.TryParse(s, out var n) && n > 0 ? n : throw new Refuse(Refusals.NoSuchOrder, 404);
@@ -89,7 +89,8 @@ static class Requests
 
         app.Staff<GiftAsk, OrderAnswer>("/staff/till/gift", async (h, t, a) => new(await h.Of<Books>().Gift(t, Id(a.Account), Id(a.Request), a.Coins, Short(a.By), Short(a.Reason, 200), h.Of<Gate>().Life), "given"));
         app.Staff<StaffOrderAsk, Yes>("/staff/till/give-back", async (h, t, a) => { await h.Of<Books>().Wish(t, Order(a.Order), null, Short(a.By), Id(a.Request)); return new(); });
-        app.Staff<ReleaseAsk, Yes>("/staff/till/release", async (h, t, a) => { await h.Of<Books>().Release(t, Order(a.Order), a.Back, Short(a.By), Id(a.Request)); return new(); });
+        // what he saw may be old: the shop is asked first, then the sums are compared
+        app.Staff<ReleaseAsk, Yes>("/staff/till/release", first: async (h, a) => { try { await h.Of<Counter>().Look(Order(a.Order)); } catch (ShopAway) { throw Away; } }, act: async (h, t, a) => { await h.Of<Books>().Release(t, Order(a.Order), a.Back, Short(a.By), Id(a.Request)); return new(); });
         app.Staff<LetAsk, Yes>("/staff/till/let", async (h, t, a) => { await Books.Let(t, Short(a.By), Id(a.Request)); return new(); });
         app.Staff<SalesAsk, Yes>("/staff/till/sales", async (h, t, a) => { await Books.Sales(t, a.Open, Short(a.By), Id(a.Request)); return new(); });
         app.Staff<Yes, TillAnswer>("/staff/till", (h, t, _) => Books.State(t));
@@ -107,19 +108,20 @@ public sealed class Counter(Work work, Gate gate, IShop shop, Books books, TillS
     /// <summary>TILL-7: carries out a wish. The call goes out only when the wish is in the journal; silence means the same call again, later.</summary>
     public async Task Settle(long id)
     {
-        if (!await In(t => t.One<bool>("select exists (select from till.lot where id = @id and hold = 'wish')", new { id })) || !await gate.Push()) { await Look(id); return; }
-        // the bank may have been faster: money that went back already is not asked for a second time
-        if (await shop.Ask(id) is { State: not ("charged" or "part") } gone) { await Hear(gone); return; }
+        if (await In(t => t.One<long?>("select o.cents from till.lot l join till.orders o on o.id = l.id where l.id = @id and l.hold = 'wish'", new { id })) is not { } cents || !await gate.Push()) { await Look(id); return; }
+        // the bank may have been faster: money that went back already is not asked for a second time. And never another sum than ours
+        var now = await shop.Ask(id); if (now.State is not ("charged" or "part") || now.Cents != cents) { await Hear(now); return; }
         var taken = await shop.PayBack(id); var said = await shop.Ask(id);
         await Hear(said);
         if (!taken && said.State is ("charged" or "part")) await In(async t => { await books.Deny(t, id); return 0; });
     }
 
     /// <summary>What is due: orders without an answer and wishes. Taking one moves its next time on, so two copies never do the same, and one that dies loses nothing.</summary>
+    public const int AtOnce = 5;
     public Task<List<long>> Due(CancellationToken stop) => In(t => t.Many<long>("""
         update till.orders set asks = asks + 1, ask_at = @Now + make_interval(secs => least(3600, greatest(@one, 2 ^ least(asks, 12))))
-        where id in (select id from till.orders where ask_at <= @Now order by ask_at limit 20 for update skip locked) returning id
-        """, new { t.Now, one = set.ShopSeconds * 4 }), stop);          // not again before three silent calls and a bit are over
+        where id in (select id from till.orders where ask_at <= @Now order by ask_at limit @AtOnce for update skip locked) returning id
+        """, new { t.Now, AtOnce, one = set.ShopSeconds * 4 }), stop);          // no more than are worked on at once, and not again before three silent calls and a bit are over
 
     /// <summary>One line nobody can book must not hide the lines after it. A database that is away is no such line: then the whole report is read again.</summary>
     async Task HearOne(ShopOrder o)
@@ -141,17 +143,18 @@ public sealed class Counter(Work work, Gate gate, IShop shop, Books books, TillS
             if (got.Length < most) break;
             if (got[^1].At > since) { since = got[^1].At; most = page; } else most = checked(most * 2);      // a whole page of one moment
         }
-        await In(t => t.Do("update till.sales set report_to = greatest(report_to, least(@seen, @Now))", new { seen, t.Now }), stop);
+        await In(t => t.Do("update till.sales set heard = @Now, report_to = greatest(report_to, least(@seen, @Now))", new { seen, t.Now }), stop);
     }
 
-    /// <summary>TILL-9: the sales are a permission that ends by itself after 36 hours; only books that add up renew it.</summary>
+    /// <summary>TILL-9: the sales are a permission that ends by itself after 36 hours; only books that add up renew it. Two copies may check at once: only the first word counts, so a clean look from before never covers a mistake found since.</summary>
     public Task<string?> Check(CancellationToken stop) => In(async t =>
     {
-        await t.Do("set local statement_timeout = '60s'"); var wrong = await Books.Check(t);
+        await t.Do("set local statement_timeout = '60s'"); var was = await t.One<DateTimeOffset?>("select checked from till.sales"); var wrong = await Books.Check(t);
         await t.Do("""
             update till.sales set checked = @Now, until = case when @wrong::text is null and why is distinct from 'staff' then @until else null end,
               why = case when why = 'staff' then why when @wrong::text is null then null else 'books: ' || @wrong end
-            """, new { t.Now, wrong, until = t.Now.AddHours(36) });
+            where checked is not distinct from @was
+            """, new { t.Now, wrong, was, until = t.Now.AddHours(36) });
         return wrong;
     }, stop);
 }
@@ -177,17 +180,17 @@ sealed class Rounds(Counter counter, Work work, Gate gate, TillSettings set, ILo
         for (; ; )
         {
             var due = await counter.Due(stop);
-            await Parallel.ForEachAsync(due, new ParallelOptions { MaxDegreeOfParallelism = 5, CancellationToken = stop }, async (id, _) =>
+            await Parallel.ForEachAsync(due, new ParallelOptions { MaxDegreeOfParallelism = Counter.AtOnce, CancellationToken = stop }, async (id, _) =>
             {
                 try { await counter.Settle(id); } catch (Exception e) when (e is ShopAway or NpgsqlException or TimeoutException) { log.LogInformation("order {Id}: {Why}", id, e.Message); }
             });
-            if (due.Count < 20) return;
+            if (due.Count < Counter.AtOnce) return;
         }
     }
     Task Report(CancellationToken stop) => counter.Report(reports++ % 60 == 0 ? TimeSpan.FromDays(7) : TimeSpan.FromHours(1), stop);
     async Task Check(CancellationToken stop)
     {
-        if (!await work.In(t => t.One<bool>("select checked is null or checked < @before from till.sales", new { before = t.Now.AddSeconds(-set.CheckSeconds) }), stop: stop)) return;
+        if (!await work.In(t => t.One<bool>("select heard is not null and (checked is null or checked < @before) from till.sales", new { before = t.Now.AddSeconds(-set.CheckSeconds) }), stop: stop)) return;
         if (await counter.Check(stop) is { } wrong) log.LogError("SALES SHUT, the books do not add up: {Wrong}", wrong);
     }
 }

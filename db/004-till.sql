@@ -45,8 +45,8 @@ create table till.spending (
 create table till.part (spending uuid not null references till.spending, lot bigint not null references till.lot, coins bigint not null check (coins > 0), primary key (spending, lot));
 create index part_lot on till.part (lot);
 
--- one row: are the sales open, and until when (TILL-10); how far the report of the shop was read; how many paybacks staff let through
-create table till.sales (one bool primary key default true check (one), until timestamptz, why text, checked timestamptz, report_to timestamptz, let_until timestamptz);
+-- one row: are the sales open, and until when (TILL-10); how far the report of the shop was read, and when it was last read to the end (heard; nothing is sold before the first time); how many paybacks staff let through
+create table till.sales (one bool primary key default true check (one), until timestamptz, why text, checked timestamptz, report_to timestamptz, heard timestamptz, let_until timestamptz);
 insert into till.sales (until) values (null);
 -- what the shop told us that fits nothing of ours; for staff
 create table till.strange (order_no text not null, said text not null, at timestamptz not null, primary key (order_no, said));

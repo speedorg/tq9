@@ -31,7 +31,12 @@ public sealed class Tx(NpgsqlConnection c, NpgsqlTransaction t, DateTimeOffset n
 
     public Task<int> Do(string sql, object? with = null) => c.ExecuteAsync(sql, with, t);
     /// <param name="seconds">For a long question: how long the answer may take.</param>
-    public Task<T?> One<T>(string sql, object? with = null, int? seconds = null) => c.QuerySingleOrDefaultAsync<T>(sql, with, t, seconds);
+    public async Task<T?> One<T>(string sql, object? with = null, int? seconds = null)
+    {
+        if (typeof(T) != typeof(DateTimeOffset?)) return await c.QuerySingleOrDefaultAsync<T>(sql, with, t, seconds);
+        // Dapper hands a single empty time to Utc.Parse, which cannot say "none"
+        return await c.ExecuteScalarAsync<object>(sql, with, t, seconds) is DateTime d ? (T)(object)new DateTimeOffset(DateTime.SpecifyKind(d, DateTimeKind.Utc)) : default;
+    }
     public async Task<List<T>> Many<T>(string sql, object? with = null) => (await c.QueryAsync<T>(sql, with, t)).AsList();
 
     /// <summary>Must be called while the row of the person or community is held: so the numbers have the order of the acts (SHELL-14).</summary>

@@ -73,7 +73,7 @@ public sealed class Books(TillSettings set)
     public async Task Hear(Tx t, ShopOrder said)
     {
         if (!long.TryParse(said.Order, out var id) || await Held(t, id) is not { } o) { await Strange(t, said.Order, $"{said.State} {said.Cents}: an order we do not know"); return; }
-        if (said.State is not ("none" or "begun" or "failed") && said.Cents != o.Cents) { await Strange(t, said.Order, $"{said.State} {said.Cents} cents instead of {o.Cents}"); await t.Do("update till.orders set ask_at = null, state = case when state = 'asked' then 'failed' else state end where id = @id", new { id }); return; }      // not his coins, and no order that blocks his limit for ever
+        if (said.State is not ("none" or "begun" or "failed") && said.Cents != o.Cents) { await Strange(t, said.Order, $"{said.State} {said.Cents} cents instead of {o.Cents}"); await t.Do("update till.orders set state = 'failed' where id = @id and state = 'asked'", new { id }); await Quiet(t, id); return; }      // not his coins, and no order that blocks his limit for ever
         switch (said.State)
         {
             case "none" when o.State == "asked" && o.Made < t.Now.AddHours(-1):
@@ -156,7 +156,7 @@ public sealed class Books(TillSettings set)
         if (l.Hold != null && by == null) throw new Refuse(Refusals.Frozen, 409);
         if (by == null && (l.Denied || o.Made < t.Now.AddDays(-set.WishDays))) throw new Refuse(Refusals.TooLate, 409);
         var e = new HoldEntry(id.ToString(), "wish", null, o.PartCents, by); await t.Journal("hold", e, request); await SetHold(t, e);
-        await t.Do("update till.orders set ask_at = @Now, asks = 0 where id = @id", new { id, t.Now });
+        await t.Do("update till.orders set ask_at = @at, asks = 0 where id = @id", new { id, at = by == null ? t.Now.AddSeconds(set.ShopSeconds * 4) : t.Now });       // his own request calls the shop at once; the queue only if that dies
     }
     static async Task SetHold(Tx t, HoldEntry e)
     {
@@ -321,7 +321,7 @@ public sealed class Replay : IReplay
     public async Task<string> Done(Tx t)
     {
         var n = await t.Do("update till.orders o set ask_at = @Now, asks = 0 where state = 'asked' or exists (select from till.lot l where l.id = o.id and (l.hold = 'wish' or l.hold_why = 'many-backs'))", new { t.Now });
-        await t.Do("update till.sales set until = null, checked = null, let_until = null, why = case when why = 'staff' then why else 'restored' end");
+        await t.Do("update till.sales set until = null, checked = null, heard = null, let_until = null, why = case when why = 'staff' then why else 'restored' end");
         return $"{n} orders to ask the shop about";
     }
 }
