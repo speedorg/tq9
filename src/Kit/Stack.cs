@@ -1,0 +1,211 @@
+using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Text.Json;
+using Npgsql;
+using Online.Shell;
+
+namespace Online.Kit;
+
+/// <summary>One whole backend on this machine: its database, keys, journal, traces and two copies of the program.</summary>
+public sealed class Stack
+{
+    public static readonly string[] Copies = ["a", "b"];
+    /// <summary>A process number alone is not enough: after a restart of the PC it belongs to somebody else.</summary>
+    sealed record Child(int Id, DateTime Born);
+    sealed record Saved(int[] Ports, Dictionary<string, string> More, Dictionary<string, Child> Pids, double Ahead);
+
+    public string Name { get; }
+    public string Folder => Path.Combine(Pg.Run, Name);
+    public string Keys => Path.Combine(Folder, "keys");
+    string Made => Path.Combine(Folder, "db-steps.txt");
+    /// <summary>Made with other steps in db/ than today: such a test place cannot run any more.</summary>
+    public bool Old => !System.IO.File.Exists(Made) || System.IO.File.ReadAllText(Made) != Pg.Steps;
+    public string Journal => Path.Combine(Folder, "journal");
+    public string Traces => Path.Combine(Folder, "traces");
+    public string Database => "online_" + Name.Replace('-', '_');
+    public string World { get; }
+    /// <summary>a, b, staff port of a, staff port of b.</summary>
+    public int[] Ports { get; private init; } = [];
+    /// <summary>Further settings of the program (without "Online__").</summary>
+    public Dictionary<string, string> More { get; private init; } = [];
+    Dictionary<string, Child> pids = [];
+    public JournalFile File => new(Journal);
+    /// <summary>How far the clocks of the copies were moved; a copy that starts anew is told again.</summary>
+    public TimeSpan Ahead { get => ahead; set { ahead = value; lock (pids) if (System.IO.File.Exists(Settings(Name))) Save(); } }
+    TimeSpan ahead;
+    public DateTimeOffset Now => DateTimeOffset.UtcNow + Ahead;
+
+    Stack(string name) { Name = name; World = "test-" + name; }
+
+    static string Settings(string name) => Path.Combine(Pg.Run, name, "stack.json");
+    public static Stack? Find(string name)
+    {
+        if (!System.IO.File.Exists(Settings(name))) return null;
+        var s = JsonSerializer.Deserialize<Saved>(System.IO.File.ReadAllText(Settings(name)))!;
+        return new(name) { Ports = s.Ports, More = s.More, pids = s.Pids, ahead = TimeSpan.FromSeconds(s.Ahead) };
+    }
+    /// <summary>What is left of a place whose settings are gone or were never written; only to be removed.</summary>
+    public static Stack? Rest(string name) => Find(name) ?? (Directory.Exists(Path.Combine(Pg.Run, name)) ? new(name) : null);
+    void Save() => System.IO.File.WriteAllText(Settings(Name), JsonSerializer.Serialize(new Saved(Ports, More, pids, ahead.TotalSeconds)));
+
+    /// <summary>Made by hand, once: database, keys, first pass key, journal; then the gate is opened.</summary>
+    public static async Task<Stack> Make(string name, int port = 0, Dictionary<string, string>? more = null)
+    {
+        if (Find(name) != null) throw new InvalidOperationException(name + " is there already");
+        if (new Stack(name).File.There) throw new InvalidOperationException(name + " has a journal but no settings: vo reset throws all of it away");
+        var s = new Stack(name) { Ports = port == 0 ? Free(4) : [port, port + 1, port + 2, port + 3], More = more ?? [] };
+        Directory.CreateDirectory(s.Keys); Directory.CreateDirectory(s.Traces);
+        await Pg.Drop(s.Database); await Pg.Create(s.Database);        // what a broken first try left behind
+        foreach (var k in KeyFolder.Names) System.IO.File.WriteAllText(Path.Combine(s.Keys, k), Convert.ToHexString(RandomNumberGenerator.GetBytes(32)));
+        using (var e = ECDsa.Create(ECCurve.NamedCurves.nistP256)) System.IO.File.WriteAllText(Path.Combine(s.Keys, "token.pem"), e.ExportPkcs8PrivateKeyPem());
+        System.IO.File.Delete(Path.Combine(s.Keys, "pass-k1.pem")); await s.NewPassKey("k1");
+        s.File.Create(); System.IO.File.WriteAllText(s.Made, Pg.Steps);
+        await s.Sql("update shell.gate set open = true, why = null");
+        s.Save(); return s;
+    }
+    static int[] Free(int n)
+    {
+        var all = Enumerable.Range(0, n).Select(_ => { var l = new TcpListener(IPAddress.Loopback, 0); l.Start(); return l; }).ToArray();
+        var ports = all.Select(l => ((IPEndPoint)l.LocalEndpoint).Port).ToArray(); foreach (var l in all) l.Stop(); return ports;
+    }
+    /// <summary>PASS-9: a further key; the running copies take it at their next round, without a restart.</summary>
+    public async Task NewPassKey(string kid)
+    {
+        if (!System.Text.RegularExpressions.Regex.IsMatch(kid, "^[a-z0-9]{1,20}$")) throw new ArgumentException("a key is called like k2");
+        using var e = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        try { using var f = new StreamWriter(new FileStream(Path.Combine(Keys, "pass-" + kid + ".pem"), FileMode.CreateNew)); f.Write(e.ExportPkcs8PrivateKeyPem()); }
+        catch (IOException) { throw new InvalidOperationException($"there is a key {kid} already"); }
+        await Sql($"insert into pass.key (kid, public, made) values ('{kid}', '\\x{Convert.ToHexString(e.ExportSubjectPublicKeyInfo())}', now())");
+    }
+
+    public async Task<string> AdminLine() => Pg.With(await Pg.Admin(), Database);
+    public async Task Sql(string sql, string? copy = null) => await Pg.Sql(Pg.With(await Pg.Admin(), copy == null ? Database : Database + "_" + copy), sql);
+    public async Task<T?> Ask<T>(string sql)
+    {
+        await using var c = new NpgsqlConnection(await AdminLine()); await c.OpenAsync(); await using var q = new NpgsqlCommand(sql, c);
+        return await q.ExecuteScalarAsync() is { } r and not DBNull ? (T)r : default;
+    }
+    public async Task<List<Dictionary<string, object?>>> Rows(string sql)
+    {
+        await using var c = new NpgsqlConnection(await AdminLine()); await c.OpenAsync(); await using var q = new NpgsqlCommand(sql, c); await using var r = await q.ExecuteReaderAsync();
+        var all = new List<Dictionary<string, object?>>();
+        while (await r.ReadAsync()) all.Add(Enumerable.Range(0, r.FieldCount).ToDictionary(r.GetName, i => r.IsDBNull(i) ? null : r.GetValue(i)));
+        return all;
+    }
+    /// <summary>Every table, for "look at every row".</summary>
+    public async Task<string[]> Tables() => (await Rows("select schemaname || '.' || quote_ident(tablename) as t from pg_tables where schemaname not in ('pg_catalog', 'information_schema') order by 1")).Select(r => (string)r["t"]!).ToArray();
+
+    // ---- the copies of the program
+    static string Dotnet => Path.GetFullPath(Path.Combine(Path.GetDirectoryName(typeof(object).Assembly.Location)!, "../../..", OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet"));
+    /// <summary>A copy of the program as it was built, so that building again does not meet a running one.</summary>
+    static readonly Lazy<string> Program = new(() =>
+    {
+        var from = AppContext.BaseDirectory; var sum = Convert.ToHexStringLower(SHA256.HashData(new[] { "Online.Door.dll", "Online.Contract.dll" }.SelectMany(f => System.IO.File.ReadAllBytes(Path.Combine(from, f))).ToArray()))[..12];
+        var all = Path.Combine(Pg.Run, "program"); var to = Path.Combine(all, sum); var dll = Path.Combine(to, "Online.Door.dll");
+        if (System.IO.File.Exists(dll)) return dll;
+        if (Directory.Exists(all)) foreach (var old in Directory.GetDirectories(all)) try { System.IO.File.Delete(Path.Combine(old, "Online.Door.dll")); Directory.Delete(old, true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }   // still running
+        var half = to + "." + Environment.ProcessId; Directory.CreateDirectory(half);
+        foreach (var f in Directory.GetFiles(from).Where(f => Path.GetExtension(f) is ".dll" or ".json")) System.IO.File.Copy(f, Path.Combine(half, Path.GetFileName(f)));
+        try { Directory.Move(half, to); } catch (IOException) when (System.IO.File.Exists(dll)) { Directory.Delete(half, true); }
+        return dll;
+    });
+    public string Log(string copy) => Path.Combine(Folder, $"log-{copy}.txt");
+    public string Address(string copy) => "http://127.0.0.1:" + Ports[Array.IndexOf(Copies, copy)];
+    public string StaffAddress(string copy) => "http://127.0.0.1:" + Ports[2 + Array.IndexOf(Copies, copy)];
+    public string StaffKey => System.IO.File.ReadAllText(Path.Combine(Keys, "staff.key"));
+
+    async Task<Process> Launch(string copy, string log, string[] args, bool owner = false)
+    {
+        var i = Array.IndexOf(Copies, copy); var a = await Pg.Admin();
+        // through the shell, so that its lines go to a file and it lives on when we end
+        var line = $"\"{Dotnet}\" \"{Program.Value}\" {string.Join(' ', args)} > \"{log}\" 2>&1";
+        var p = OperatingSystem.IsWindows() ? new ProcessStartInfo("cmd.exe", $"/d /s /c \"{line}\"") : new ProcessStartInfo("/bin/sh", ["-c", "exec " + line]);
+        // on Windows only "through the shell" gives the child none of our open pipes, so whoever waits for us is not kept waiting by it
+        p.UseShellExecute = OperatingSystem.IsWindows(); p.CreateNoWindow = true; p.WindowStyle = ProcessWindowStyle.Hidden; p.WorkingDirectory = Folder;
+        var set = new Dictionary<string, string>
+        {
+            ["World"] = World, ["Copy"] = copy, ["Keys"] = Keys, ["Journal"] = Journal, ["Traces"] = Traces, ["Port"] = Ports[i].ToString(), ["StaffPort"] = Ports[i + 2].ToString(),
+            ["Database"] = owner ? Pg.With(a, Database) : Pg.With(a, Database, "door", Pg.Password("door")), ["PerMinute"] = "1000000", ["Real"] = "false",
+        };
+        foreach (var (k, v) in More) set[k] = v;
+        if (!p.UseShellExecute) { foreach (var (k, v) in set) p.Environment["Online__" + k] = v; return Process.Start(p)!; }
+        lock (Copies)                                              // such a child takes our own environment
+        {
+            foreach (var (k, v) in set) Environment.SetEnvironmentVariable("Online__" + k, v);
+            try { return Process.Start(p)!; } finally { foreach (var k in set.Keys) Environment.SetEnvironmentVariable("Online__" + k, null); }
+        }
+    }
+    static string ReadShared(string f)
+    {
+        if (!System.IO.File.Exists(f)) return "";
+        using var s = new StreamReader(new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)); return s.ReadToEnd();
+    }
+    /// <summary>Starts one copy and returns what the program said: READY ... or REFUSED TO START ...</summary>
+    public async Task<string> Start(string copy)
+    {
+        // else we would read the READY of the last time; the last one may take a moment to let go of its file
+        for (var i = 0; ; i++) try { System.IO.File.Delete(Log(copy)); break; } catch (Exception e) when (e is IOException or UnauthorizedAccessException && i < 100) { await Task.Delay(50); }
+        using var p = await Launch(copy, Log(copy), []);
+        lock (pids) { pids[copy] = new(p.Id, p.StartTime.ToUniversalTime()); Save(); }
+        var until = Stopwatch.StartNew();
+        while (until.Elapsed.TotalSeconds < 60)
+        {
+            var over = p.HasExited; var said = ReadShared(Log(copy));
+            if (said.Split('\n').FirstOrDefault(l => l.StartsWith("READY") || l.StartsWith("REFUSED")) is { } l)
+            {
+                if (Ahead != default && l.StartsWith("READY"))
+                {
+                    using var h = new HttpClient(); using var q = new HttpRequestMessage(HttpMethod.Post, $"{StaffAddress(copy)}/staff/clock?seconds={(long)Ahead.TotalSeconds}"); q.Headers.TryAddWithoutValidation("Authorization", "Staff " + StaffKey);
+                    (await h.SendAsync(q)).Dispose();
+                }
+                return l.Trim();
+            }
+            if (over) return "ENDED: " + said.Trim();
+            await Task.Delay(50);
+        }
+        return "SILENT: " + ReadShared(Log(copy));
+    }
+    public async Task<string[]> StartAll() => await Task.WhenAll(Copies.Select(Start));
+    public async Task StartAgain() { KillAll(); foreach (var said in await StartAll()) if (!said.StartsWith("READY")) throw new InvalidOperationException(said); }
+    /// <summary>As when the power goes: no goodbye.</summary>
+    public void Kill(string copy)
+    {
+        Child? was; lock (pids) if (!pids.Remove(copy, out was)) return;
+        try { using var p = Process.GetProcessById(was.Id); if ((p.StartTime.ToUniversalTime() - was.Born).Duration() < TimeSpan.FromSeconds(2)) { p.Kill(true); p.WaitForExit(10_000); } } catch (Exception e) when (e is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { }
+        // the program may live a moment longer than its shell; its port says when it is gone
+        for (var i = 0; i < 200 && Taken(Ports[Array.IndexOf(Copies, copy)]); i++) Thread.Sleep(20);
+        lock (pids) Save();
+    }
+    static bool Taken(int port) { try { using var c = new TcpClient(); return c.ConnectAsync(IPAddress.Loopback, port).Wait(200); } catch (AggregateException) { return false; } }
+    public void KillAll() => Parallel.ForEach(Copies, Kill);
+
+    /// <summary>Opening after a restore (SHELL-5), with the program itself; no copy may run.</summary>
+    public async Task<(int Code, string Said)> Open(bool journalIsLost = false)
+    {
+        var log = Path.Combine(Folder, "log-open.txt");
+        using var p = await Launch("a", log, journalIsLost ? ["open", "--journal-is-lost"] : ["open"], owner: true);
+        await p.WaitForExitAsync(); return (p.ExitCode, ReadShared(log).Trim());
+    }
+    public async Task<string> StateOf() => await Ask<bool>("select open from shell.gate") ? "open" : "shut, " + await Ask<string>("select why from shell.gate");
+    /// <summary>The database lets nobody in and throws everybody out, as at a restart of it.</summary>
+    public async Task DatabaseAway(bool away)
+    {
+        var a = await Pg.Admin(); await Pg.Sql(a, $"alter database {Database} allow_connections {(away ? "false" : "true")}");
+        if (away) await Pg.Sql(a, $"select pg_terminate_backend(pid) from pg_stat_activity where datname = '{Database}'");
+    }
+    /// <summary>The place of the journal can be read but not written.</summary>
+    public void JournalAway(bool away) => new FileInfo(File.Path) { IsReadOnly = away }.Refresh();
+
+    public Task Backup(string name = "copy") => Pg.Copy(Database, Database + "_" + name);
+    /// <summary>Puts the copy in the place of the database, as a tired person would. The programs may even run.</summary>
+    public Task Restore(string name = "copy") => Pg.Copy(Database + "_" + name, Database);
+
+    public async Task Remove()
+    {
+        KillAll();
+        foreach (var d in await Pg.Names($"select datname from pg_database where datname = '{Database}' or datname like '{Database}\\_copy%'")) await Pg.Drop(d);
+        for (var i = 0; ; i++) try { Directory.Delete(Folder, true); return; } catch (Exception e) when (e is IOException or UnauthorizedAccessException && i < 50) { await Task.Delay(100); }
+    }
+}
