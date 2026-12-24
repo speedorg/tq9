@@ -164,9 +164,10 @@ public sealed class Rights(Shared s) : Backend(s)
             "/v1/challenge" or "/v1/me" or "/v1/logout" or "/v1/logout-all" => null,
             "/v1/me/delete" => new DeleteAsk(Guid.NewGuid().ToString()), "/v1/me/stay" => new StayAsk("7"), "/staff/stay" => new StaffStayAsk(victim, "7", "t"),
             "/v1/communities/register" => new RegisterAsk(Guid.NewGuid().ToString(), "City", key), "/v1/communities/new-key" => new NewKeyAsk(Guid.NewGuid().ToString(), city.Id), "/v1/communities/close" => new CommunityAsk(city.Id), "/v1/pass" => new PassAsk(city.Id, key),
+            "/v1/seat/code" => new SeatCodeAsk(city.Id, key, new('a', 32), new('b', 32)), "/v1/seat/look" or "/v1/seat/confirm" => new SeatAsk("AB-CD-23"), "/v1/seat/pass" => new SeatPassAsk(Guid.NewGuid().ToString()),
             "/v1/alive" => new AliveAsk(1, 1, 1, "1"), "/staff/ban" => new BanAsk(Guid.NewGuid().ToString(), victim, "other", null, "t", null), "/staff/unban" => new UnbanAsk(Guid.NewGuid().ToString(), victim, "t"), "/staff/delete" => new StaffAsk(victim, "t"),
             "/v1/purse" or "/v1/purse/wares" or "/v1/purse/buy" or "/v1/purse/finish" or "/v1/purse/spend" or "/v1/purse/give-back" => null,
-            "/v1/trips/leave" or "/v1/trips/reserve" or "/v1/trips/return" or "/v1/trips/work" or "/v1/trips/done" or "/v1/trips/permission" or "/v1/trips/know" or "/v1/trips/know-part" or "/v1/trips/home" or "/v1/trips/where" or "/staff/trips/open" => null,
+            "/v1/trips/leave" or "/v1/trips/reserve" or "/v1/trips/return" or "/v1/trips/work" or "/v1/trips/done" or "/v1/trips/permission" or "/v1/trips/know" or "/v1/trips/know-part" or "/v1/trips/home" or "/v1/trips/where" or "/staff/trips/open" or "/staff/end" => null,
             _ => throw new InvalidOperationException("Rights does not know " + path),
         };
         var list = (await C.Get<string[]>("/staff/requests")).Ok; Assert.True(list.Length > 20); var cells = 0;

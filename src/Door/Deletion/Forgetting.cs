@@ -5,6 +5,7 @@ using Online.Communities;
 using Online.Contract;
 using Online.Door;
 using Online.Pass;
+using Online.Seats;
 using Online.Shell;
 using Online.Travel;
 
@@ -18,7 +19,7 @@ public sealed record StayEntry(Guid Account, long Deletion, Known[] Known, strin
 public sealed record Known(Guid Community, Guid Person);
 
 /// <summary>The only place that knows every module. A new module adds one line here.</summary>
-public sealed class Forgetting(Accounts accounts, Places places, Passes passes, Cases cases, Trips trips, DoorSettings set)
+public sealed class Forgetting(Accounts accounts, Places places, Passes passes, Cases cases, Trips trips, Codes seats, DoorSettings set)
 {
     /// <summary>In whole numbers that every JSON reader keeps exact; it cannot be guessed, for whoever knows it gets our last word (DEL-9).</summary>
     static long Number(Tx t) => (BitConverter.ToInt64(t.Chance.Bytes(8)) & (1L << 53) - 1) | 1;
@@ -113,6 +114,7 @@ public sealed class Forgetting(Accounts accounts, Places places, Passes passes, 
         await trips.Forget(t, e.Account); await places.Disown(t, e.Account);
         await passes.Forget(t, e.Account);
         await cases.Forget(t, e.Account);
+        await seats.Forget(t, e.Account);
         await accounts.Forget(t, e.Account, e.Hashes, e.Keep);
     }
 }

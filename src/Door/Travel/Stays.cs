@@ -12,7 +12,7 @@ public sealed partial class Trips
     {
         var ids = Ids(a.Guests, MostGuests); if (a.Ran < 0 || a.HeardRan < 0 || a.Heard?.Length > 80) throw new Refuse(Refusals.BadRequest);
         var asked = a.Guests.Select(g => (Home: Id(g.Home), Person: Id(g.Person), Mover: g)).ToArray(); if (asked.Select(g => (g.Home, g.Person)).Distinct().Count() != asked.Length || asked.Any(g => g.Home == me)) throw new Refuse(Refusals.BadRequest);
-        var w = await Begin(t, me, a.Life); var (even, wait, stamp) = await Compare(t, a);
+        var w = await Begin(t, me, a.Life); await Goes(t); var (even, wait, stamp) = await Compare(t, a);
         var who = await passes.Who(t, me, ids); var rows = (await t.Many<Place1>(People + " where p.at = @me and p.at <> p.home order by p.home, p.account for update", new { me })).ToDictionary(p => (p.Home, p.Account));
         var (named, letGo, drop) = (new List<Mover>(), new List<Mover>(), new List<(Guid Home, Guid Account, Mover Mover)>());
         foreach (var g in asked)
@@ -101,7 +101,7 @@ public sealed partial class Trips
         // one after the other, each with its communities held
         if (await t.One<Call1>(Calls + " where state = 'open' and asked < @old order by asked limit 1", new { old = t.Now - Silence }) is not { } c) return true;
         await accounts.Share(t, (await Of(t, c.By, c.Id)).Select(p => p.Account)); await Lock(t, [c.By, c.Target]);
-        if (await Find(t, c.By, c.Id) is { State: "open" } still) await Decide(t, still, TripWhy.NoAnswer); return false;
+        if (await Find(t, c.By, c.Id) is { State: "open" } still) await Decide(t, still, await EndedAt(t) != null ? TripWhy.ServiceEnded : TripWhy.NoAnswer); return false;
     }
     /// <summary>After a lost journal a person has looked and says that trips may go on.</summary>
     public static async Task<Yes> Reopen(Tx t)

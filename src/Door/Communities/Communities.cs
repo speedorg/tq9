@@ -78,6 +78,7 @@ public sealed class Places(DoorSettings set, Signers signers)
     public Task<List<string>> LivingOf(Tx t, Guid account) => t.Many<string>("select id::text from communities.community where owner = @account and not closed", new { account });
     /// <summary>The open key of an open community; null = there is none.</summary>
     public Task<string?> KeyOf(Tx t, Guid id) => t.One<string?>("select open_key from communities.community where id = @id and not closed", new { id });
+    public Task<string?> NameOf(Tx t, Guid id) => t.One<string?>("select name from communities.community where id = @id and not closed", new { id });
     public Task<bool> Open(Tx t, Guid id) => t.One<bool>("select exists (select from communities.community where id = @id and not closed)", new { id });
 
     /// <summary>A server shows "Server number.secret". One hash, compared in constant time.</summary>

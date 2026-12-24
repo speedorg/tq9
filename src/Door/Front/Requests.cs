@@ -9,6 +9,7 @@ using Online.Contract;
 using Online.Deletion;
 using Online.Door;
 using Online.Pass;
+using Online.Seats;
 using Online.Shell;
 using Online.Travel;
 using static Online.Shell.Web;
@@ -58,7 +59,7 @@ public static class Requests
         app.MapPost("/v1/challenge", (Challenges c, TimeProvider clock) => Say(c.Make(clock.GetUtcNow()))).RequireRateLimiting(limited).WithMetadata(new May(Who.Anybody, "/v1/challenge"));
         app.MapPost(Sessions.Path, Sessions.Token).RequireRateLimiting(limited).WithMetadata(new May(Who.Anybody, Sessions.Path));
         app.MapGet("/v1/servers", (Places p) => Say(p.List)).WithMetadata(new May(Who.Anybody, "/v1/servers"));
-        app.MapGet("/v1/keys", (Signers s) => Say(new KeysAnswer(set.World, s.Keys))).WithMetadata(new May(Who.Anybody, "/v1/keys"));
+        app.MapGet("/v1/keys", (Signers s) => Say(new KeysAnswer(set.World, s.Keys, s.Told))).WithMetadata(new May(Who.Anybody, "/v1/keys"));
         app.MapGet("/v1/well", (Gate g) => Say(new WellAnswer(g.Open, g.Life, set.Copy))).WithMetadata(new May(Who.Anybody, "/v1/well"));
 
         app.Player<Yes, MeAnswer>("/v1/me", (_, _, me, _) => Task.FromResult(new MeAnswer(me.Account.ToString())), settling: true);
@@ -75,6 +76,21 @@ public static class Requests
             var (person, city, now) = await Act(h, async t => { await h.Of<Accounts>().Hold(t, me); var c = await h.Of<Passes>().Card(t, me, ask); return (c.Person, c.City, t.Now); });
             return Say(h.Of<Passes>().Sign(ask, person, city, h.Of<Gate>().Life, now, h.Of<Chance>()));
         }).WithMetadata(new May(Who.Player, "/v1/pass"));
+
+        app.Player<SeatCodeAsk, SeatCodeAnswer>("/v1/seat/code", (h, t, me, a) => h.Of<Codes>().Show(t, me, a), alone: true, often: false);
+        Seat<SeatLookAnswer>("/v1/seat/look", (c, t, me, a) => c.Look(t, me, a)); Seat<Yes>("/v1/seat/confirm", (c, t, me, a) => c.Confirm(t, me, a));
+        void Seat<T>(string path, Func<Codes, Tx, Caller, SeatAsk, Task<(T?, Refuse?)>> act) where T : class => app.MapPost(path, async (HttpContext h) =>
+        {
+            var me = await Token(h); var ask = await Body<SeatAsk>(h);
+            // the wrong code is written down before he hears no
+            var (yes, no) = await Safely(h, async t => { await h.Of<Accounts>().Hold(t, me, alone: true); return await act(h.Of<Codes>(), t, me, ask); }); return no == null ? Say(yes!) : throw no;
+        }).WithMetadata(new May(Who.Player, path));
+        app.MapPost("/v1/seat/pass", async (HttpContext h) =>
+        {
+            var me = await Token(h); var ask = await Body<SeatPassAsk>(h);
+            var (sign, entry) = await Act(h, async t => { await h.Of<Accounts>().Hold(t, me); return await h.Of<Codes>().Fetch(t, me, ask); }); if (sign == null) return Say(new SeatPassAnswer(null));
+            return await h.Of<Gate>().Push(entry) ? Say(sign()) : throw new Refuse(Refusals.JournalAway, 503) { RetryAfter = 5 };
+        }).WithMetadata(new May(Who.Player, "/v1/seat/pass"));
 
         // no account needed: the number is his key, nobody can guess it, and he may have no account any more (DEL-9)
         app.MapGet("/v1/deletion", async (HttpContext h) =>
@@ -114,7 +130,7 @@ public static class Requests
         {
             var ask = await Body<AliveAsk>(h); var from = h.Connection.RemoteIpAddress ?? IPAddress.None;
             var (said, trips) = await Act(h, async t => { await TripRequests.Time(h, t); return await Known(h, t, async id => (await h.Of<Places>().Alive(t, id, ask, from), await Trips.Works(t))); }); var s = h.Of<Signers>();
-            return Say(said with { Passes = s.Can(Kinds.Pass), Orders = s.Can(Kinds.Orders), Trips = trips });
+            return Say(said with { Passes = s.Can(Kinds.Pass), Orders = s.Can(Kinds.Orders), Trips = trips, Ended = s.Told != null });
         }).WithMetadata(new May(Who.Server, "/v1/alive"));
         app.Server("GET", "/v1/news", async (h, t, id) =>
         {

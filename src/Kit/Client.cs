@@ -40,6 +40,18 @@ public sealed class Person(string login)
     public string Prove(string community, string challenge, string cityKey) { using var k = Key(community); return Paper.Text(k.SignData(Paper.Proof(community, challenge, cityKey), HashAlgorithmName.SHA256)); }
 }
 
+/// <summary>One PC with a second place on the sofa: it makes a key for it and keeps it.</summary>
+public sealed class Sofa(Client c, Person at)
+{
+    readonly Person keys = new("sofa");
+    public string Mark { get; init; } = Guid.NewGuid().ToString("N");
+    public string Number = "", Code = "";
+    public async Task<Said<SeatCodeAnswer>> Show(City city, string? life = null) { var a = await c.As<SeatCodeAnswer>(at, "/v1/seat/code", new SeatCodeAsk(city.Id, keys.PublicKey(city.Id), Mark, life ?? city.Life)); if (a.Value is { } v) (Code, Number) = (v.Code, v.Number); return a; }
+    public Task<Said<SeatPassAnswer>> Fetch(string? number = null) => c.As<SeatPassAnswer>(at, "/v1/seat/pass", new SeatPassAsk(number ?? Number));
+    /// <summary>null = he is in.</summary>
+    public string? Sit(City city, string pass, bool stands = false, Sofa? as_ = null) { var q = city.Gate.Challenge(); return city.Gate.Sit(pass, q, keys.Prove(city.Id, q, city.Open), (as_ ?? this).Mark, city.Life, stands, out _); }
+}
+
 /// <summary>Speaks to one backend, to both copies in turn. This is what the game and its servers will do.</summary>
 public sealed class Client(Stack s, HttpClient? own = null)
 {
@@ -116,6 +128,8 @@ public sealed class Client(Stack s, HttpClient? own = null)
     /// <summary>The list as a player's program takes it: the keys from the roots, then the list with the key for it.</summary>
     public async Task<CityRow[]> Cities(string? copy = null) { var b = new KeyBook(s.World, s.Roots, KeysMemory.None); var a = await Get<ServersAnswer>("/v1/servers", null, copy); _ = b.Take(a.Ok.Keys); return (b.Open(a.Ok.Cities, Kinds.Cities, Json.Default.CitiesBody, null, out var why) ?? throw new InvalidOperationException("the list of cities: " + why)).Cities; }
     public async Task<City> NewCity(Person owner, string name = "Test city") { var k = City.NewKey(); var r = (await Register(owner, name, null, k.Open)).Ok; return new City(this, r.Community, r.Key!, k.Secret); }
+    public Task<Said<SeatLookAnswer>> Look(Person p, string code) => As<SeatLookAnswer>(p, "/v1/seat/look", new SeatAsk(code));
+    public Task<Said<Yes>> Confirm(Person p, string code) => As<Yes>(p, "/v1/seat/confirm", new SeatAsk(code));
     public Task<Said<PassAnswer>> Pass(Person p, string community) => As<PassAnswer>(p, "/v1/pass", new PassAsk(community, p.PublicKey(community)));
 
     // ---- staff
@@ -132,6 +146,8 @@ public sealed class City(Client c, string id, string key, string secret, GateMem
 {
     public string Id => id;
     public string Key { get; set; } = key;
+    /// <summary>The name it gave its own life; another one when it is put back from a copy.</summary>
+    public string Life { get; set; } = Guid.NewGuid().ToString("N");
     /// <summary>The city's own key pair. The secret half stays on its machine.</summary>
     public static (string Secret, string Open) NewKey() { using var e = ECDsa.Create(ECCurve.NamedCurves.nistP256); return (Convert.ToBase64String(e.ExportPkcs8PrivateKey()), Paper.Text(e.ExportSubjectPublicKeyInfo())); }
     static string OpenOf(string secret) { using var e = ECDsa.Create(); e.ImportPkcs8PrivateKey(Convert.FromBase64String(secret), out _); return Paper.Text(e.ExportSubjectPublicKeyInfo()); }

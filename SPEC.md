@@ -168,6 +168,29 @@ Class dangerous. Part of the door (`src/Door/Travel`). We are the *centre*: we a
 **Paper:** two models of the whole contract between the cities and us (home, target, centre), with 17 and 11 planted faults, are kept with the contract, not here.
 **What a city must do:** it writes down first and speaks then; a call goes out again until it is decided; it believes about a character only what has a higher number than it has, or the answer to its own call. `tests/Towns.cs` is such a city.
 
+### SEAT: a second player at one PC, with his own account
+Class usual, but its paper opens a door: the lines SEAT-3 and 4 as the pass. `src/Door/Seats`.
+**For the player:** the screen shows a code; he types it where he is logged in himself, sees which city it is and says yes; he sits. He never logs in at the PC of somebody else. **Not here:** who sits at the PC and until when (the city), the key of his card (a seat pass never changes it).
+
+| Line | What must be true | Paper | Test |
+|---|---|---|---|
+| SEAT-1 | A logged-in player's PC shows a code: `XX-XX-NN` without 0, O, 1 and I, good for 5 minutes. The PC asks every 2 seconds whether somebody confirmed it. The first who does has it; for everybody else, and after its time, it is `no-such-code`. A new code of the same PC ends the open one. Who shows it cannot confirm it. A code may be lost by a crash of ours, and always is by a restore: then a new one is shown | faults `everybodyConfirms`, `codeForEver`, `twoCodesOfOnePc`, `oldCodeCounts` | `Seats.ShownConfirmedAndIn`, `Seats.FirstOneCounts`, `SeatsAlone.AfterARestore` |
+| SEAT-2 | After 5 wrong codes of one account within 10 minutes he hears `too-many`, also for the right one, and also when he sends them all at once | faults `wrongNotCounted`, `wrongAtOnce` | `Seats.WrongCodes` |
+| SEAT-3 | The seat pass is a text of a kind of its own with a key of its own. It names the city, his number there, the key the PC made for it, the mark of the PC and the city's life, and holds 12 hours. With another PC or key it is `pass-not-holder`; in another life of the city `seat-pass-over`. It is never good as a pass, nor a pass as a seat pass | faults `anyPc`, `seatNoProof`, `anyLife` | `Seats.OnlyForThisPlace` |
+| SEAT-4 | Its number rises for the person and is good for one coming-in; while his sitting stands, the same number lets him in once more. A lower number than the highest used is `seat-pass-over`. The city keeps the highest on its disk, for each key of ours: a withdrawn key takes its numbers along, not those of the others | faults `goodTwice`, `sameNumberTwice`, `deadKeysNumberStays`, `deadKeyFreesAll` | `Seats.NumbersRise`, `Seats.ShownConfirmedAndIn`, `SeatsAlone.AfterARestore` |
+| SEAT-5 | Banned, leaving or gone counts for it as for a pass: no paper is made any more, and one that is made does not open the city. His number in the city stands in the journal before the paper is given out, and our life in the upper half of the seat pass number: after a restore an older paper is `seat-pass-over`, for his number may be forgotten. Deleted, nothing of him stays | faults `paperForTheBanned`, `seatOfAnOldLife`, `paperBeforeTheJournal` | `Seats.BannedOrGone`, `SeatsAlone.AfterARestore` |
+
+### END: we are no more
+Class dangerous: a false word would cut every city off for ever. `src/Contract/Ended.cs`, the end of the trips in `src/Door/Travel`.
+**For the player:** the cities play on without us, whoever is away in another city is home two hours after his home has heard the word.
+
+| Line | What must be true | Paper | Test |
+|---|---|---|---|
+| END-1 | Only a signed word of the kind `ended` says that we are no more; silence never does. It is for everybody and names the time before which the last permission was given | | `Signs.EndedNeedsTwo` |
+| END-2 | It counts when both roots have signed the very same words, as two texts, in whatever order and however far apart. One alone is `two-keys-needed`, and is kept. Once taken it stays | faults `oneRootEnds`, `notTheSameWords` | `Signs.EndedNeedsTwo` |
+| END-3 | Is one root lost: the other one together with a successor, whose key (kind `ended`) stood in our list when we were last heard, and not before 90 days after that, by our time and by the clock there: `not-yet`. An old answer that comes late does not count as heard. Name and key are kept from that time: a list from the silence adds nobody, changes no key and drops nobody, only withdraws. So one stolen root names no successor of its own | faults `successorAtOnce`, `successorFromTheSilence`, `successorByName`, `lateAnswerCounts` | `Signs.EndedNeedsTwo` |
+| END-4 | First staff end the permissions, for good and with the name of the world written out (`staff/end`); from then on `trips/permission` says `service-ended`, a departure, also one that is still open, is a no with this reason, and what brings people home still works. The act waits for every permission that is being given, says the time, and stands in the journal. Then the roots sign that time on a machine of their own, the texts go into the folder of the keys as `ended.jws`, and only if the time is the right one do `keys` and `alive` tell it. A word that lies there before staff have ended anything ends nothing, unless our journal was lost. As long as the folder cannot be read, trips are not opened again | faults `permissionAfterTheEnd`, `toldTooEarly`, `wordEndsUs`, `clockBeforeTheWait`, `reopenedAfterTheEnd`, `openedBeforeWeLooked`, `endNotLogged` | `TripsAlone.WeEnd` |
+
 ## 4. Requests
 
 Everything is `POST` with JSON under `/v1/`. Two exceptions: what only reads is `GET` (`servers`, `keys`, `well`, `news`), and `token` is a form in the usual OAuth language (grant types `urn:game:ticket`, `urn:game:test`, `refresh_token`), because OpenIddict speaks it. Words are only added. Numbers and ids are text. Each may be sent twice.
@@ -187,18 +210,23 @@ Everything is `POST` with JSON under `/v1/`. Two exceptions: what only reads is 
 | `communities/register` | player | `too-many`, `bad-name`, `bad-key`, `journal-away` |
 | `communities/new-key` (with a request number), `communities/close` | the owner | `not-yours`, `bad-key`, `journal-away` |
 | `pass` | player | `no-such-community`, `key-used-elsewhere`, `bad-key` |
+| `seat/code` | player | `no-such-community`, `bad-key` |
+| `seat/look`, `seat/confirm` | player | `no-such-code`, `too-many`, `no-such-community`, `journal-away` |
+| `seat/pass` | the player who asked for the code | `no-such-code`, `journal-away` |
 | `alive` | server | `bad-key` |
 | `news?after=N&ask=<random word>` | server | `bad-key` |
+| `trips/permission` after our end | server | `service-ended` |
 | `trips/leave`, `trips/reserve`, `trips/return`, `trips/work`, `trips/done`, `trips/permission`, `trips/know`, `trips/know-part` | server | `bad-key`, `old-life`, `trips-shut`, `no-such-call`, `older-life-runs`, `no-such-revision`, `journal-away` |
 | `trips/home`, `trips/where` | player | `session-over`, `banned`, `trips-shut`, `journal-away` |
 | `staff/trips/open` | staff port with staff key | `too-early`, `journal-away` |
+| `staff/end` | staff port with staff key | `journal-away` |
 | `servers`, `keys`, `well` | anybody | |
 | `staff/ban`, `staff/unban`, `staff/delete`, `staff/stay` | staff port with staff key | `no-such-account`, `no-such-deletion`, `journal-away` |
 | at the till: `staff/till`, `staff/till/gift`, `staff/till/give-back`, `staff/till/release`, `staff/till/let`, `staff/till/sales` | staff port of the till with its own staff key | `no-such-order`, `purse-full`, `frozen`, `amount-changed`, `shop-away`, `journal-away` |
 
 A banned player cannot delete himself (`banned`); he writes to us and staff do it.
 
-**Checked by the server itself, without us:** `pass-bad`, `pass-old`, `pass-early`, `pass-other-server`, `pass-key-unknown`, `pass-key-withdrawn`, `pass-not-holder`, `pass-renew`, `banned`, `gone`, `being-settled`. By whoever opens a signed text: `too-large`, `broken-text`, `unknown-kind`, `wrong-key`, `other-city`, `not-newer`, `orders-missing`. `too-old` is kept for a call older than we keep answers: final, never "update".
+**Checked by the server itself, without us:** `pass-bad`, `pass-old`, `pass-early`, `pass-other-server`, `pass-key-unknown`, `pass-key-withdrawn`, `pass-not-holder`, `pass-renew`, `seat-pass-over`, `banned`, `gone`, `being-settled`. By whoever opens a signed text: `too-large`, `broken-text`, `unknown-kind`, `wrong-key`, `other-city`, `not-newer`, `orders-missing`, `two-keys-needed`, `not-yet`. `too-old` is kept for a call older than we keep answers: final, never "update".
 
 **Locks, always in this order:** account, then communities by number, then travellers. Two acts can wait for each other, never for ever.
 

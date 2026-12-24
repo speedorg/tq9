@@ -9,7 +9,7 @@ namespace Online.Tests;
 
 public sealed class Shape(Shared s) : Backend(s)
 {
-    static readonly string[] Order = ["Contract", "Shell", "Door", "Communities", "Pass", "Bans", "Travel", "Deletion", "Front"];
+    static readonly string[] Order = ["Contract", "Shell", "Door", "Communities", "Pass", "Bans", "Travel", "Seats", "Deletion", "Front"];
     static IEnumerable<(string File, string Text)> Source(string folder) => Directory.GetFiles(Path.Combine(Pg.Root, folder), "*.cs", SearchOption.AllDirectories).Where(f => !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}")).Select(f => (Path.GetRelativePath(Pg.Root, f).Replace('\\', '/'), File.ReadAllText(f)));
 
     [Fact] public void ModulesPointDown()
@@ -24,7 +24,7 @@ public sealed class Shape(Shared s) : Backend(s)
     {
         // a module writes only its own tables; two readings across the border are allowed by name
         foreach (var (file, text) in Source("src/Door").Where(f => f.File.Count(c => c == '/') == 3 && !f.File.Contains("/Front/")))
-            foreach (Match m in Regex.Matches(text, @"(?:insert into|update|delete from|truncate) (shell|door|communities|pass|bans|travel)\.")) Assert.True(string.Equals(m.Groups[1].Value, file.Split('/')[2], StringComparison.OrdinalIgnoreCase), $"{file} writes {m.Value}");
+            foreach (Match m in Regex.Matches(text, @"(?:insert into|update|delete from|truncate) (shell|door|communities|pass|bans|travel|seats)\.")) Assert.True(string.Equals(m.Groups[1].Value, file.Split('/')[2], StringComparison.OrdinalIgnoreCase), $"{file} writes {m.Value}");
     }
     [Fact] public void NoClockInRules()
     {

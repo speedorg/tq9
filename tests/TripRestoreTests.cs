@@ -30,6 +30,33 @@ public sealed class TripsAlone
         catch (Exception e) when (e is not Xunit.Sdk.XunitException) { throw new InvalidOperationException($"seed {seed}: {e.Message}\n{l.Story}", e); }
         Assert.True(l.Abroad > 3, $"{l.Abroad} seen awake abroad: this storm shows nothing\n{l.Story}"); Console.WriteLine($"TRIPS WITH RESTORE: seed {seed}, {times} times put back, {l.Abroad} times somebody seen awake abroad, {l.Towns.Sum(w => w.D.Own.Values.Sum(p => p.Number))} hand-overs, nobody twice, nobody lost");
     }
+    /// <summary>END: after the last permission nobody leaves, whoever is away comes home, and only then the word is told; also after a restore from an older copy.</summary>
+    [Fact] public async Task WeEnd()
+    {
+        await using var o = await Own.Make(); var (s, c) = (o.Stack, new Client(o.Stack) { Patience = 20 }); var l = await Land.Make(c, 1, 2, 2); s.KillAll(); await s.Backup(); foreach (var x in await s.StartAll()) Assert.StartsWith("READY", x);
+        await l.Towns[0].Leave(l.Towns[1], [l.Person(0, 0)]); await l.Towns[1].Work(); await l.Towns[1].Work(); await l.Towns[1].Permission(); await l.Pass(TimeSpan.FromSeconds(70)); await l.Towns[1].Permission(); Assert.Single(l.Towns[1].Awake(), a => a.Person == l.Person(0, 1));
+        Say.Is(Refusals.BadRequest, await c.Post<EndAnswer>("/staff/end", new EndAsk("another", "tester"))); async Task<KeysAnswer> Keys() => (await c.Get<KeysAnswer>("/v1/keys")).Ok; Assert.Null((await Keys()).Ended);
+        // a word that lies there before staff have ended anything ends nothing
+        var early = DateTimeOffset.FromUnixTimeSeconds(s.Now.ToUnixTimeSeconds() - 60); s.PutEnded(s.SignEnded(1, early), s.SignEnded(2, early)); await Task.Delay(6500); Assert.Null((await Keys()).Ended); Assert.Equal(0, await s.Ask<long>("select count(*) from travel.centre where last is not null"));
+        // a trip that waits for its target hears no
+        var open = new LeaveAsk(Guid.NewGuid().ToString(), l.Doors[1].Id, L1, [new(l.Person(1, 1), 1)]) with { To = l.Doors[0].Id }; Assert.Equal("open", (await c.Post<CallAnswer>("/v1/trips/leave", open, l.Doors[1].Auth)).Ok.State);
+        // a permission that is being given is waited for, and the time is later than it
+        var given = s.Sql("begin; select 1 from travel.centre for key share; select pg_sleep(1.5); update travel.world set given = clock_timestamp(); commit;"); await Task.Delay(400);
+        var last = (await c.Post<EndAnswer>("/staff/end", new EndAsk(s.World, "tester"))).Ok.Last; await given; Assert.True(await s.Ask<bool>("select last > (select max(given) from travel.world) from travel.centre")); await Task.Delay(1100);
+        Assert.Equal(TripWhy.ServiceEnded, (await c.Post<CallAnswer>("/v1/trips/reserve", new ReserveAsk(l.Doors[1].Id, open.Call, L1, true), l.Doors[0].Auth)).Ok.Why); Assert.Equal(last, (await c.Post<EndAnswer>("/staff/end", new EndAsk(s.World, "tester"))).Ok.Last);
+        async Task Shut() { Say.Is(Refusals.ServiceEnded, await c.Post<PermissionAnswer>("/v1/trips/permission", new PermissionAsk(L1, 1, null, 0, []), l.Doors[1].Auth)); var no = (await c.Post<CallAnswer>("/v1/trips/leave", new LeaveAsk(Guid.NewGuid().ToString(), l.Doors[1].Id, L1, [new(l.Person(0, 0), 99)]), l.Doors[0].Auth)).Ok; Assert.Equal(("no", TripWhy.ServiceEnded), (no.State, no.Why)); }
+        await Shut(); Assert.False((await l.Doors[1].Alive()).Ok.Ended);
+        // one root alone, or another time than that of the last permission: nobody hears it
+        s.PutEnded(s.SignEnded(1, last)); await Task.Delay(6500); Assert.Null((await Keys()).Ended); s.PutEnded(s.SignEnded(1, last.AddHours(-1)), s.SignEnded(2, last.AddHours(-1))); await Task.Delay(6500); Assert.Null((await Keys()).Ended);
+        s.PutEnded(s.SignEnded(1, last.AddHours(-1)), s.SignEnded(2, last.AddHours(-1)), s.SignEnded(1, last), s.SignEnded(2, last), "a torn li"); string[] word = []; await Later.Until(async () => (await Keys()).Ended is { } w && (word = w).Length == 2, 20); var e = new Ending(s.Book, EndedMemory.None); Assert.Equal(Refusals.TwoKeysNeeded, e.Take(word[0], s.Now)); Assert.Null(e.Take(word[1], s.Now));
+        await Later.Until(async () => (await l.Doors[1].Alive()).Ok.Ended && (await l.Doors[1].Alive()).Ok.Ended, 20);
+        // whoever is away can still be sent home
+        await l.Towns[1].Return(l.Towns[1].D.Guests.Keys.ToArray()); Assert.Empty((await c.As<StaysAnswer>(l.Players[0], "/v1/trips/where")).Ok.Stays);
+        await PutBack(s); await Shut(); Assert.Equal(last, (await c.Post<EndAnswer>("/staff/end", new EndAsk(s.World, "tester"))).Ok.Last);
+        // the journal is lost and forgot the end; both roots have not. Also when staff open the trips in the very first moment
+        await s.Sql("update travel.centre set last = null, ended = null, shut = now() - interval '3 hours'"); var file = System.IO.Path.Combine(s.Keys, "ended.jws"); System.IO.File.Move(file, file + ".away"); System.IO.Directory.CreateDirectory(file); await Task.Delay(6500); Say.Is(Refusals.TryAgain, await new Client(s).Post<Yes>("/staff/trips/open"));
+        System.IO.Directory.Delete(file); System.IO.File.Move(file + ".away", file); await Later.Until(async () => (await c.Post<Yes>("/staff/trips/open")).Refusal == null, 20); await Shut(); await Later.Until(async () => (await Keys()).Ended is { Length: 2 } && (await Keys()).Ended is { Length: 2 }, 20);
+    }
     [Fact] public async Task WeWereAway()
     {
         await using var o = await Own.Make(); var (s, c) = (o.Stack, new Client(o.Stack) { Patience = 20 }); var l = await Land.Make(c, 1, 2, 2); await l.Towns[0].Leave(l.Towns[1], [l.Person(0, 0)]); await l.Towns[1].Work(); await l.Towns[1].Work();

@@ -54,6 +54,28 @@ public sealed class Signs
         // a file on the disk of a city that somebody has changed is not a list
         Assert.Equal(0, new KeyBook(World, Roots, b.Memory() with { Text = List(9, Rows, "root1", old) }).Number);
     }
+    /// <summary>END: nobody alone can say that we are no more.</summary>
+    [Fact] public void EndedNeedsTwo()
+    {
+        using var next = Key(); using var late = Key(); var day = DateTimeOffset.FromUnixTimeSeconds(1_800_000_000); string Text(string kid, ECDsa k, long last = 5) => Signed.Write(Kinds.Ended, kid, k, U($$"""{"iss":"{{World}}","num":1,"iat":9,"last":{{last}}}"""));
+        string List1(long n, params KeyRow[] more) => List(n, [.. Rows, .. more]); var b = Book(); Assert.Null(b.Take(List1(8, new KeyRow("n1", Kinds.Ended, Open(next))))); Ending Fresh1() => new(b, EndedMemory.None);
+        var e = Fresh1(); Assert.Equal(Refusals.TwoKeysNeeded, e.Take(Text("root1", root1), day)); Assert.Equal(Refusals.TwoKeysNeeded, e.Take(Text("root1", root1), day.AddYears(5))); Assert.Equal(Refusals.TwoKeysNeeded, e.Take(Text("root2", root2, 6), day)); Assert.Null(e.Said);
+        // the second half may come years and a restart later
+        e = new(b, System.Text.Json.JsonSerializer.Deserialize(System.Text.Json.JsonSerializer.Serialize(e.Memory(), Json.Default.EndedMemory), Json.Default.EndedMemory)!); Assert.Null(e.Take(Text("root1", root1, 6), day)); Assert.Equal(6, e.Said!.Last); Assert.Equal(6, new Ending(b, e.Memory()).Said!.Last); Assert.Equal(2, e.Memory().Texts.Length);
+        // a successor whom our list named while we were heard, and one root, after 90 days of silence
+        e = Fresh1(); Assert.Equal(Refusals.WrongKey, e.Take(Text("n1", next), day)); e.Heard(day, day); Assert.Equal(Refusals.TwoKeysNeeded, e.Take(Text("n1", next), day)); Assert.Equal(Refusals.NotYet, e.Take(Text("root2", root2), day.AddDays(89.9))); Assert.Null(e.Take(Text("root2", root2), day.AddDays(90)));
+        // one whom only a list from the silence names is nobody: who has stolen one root cannot name himself
+        e = Fresh1(); e.Heard(day, day); Assert.Null(b.Take(List1(9, new KeyRow("n1", Kinds.Ended, Open(next)), new KeyRow("n2", Kinds.Ended, Open(late))))); Assert.Equal(Refusals.WrongKey, e.Take(Text("n2", late), day.AddDays(100))); e.Take(Text("n1", next), day); Assert.Null(b.Take(List1(10, new KeyRow("n1", Kinds.Ended, Open(next), true)))); Assert.Equal(Refusals.TwoKeysNeeded, e.Take(Text("root1", root1), day.AddDays(100)));
+        // nor can he put his own key under the name that is there, nor drop the name; and nobody has to bring the two words again when the time is over
+        b = Book(); Assert.Null(b.Take(List1(8, new KeyRow("n1", Kinds.Ended, Open(next))))); e = Fresh1(); e.Heard(day, day); Assert.Null(b.Take(List1(9, new KeyRow("n1", Kinds.Ended, Open(late))))); Assert.Equal(Refusals.WrongKey, e.Take(Text("n1", late), day.AddDays(100)));
+        Assert.Null(b.Take(List1(10))); Assert.Equal(Refusals.TwoKeysNeeded, e.Take(Text("n1", next), day)); Assert.Equal(Refusals.NotYet, e.Take(Text("root1", root1), day.AddDays(1))); Assert.False(e.Look(day.AddDays(89))); Assert.True(e.Look(day.AddDays(91)));
+        // an answer of before the silence that somebody kept and brings now; and a clock that was a year ahead all the time
+        Assert.Null(b.Take(List1(11, new KeyRow("n2", Kinds.Ended, Open(late))))); e = Fresh1(); e.Heard(day, day); Assert.Null(b.Take(List1(12, new KeyRow("n3", Kinds.Ended, Open(next))))); e.Heard(day.AddDays(-1), day.AddDays(1)); Assert.Equal(Refusals.WrongKey, e.Take(Text("n3", next), day.AddDays(100)));
+        e = Fresh1(); e.Heard(day, day.AddYears(1)); e.Take(Text("n3", next), day.AddYears(1)); Assert.Equal(Refusals.NotYet, e.Take(Text("root1", root1), day.AddYears(1).AddDays(80))); Assert.True(e.Look(day.AddYears(1).AddDays(91)));
+        e = Fresh1(); for (var i = 0; i < 9; i++) e.Take(Text("root1", root1), day); Assert.Single(e.Memory().Texts);
+        e = Fresh1(); for (var i = 10; i < 30; i++) e.Take(Text("root1", root1, i), day); Assert.Equal(4, e.Memory().Texts.Length);
+        foreach (var (kid, k) in new[] { ("p1", pass), ("o1", orders) }) Assert.Equal(Refusals.WrongKey, e.Take(Text(kid, k), day)); Assert.Equal(Refusals.BrokenText, e.Take(Signed.Write(Kinds.Ended, "root1", root1, U($$"""{"iss":"{{World}}","num":1,"iat":9}""")), day));
+    }
     sealed record Theirs(Order[] Orders);                        // they write no life, after, next and now yet
     /// <summary>The same examples as whoever built the other side: ONLINE_VECTORS is the folders with them, with a semicolon between.</summary>
     [Fact] public void ExamplesOfTheOtherSide()
@@ -65,10 +87,11 @@ public sealed class Signs
         foreach (var t in texts)
         {
             var text = S(t, "text"); var typ = ""; try { typ = JsonDocument.Parse(Paper.Bytes(text.Split('.')[0])!).RootElement.GetProperty("typ").GetString()!; } catch (Exception e) when (e is JsonException or ArgumentNullException) { }
-            if (typ is "deletion+jwt" or "seatpass+jwt") { left++; continue; }                                                                // kinds we do not have yet
+            if (typ is "deletion+jwt") { left++; continue; }                                                                // kinds we do not have yet
             string? said; if (t.GetProperty("take").GetBoolean()) said = b.Take(text);
             else if (typ == "keys+jwt") { var other = new KeyBook(world, [keys["root1"], keys["root2"]], KeysMemory.None); said = other.Take(text); }
             else if (typ == "cities+jwt") said = b.Open(text, Kinds.Cities, Json.Default.CitiesBody, null, out var w1) == null ? w1 : null;
+            else if (typ == "seatpass+jwt") said = b.Open(text, Kinds.Seat, Json.Default.SeatBody, Mine, out var w3) == null ? w3 : null;
             else said = b.Open(text, Kinds.Orders, (System.Text.Json.Serialization.Metadata.JsonTypeInfo<Theirs>)JsonSerializerOptions.Web.GetTypeInfo(typeof(Theirs)), Mine, out var w2) is { } o ? o.Orders.Any(i => i.Until <= 0) ? Refusals.BrokenText : null : w2;
             Assert.True((said ?? "fine") == S(t, "answer"), $"{S(t, "case")}: we say {said ?? "fine"}, they {S(t, "answer")}"); seen++;
         }
