@@ -20,9 +20,9 @@ public sealed class Words(Shared s) : Backend(s)
         foreach (var bad in new[] { ask with { Set = new('x', 41) }, ask with { Version = "a\nb" }, ask with { Network = -1 }, ask with { Labels = 65536 }, ask with { Until = 0 }, ask with { Until = long.MaxValue }, ask with { State = 0 }, ask with { State = 5 } })
             Say.Is(Refusals.BadRequest, await C.Post<AliveAnswer>("/v1/alive", bad, city.Auth));
         // his own words may be too long, or hold anything
-        foreach (var (by, shown) in new[] { (new string('x', 41), null), ("a\nb", null), ("\ud83d\ude00 Ana", "\ud83d\ude00 Ana") }) { Say.Yes(await C.Post<AliveAnswer>("/v1/alive", ask with { By = by }, city.Auth)); await Later.Until(async () => (await C.Cities()).First(x => x.Community == city.Id).By == shown, 20); }
+        foreach (var (by, shown) in new[] { (new string('x', 41), null), ("a\nb", null), ("\ud83d\ude00 Ana", "\ud83d\ude00 Ana") }) { Say.Yes(await C.Post<AliveAnswer>("/v1/alive", ask with { By = by }, city.Auth)); await Later.Until(async () => (await C.Cities()).FirstOrDefault(x => x.Community == city.Id) is { } r && r.By == shown, 20); }
         // a program that knows nothing of all this
-        Say.Yes(await city.Alive()); await Later.Until(async () => (await C.Cities()).First(x => x.Community == city.Id) is { Set: null, Labels: 0, By: null, Until: null, State: CityStates.Open });
+        Say.Yes(await city.Alive()); await Later.Until(async () => (await C.Cities()).FirstOrDefault(x => x.Community == city.Id) is { Set: null, Labels: 0, By: null, Until: null, State: CityStates.Open });
     }
     /// <summary>The longest rows there can be: the list stays below what a signed text may have.</summary>
     [Fact] public void ListFits()
