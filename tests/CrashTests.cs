@@ -85,9 +85,9 @@ public sealed class Restore : RestoreBase
         var news = await city.Listen(); Assert.All(news.Items, n => Assert.True(long.Parse(n.N) > heard)); Assert.Equal(7, news.Items.Length);
         Assert.Equal(Refusals.PassRenew, city.Join(dan, dans)); Assert.Equal(Refusals.PassRenew, city.Join(ann, anns)); Say.Yes(await c.TryEnter(dan)); Assert.Null(city.Join(dan, (await c.Pass(dan, city.Id)).Ok.Pass)); Assert.Null(city.Join(ann, (await c.Pass(ann, city.Id)).Ok.Pass));
 
-        // the same copy a second time: a higher life again, nothing lost, also not what happened since
+        // the same copy a second time, and the number beside the keys is gone: a higher life again, nothing lost, also not what happened since
         Say.Yes(await c.Ban(ann.Account)); await city.Listen(); heard = long.Parse(city.Gate.After); s.KillAll(); await s.Restore(); await s.StartAgain(); Assert.Equal("shut, old-copy", await s.StateOf());
-        await OpenAgain(o, 10); Say.Is(Refusals.Banned, await c.TryEnter(ann)); Say.Is(Refusals.Banned, await c.TryEnter(kim)); Say.Yes(await c.TryEnter(bob)); Assert.Equal(2, (await c.Get<WellAnswer>("/v1/well")).Ok.Life);
+        File.Delete(Path.Combine(s.Keys, "life.txt")); await OpenAgain(o, 10); Say.Is(Refusals.Banned, await c.TryEnter(ann)); Say.Is(Refusals.Banned, await c.TryEnter(kim)); Say.Yes(await c.TryEnter(bob)); Assert.Equal(2, (await c.Get<WellAnswer>("/v1/well")).Ok.Life);
         news = await city.Listen(); Assert.Equal(8, news.Items.Length); Assert.All(news.Items, n => Assert.True(long.Parse(n.N) > heard));
         // and opening twice without need does no harm
         await OpenAgain(o, 0); Say.Is(Refusals.Banned, await c.TryEnter(ann));
@@ -115,12 +115,13 @@ public sealed class RestoreOld : RestoreBase
         for (var i = 0; i < 2; i++) { s.KillAll(); await s.Restore(); File.Delete(s.File.Path); await OpenAgain(o, 0, lost: true); lives.Add((await o.C.Get<WellAnswer>("/v1/well")).Ok.Life); }
         Assert.True(lives[0] > 1000 && lives[1] > lives[0], string.Join(" ", lives));
     }
-    [Fact] public async Task OldCopyUnderARunningRequest()
+    [Fact] public async Task OldCopyUnderARunningRequest() => await Task.WhenAll(Enumerable.Range(0, 3).Select(OldCopy));
+    static async Task OldCopy(int turn)
     {
         // the copy takes the place of the database while both programs run: from the first request on nobody gets a "yes" from it
-        await using var o = await Own.Make(new() { ["BeatSeconds"] = "1" }); var (c, s) = (o.C, o.Stack); var kim = await c.Enter(N("kim")); await Task.Delay(1500); await s.Backup(); await Task.Delay(2500); Say.Yes(await c.TryEnter(kim));
-        // the worst moment: copy a has written the ban, copy b has not looked since
-        await s.Backup(); await Task.Delay(1200); Say.Yes(await c.Post<Yes>("/staff/ban", new BanAsk(Guid.NewGuid().ToString(), kim.Account, "cheating", null, "tester", null), null, "a"));
+        await using var o = await Own.Make(new() { ["BeatSeconds"] = "600" }); var (c, s) = (o.C, o.Stack); var kim = await c.Enter(N("kim"));
+        // the worst moment: the beat is the same, copy a has written the ban, copy b has not looked since (it looks each second, so three times at another moment)
+        await s.Backup(); await Task.Delay(1200 + 330 * turn); Say.Yes(await c.Post<Yes>("/staff/ban", new BanAsk(Guid.NewGuid().ToString(), kim.Account, "cheating", null, "tester", null), null, "a"));
         await s.Restore(); for (var i = 0; i < 20; i++) Assert.NotNull((await new Client(s).Me(kim)).Refusal);
     }
     [Fact] public async Task JournalFolderAwayForAMoment()
