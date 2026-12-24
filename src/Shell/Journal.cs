@@ -1,3 +1,5 @@
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -70,7 +72,8 @@ public sealed class JournalFile(string folder)
 /// <summary>Is the backend open, and do database and journal fit? (SHELL-4, 5, 13). Runs in every copy, each second.</summary>
 public sealed class Gate(Work work, JournalFile file, Settings s, ILogger<Gate> log) : BackgroundService
 {
-    public const long Lock = 7_101;                                // one writer of the file at a time, over all copies
+    /// <summary>One writer of the file at a time, over all copies of this program.</summary>
+    public string Lock => $"hashtext('{s.Books}.gate')";
     sealed record Row(long Life, bool Open, long Beat, long Written, string? Why, string Home);
     /// <summary>Which database this is: one that was put back has another number, or its PostgreSQL was started anew.</summary>
     const string Here = "(select oid::text from pg_database where datname = current_database()) || ' ' || extract(epoch from pg_postmaster_start_time())::text";
@@ -97,7 +100,7 @@ public sealed class Gate(Work work, JournalFile file, Settings s, ILogger<Gate> 
     /// <summary>Asked inside the transaction of every request: is this still the database we looked at? (SHELL-4)</summary>
     public async Task Same(Tx t)
     {
-        if (!await t.One<bool>("select exists (select from shell.gate where open and life = @life and beat >= @beat and written >= @written and " + Here + " = @home)",
+        if (!await t.One<bool>($"select exists (select from {s.Books}.gate where open and life = @life and beat >= @beat and written >= @written and " + Here + " = @home)",
             new { home, life = Life, beat = Interlocked.Read(ref seenBeat), written = Interlocked.Read(ref seenWritten) })) throw new Refuse(Online.Contract.Refusals.Shut, 503) { RetryAfter = 10 };
     }
 
@@ -105,33 +108,33 @@ public sealed class Gate(Work work, JournalFile file, Settings s, ILogger<Gate> 
     {
         await using var c = await work.Db.OpenConnectionAsync();
         // held over the commit, until the beat is in the file too; if we die, the database lets go of it
-        await c.ExecuteAsync("select pg_advisory_lock(@Lock)", new { Lock });
-        try { await Look(c); } finally { if (c.State == System.Data.ConnectionState.Open) await c.ExecuteAsync("select pg_advisory_unlock(@Lock)", new { Lock }); }
+        await c.ExecuteAsync($"select pg_advisory_lock({Lock})");
+        try { await Look(c); } finally { if (c.State == System.Data.ConnectionState.Open) await c.ExecuteAsync($"select pg_advisory_unlock({Lock})"); }
     }
     async Task Look(NpgsqlConnection c)
     {
         long? told = null;
         await using (var t = await c.BeginTransactionAsync())
         {
-            var row = await c.QuerySingleAsync<Row>("select life, open, beat, written, why, " + Here + " as home from shell.gate", transaction: t);
+            var row = await c.QuerySingleAsync<Row>("select life, open, beat, written, why, " + Here + $" as home from {s.Books}.gate", transaction: t);
             if (home != row.Home) { compared = false; }
             var why = await Misfit(c, t, row);
-            if (why != null && row.Open) { await c.ExecuteAsync("update shell.gate set open = false, why = @why", new { why }, t); await t.CommitAsync(); Shut(why); return; }
+            if (why != null && row.Open) { await c.ExecuteAsync($"update {s.Books}.gate set open = false, why = @why", new { why }, t); await t.CommitAsync(); Shut(why); return; }
             if (!row.Open) { Shut(row.Why ?? "shut"); return; }
             home = row.Home; Interlocked.Exchange(ref life, row.Life);
             var due = (await c.QueryAsync<(long No, Guid Id, DateTime At, string Kind, string Body)>(
-                "select no, id, at, kind, body::text from shell.journal where not written order by no", transaction: t)).AsList();
+                $"select no, id, at, kind, body::text from {s.Books}.journal where not written order by no", transaction: t)).AsList();
             if (due.Count > 0)
             {
                 read = file.Append(due.Select(d => new Line(new Entry(d.No, d.Id, d.At, d.Kind, JsonDocument.Parse(d.Body).RootElement))));      // from here on a shorter file is a cut one
                 inFile.UnionWith(due.Select(d => d.Id));
-                await c.ExecuteAsync("update shell.journal set written = true where id = any(@ids)", new { ids = due.Select(d => d.Id).ToArray() }, t);
-                await c.ExecuteAsync("update shell.gate set written = written + @Count", new { due.Count }, t);
+                await c.ExecuteAsync($"update {s.Books}.journal set written = true where id = any(@ids)", new { ids = due.Select(d => d.Id).ToArray() }, t);
+                await c.ExecuteAsync($"update {s.Books}.gate set written = written + @Count", new { due.Count }, t);
             }
             if (Environment.TickCount64 >= nextBeat)
             {
                 nextBeat = Environment.TickCount64 + s.BeatSeconds * 1000L;
-                told = beat + 1; await c.ExecuteAsync("update shell.gate set beat = @told", new { told }, t);
+                told = beat + 1; await c.ExecuteAsync($"update {s.Books}.gate set beat = @told", new { told }, t);
             }
             await t.CommitAsync();
             Interlocked.Exchange(ref seenBeat, told ?? row.Beat); Interlocked.Exchange(ref seenWritten, row.Written + due.Count);
@@ -156,8 +159,8 @@ public sealed class Gate(Work work, JournalFile file, Settings s, ILogger<Gate> 
         if (lives > row.Life || beat > row.Beat) return "old-copy";
         if (row.Beat > beat + 1 || row.Life > lives) return "journal-short";
         if (compared && row.Written == inFile.Count) return null;
-        if (await c.ExecuteScalarAsync<int>("select count(*)::int from shell.journal where id = any(@all)", new { all = inFile.ToArray() }, t) < inFile.Count) return "old-copy";
-        if (!(await c.QueryAsync<Guid>("select id from shell.journal where written", transaction: t)).All(inFile.Contains)) return "journal-short";
+        if (await c.ExecuteScalarAsync<int>($"select count(*)::int from {s.Books}.journal where id = any(@all)", new { all = inFile.ToArray() }, t) < inFile.Count) return "old-copy";
+        if (!(await c.QueryAsync<Guid>($"select id from {s.Books}.journal where written", transaction: t)).All(inFile.Contains)) return "journal-short";
         compared = true; return null;
     }
 

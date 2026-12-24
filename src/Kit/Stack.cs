@@ -4,6 +4,7 @@ using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Npgsql;
+using Online.Door;
 using Online.Shell;
 
 namespace Online.Kit;
@@ -102,7 +103,7 @@ public sealed class Stack
     /// <summary>A copy of the program as it was built, so that building again does not meet a running one.</summary>
     static readonly Lazy<string> Program = new(() =>
     {
-        var from = AppContext.BaseDirectory; var sum = Convert.ToHexStringLower(SHA256.HashData(new[] { "Online.Door.dll", "Online.Contract.dll" }.SelectMany(f => System.IO.File.ReadAllBytes(Path.Combine(from, f))).ToArray()))[..12];
+        var from = AppContext.BaseDirectory; var sum = Convert.ToHexStringLower(SHA256.HashData(new[] { "Online.Door.dll", "Online.Shell.dll", "Online.Contract.dll" }.SelectMany(f => System.IO.File.ReadAllBytes(Path.Combine(from, f))).ToArray()))[..12];
         var all = Path.Combine(Pg.Run, "program"); var to = Path.Combine(all, sum); var dll = Path.Combine(to, "Online.Door.dll");
         if (System.IO.File.Exists(dll)) return dll;
         if (Directory.Exists(all)) foreach (var old in Directory.GetDirectories(all)) try { System.IO.File.Delete(Path.Combine(old, "Online.Door.dll")); Directory.Delete(old, true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }   // still running

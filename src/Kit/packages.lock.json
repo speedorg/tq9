@@ -387,14 +387,21 @@
       "Online.Door": {
         "type": "Project",
         "dependencies": {
-          "Dapper": "[2.1.100, )",
           "Microsoft.AspNetCore.Identity.EntityFrameworkCore": "[10.0.16, )",
-          "Npgsql": "[10.0.4, )",
           "Npgsql.EntityFrameworkCore.PostgreSQL": "[10.0.4, )",
+          "Online.Contract": "[1.0.0, )",
+          "Online.Shell": "[1.0.0, )",
+          "OpenIddict.AspNetCore": "[7.10.1, )",
+          "OpenIddict.EntityFrameworkCore": "[7.10.1, )"
+        }
+      },
+      "Online.Shell": {
+        "type": "Project",
+        "dependencies": {
+          "Dapper": "[2.1.100, )",
+          "Npgsql": "[10.0.4, )",
           "Npgsql.OpenTelemetry": "[10.0.4, )",
           "Online.Contract": "[1.0.0, )",
-          "OpenIddict.AspNetCore": "[7.10.1, )",
-          "OpenIddict.EntityFrameworkCore": "[7.10.1, )",
           "OpenTelemetry.Exporter.OpenTelemetryProtocol": "[1.22.0, )",
           "OpenTelemetry.Extensions.Hosting": "[1.22.0, )",
           "OpenTelemetry.Instrumentation.AspNetCore": "[1.22.0, )"

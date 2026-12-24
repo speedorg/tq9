@@ -1,0 +1,31 @@
+using System.Security.Cryptography;
+using Online.Shell;
+
+namespace Online.Door;
+
+/// <summary>What only this program is told from outside.</summary>
+public sealed class DoorSettings : Settings
+{
+    public bool BehindProxy { get; set; }                    // only then an address told by the caller counts
+    public string Proxy { get; set; } = "";                  // its address, when it runs on another machine
+    public uint App { get; set; } = 1000;
+    public int PerMinute { get; set; } = 60;                 // logins and registrations per address
+    public int NextAlive { get; set; } = 30;
+}
+
+/// <summary>The keys of this program (SHELL-10).</summary>
+public sealed class KeyFolder
+{
+    public static readonly string[] Names = ["seal.key", "hash.key", "challenge.key", "staff.key", "store.key"];
+    public string Folder { get; }
+    public ECDsa Token { get; }
+    public byte[] Seal, Hash, Challenge, Staff, Store;
+
+    public KeyFolder(string folder)
+    {
+        Folder = folder;
+        var all = KeyFile.Read(folder, Names); (Seal, Hash, Challenge, Staff, Store) = (all[0], all[1], all[2], all[3], all[4]);
+        Token = Pem("token.pem") ?? throw new InvalidOperationException("key token.pem is missing");
+    }
+    public ECDsa? Pem(string name) => KeyFile.Pem(Folder, name);
+}
