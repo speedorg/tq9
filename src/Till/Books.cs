@@ -81,7 +81,7 @@ public sealed class Books(TillSettings set)
             case "begun" when o.State == "asked" && o.Made < t.Now.AddDays(-1):
             case "failed" when o.State == "asked":
                 await t.Do("update till.orders set state = 'failed', ask_at = null where id = @id", new { id }); return false;      // charged later all the same? then it still counts
-            case "none" or "begun" or "failed": if (o.State == "paid" && said.State == "failed") await Strange(t, said.Order, "failed, but it is paid for here"); return false;
+            case "none" or "begun" or "failed": if (o.State == "paid" && (said.State != "begun" || o.Made < t.Now.AddHours(-1))) await Strange(t, said.Order, said.State + ", but it is paid for here"); return false;
             case "charged": await Paid(t, o); break;
             case "part":
                 await Paid(t, o);
@@ -97,12 +97,12 @@ public sealed class Books(TillSettings set)
         }
         await Quiet(t, id); return true;
     }
-    /// <summary>TILL-4: sums that cannot belong to our order. A person reads it; nothing is booked and nothing freed. An open order ends, so it blocks nobody's limit (paid all the same? then the right word still counts); if money seems to be back, the lot is frozen.</summary>
+    /// <summary>TILL-4: sums that cannot belong to our order. A person reads it; nothing is booked and nothing freed. An open order ends, so it blocks nobody's limit (paid all the same? then the right word still counts); if it speaks of money that went back, the lot is frozen until the shop says something that fits. The doubtful sum is not kept as if it were true.</summary>
     async Task<bool> Odd(Tx t, Order o, ShopOrder said)
     {
         await Strange(t, said.Order, $"{said.State}: {said.Cents} cents, {said.BackCents} of them back. Our order is {o.Cents}");
         await t.Do("update till.orders set state = 'failed' where id = @Id and state = 'asked'", new { o.Id }); await Quiet(t, o.Id);
-        if (said.BackCents > 0 && await LotOf(t, o.Id) is { Gone: false, Hold: null }) { var h = new HoldEntry(said.Order, "staff", "part-refund", Math.Min(said.BackCents, o.Cents), null); await t.Journal("hold", h); await SetHold(t, h); }
+        if ((said.State != "charged" || said.BackCents != 0) && await LotOf(t, o.Id) is { Gone: false, Hold: null }) { var h = new HoldEntry(said.Order, "staff", "odd-word", o.PartCents, null); await t.Journal("hold", h); await SetHold(t, h); }
         return false;
     }
     /// <summary>Nothing more to ask the shop, unless a wish still waits.</summary>
