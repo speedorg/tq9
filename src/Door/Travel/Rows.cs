@@ -6,7 +6,7 @@ namespace Online.Travel;
 /// <param name="Number">The number the call asks for: one higher than before.</param>
 /// <param name="AsHome">The number his home knows him by; AsGuest the one of the other community.</param>
 public sealed record Mover1(Guid Home, Guid Account, long Number, Guid AsHome, Guid AsGuest);
-/// <param name="Over">Named in the call, but passed over: he does not stand there under that number any more (TRIP-5).</param>
+/// <param name="Over">Named in the call, but passed over: he does not stand there under that number any more, or an older life may still use him (TRIP-5).</param>
 public sealed record TripEntry(Guid By, Guid Call, string Kind, Guid Other, bool Yes, string? Why, Mover1[] People, Mover1[]? Over = null);
 public sealed record Back1(Guid Home, Guid Account, long Number);
 /// <summary>We bring people home: Number is the new one.</summary>

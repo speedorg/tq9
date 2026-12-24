@@ -126,6 +126,8 @@ FAULTS = [  # line of SPEC, name, tests that must fail, [(file, old, new)]
  ('TRIP-5', 'oldWishEndsNewStay', ['Trips.CallsHome'], [(V+'Stays.cs', ' and p.number = @Number for update', ' for update'), (V+'Rows.cs', 'account = @Account and number = @Number and at <> home', 'account = @Account and at <> home')]),
  ('TRIP-5', 'oneHoldsUpAll', ['Trips.FriendsGoHomeEachByHimself'], [(V+'Trips.cs', 'var go = stand.Where(', 'var go = stand.Length < known.Length ? [] : stand.Where('), (V+'Trips.cs', 'if (go.Length == 0 && stand.Length > 0) throw', 'if (go.Length == 0 && stand.Length == known.Length) throw')]),
  ('TRIP-5', 'takesThePassedOver', ['Trips.FriendsGoHomeEachByHimself'], [(V+'Rows.cs', 'if (e.Over?.Contains(p) == true) continue;', '')]),
+ ('TRIP-5', 'heldGoesToo', ['Trips.OneFriendIsHeld'], [(V+'Trips.cs', 'stand.Where(a => until == null || !rows[a].Named)', 'stand.Where(a => until == null || !rows[a].Named || stand.Length > 1)')]),
+ ('TRIP-5', 'forgetsThePassedOver', ['TripsAlone.PassedOver'], [(V+'Trips.cs', 'over == null ? null : named[true].ToArray()', 'null')]),
  ('TRIP-7', 'anyClock', ['Trips.ClockDiffers'], [(V+'Stays.cs', 'theirs >= ours * 3.0 / 4 && theirs <= ours * 4.0 / 3 ?', 'theirs > double.MinValue ?')]),
  ('TRIP-8', 'staysForEver', ['Trips.DeadCity'], [(V+'Stays.cs', 'if (await Batch(t, "true", new { t.Now })) return false;', '')]),
  ('TRIP-9', 'newLifeAtOnce', ['Trips.CityPutBack', 'Trips.Storm'], [(V+'Stays.cs', 'var why = until != null ? TripWhy.OlderLifeRuns :', 'var why =')]),

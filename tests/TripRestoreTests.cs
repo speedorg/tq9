@@ -54,6 +54,16 @@ public sealed class TripsAlone
         Say.Yes(await c.Post<Yes>("/v1/alive", new AliveAsk(7000, 1, 10, "1"), l.Doors[0].Auth)); Task<bool> Listed() => Shows(c, l.Doors[0].Id); await Later.Until(Listed); Say.Yes(await c.Ban(l.Owner.Account)); await Later.Until(async () => !await Listed());
         Say.Yes(await c.Post<Yes>("/staff/delete", new StaffAsk(l.Owner.Account, "tester"))); Say.Is(Refusals.BadKey, await c.Post<Yes>("/v1/alive", new AliveAsk(7000, 1, 10, "1"), l.Doors[0].Auth));
     }
+    /// <summary>A common way home that passed somebody over says the same after a restore, and moves him no further.</summary>
+    [Fact] public async Task PassedOverAlsoAfterARestore()
+    {
+        await using var o = await Own.Make(); var (s, c) = (o.Stack, new Client(o.Stack) { Patience = 20 }); s.KillAll(); await s.Backup(); foreach (var x in await s.StartAll()) Assert.StartsWith("READY", x);
+        var l = await Land.Make(c, 1, 2, 4); await l.Towns[0].Leave(l.Towns[1], [l.Person(0, 0), l.Person(2, 0)]); var from = l.Doors[0].Id; var w = (await c.Post<WorkAnswer>("/v1/trips/work", new WorkAsk(1), l.Doors[1].Auth)).Ok;
+        Assert.Equal("yes", (await c.Post<CallAnswer>("/v1/trips/reserve", new ReserveAsk(from, w.Reserve[0].Call, 1, true), l.Doors[1].Auth)).Ok.State);
+        async Task<CallAnswer> Go(string call, params (int Player, long Number)[] who) => (await c.Post<CallAnswer>("/v1/trips/return", new ReturnAsk(call, 1, [.. who.Select(p => new Mover(l.Person(p.Player, 1), p.Number, from))]), l.Doors[1].Auth)).Ok;
+        _ = await Go(Guid.NewGuid().ToString(), (0, 2)); var both = Guid.NewGuid().ToString(); (int, long)[] ask = [(0, 7), (2, 2)]; var was = (await Go(both, ask)).People; Assert.Equal(2, was.Length); Assert.All(was, p => Assert.Equal((2L, false), (p.Number, p.Here)));
+        await PutBack(s); Assert.Equal(was, (await Go(both, ask)).People);
+    }
     static async Task<bool> Shows(Client c, string community) => (await c.Get<ServersAnswer>("/v1/servers")).Ok.Servers.Any(x => x.Community == community);
     /// <summary>With a lost journal nobody knows who went where: trips stay shut until a person opens them, and every town has to ask anew.</summary>
     [Fact] public async Task JournalLost()
