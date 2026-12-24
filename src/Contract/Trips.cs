@@ -44,7 +44,7 @@ namespace Online.Contract
     /// <param name="Come">They are here now; they sleep until a permission names them.</param>
     /// <param name="Back">Its own people who are home again.</param>
     /// <param name="LetGo">Guests who called home: send return for them.</param>
-    /// <param name="Calls">All calls of this life that we have and for which it has not said done, also the open ones. It keeps each number on its disk until done got its yes. Is there one that it knew neither when it asked nor knows now, its disk was put back:
+    /// <param name="Calls">All calls of this life that we have and for which it has not said done, also the open ones. It asks one work after the other, and forgets the number of a call only after done got its yes, when it sends the next work. Is there one here that it does not know, its disk was put back:
     /// it closes at once and names a new life. Left out are those from before a restore of ours.</param>
     public sealed record WorkAnswer(CallAnswer[] Answers, Arrival[] Reserve, Arrival[] Come, Stands[] Back, Mover[] LetGo, int NextSeconds, long Centre, string[] Calls);
     /// <param name="Took">False: the places had been given back before. Then we send them home.</param>

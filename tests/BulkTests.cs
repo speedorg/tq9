@@ -24,7 +24,7 @@ public sealed class Calls
         {
             await city.Listen(); Assert.False(city.Gate.IsBack(NewsKinds.FileBack, File)); Assert.True(city.Gate.IsBack(NewsKinds.Build, "0.9.1")); Assert.False(city.Gate.IsBack(NewsKinds.Build, "0.9.2")); Assert.Equal(2, city.Gate.Backs().Count);
         }
-        await c.MoveClock(TimeSpan.FromMinutes(66)); await one.Listen(); Assert.True(one.Gate.IsBack(NewsKinds.FileBack, File)); Assert.False(one.Gate.IsBack(NewsKinds.FileBack, Other)); one.Restart(); Assert.True(one.Gate.IsBack(NewsKinds.FileBack, File));
+        await c.MoveClock(TimeSpan.FromMinutes(61)); await one.Listen(); Assert.True(one.Gate.IsBack(NewsKinds.FileBack, File)); Assert.False(one.Gate.IsBack(NewsKinds.FileBack, Other)); one.Restart(); Assert.True(one.Gate.IsBack(NewsKinds.FileBack, File));
         // the second key was stolen: nothing it signed counts, and another one may sign the same
         s.NewKey(Kinds.Bulk, "b2"); s.WithdrawKey("b1"); await Known(o); await one.Listen(); Assert.False(one.Gate.IsBack(NewsKinds.FileBack, File)); Assert.Empty(one.Gate.Backs()); Say.Is(Refusals.WrongKey, await Send(c, text));
         Say.Yes(await Send(c, s.SignBulk("b2", Body(s, NewsKinds.FileBack, File)))); await one.Listen(); Assert.True(one.Gate.IsBack(NewsKinds.FileBack, File));
@@ -66,8 +66,11 @@ public sealed class Calls
     [Fact] public async Task ManyFit()
     {
         await using var o = await Own.Make(); var (s, c) = (o.Stack, o.C); var city = await c.NewCity(await c.Enter("one")); var o1 = await city.Listen(); var entry = await s.Ask<Guid>("select id from shell.journal limit 1");
-        await s.Sql($"insert into communities.bulk (id, kind, what, text, made) select gen_random_uuid(), 'build-dangerous', 'v' || i, rpad(i || '-', 2048, 'x'), now() from generate_series(1, 900) i; insert into communities.news (community, n, kind, entry, at, bulk) select '{city.Id}', {o1.Next} + row_number() over (order by b.id), b.kind, '{entry}', now(), b.id from communities.bulk b; update communities.community set news = {o1.Next + 900}");
-        for (var i = 0; i < 9 && city.Gate.After != $"{o1.Next + 900}"; i++) { var a = (await city.News()).Ok; Assert.InRange(a.Orders.Length, 1, Signed.MaxLength); Assert.Null(city.Gate.Take(a)); } Assert.Equal($"{o1.Next + 900}", city.Gate.After); Assert.Null(city.Gate.Memory().Back);
+        // signed with a key that the city does not know: it has to keep all of them
+        using var key = System.Security.Cryptography.ECDsa.Create(System.Security.Cryptography.ECCurve.NamedCurves.nistP256); var now = s.Now.ToUnixTimeSeconds();
+        var texts = Enumerable.Range(1, 900).Select(i => Signed.Write(Kinds.Bulk, "zz", key, System.Text.Encoding.UTF8.GetBytes($$"""{"iss":"{{s.World}}","num":{{now}},"iat":{{now}},"kind":"build-dangerous","what":"v{{i}}","from":{{now}},"more":"{{new string('x', 1250)}}"}"""))).ToArray(); Assert.InRange(texts[^1].Length, 1900, 2048);
+        await s.Sql($"insert into communities.bulk (id, kind, what, text, made) select gen_random_uuid(), 'build-dangerous', 'v', x, now() from unnest(string_to_array('{string.Join(',', texts)}', ',')) x; insert into communities.news (community, n, kind, entry, at, bulk) select '{city.Id}', {o1.Next} + row_number() over (order by b.id), b.kind, '{entry}', now(), b.id from communities.bulk b; update communities.community set news = {o1.Next + 900}");
+        for (var i = 0; i < 9 && city.Gate.After != $"{o1.Next + 900}"; i++) { var a = (await city.News()).Ok; Assert.InRange(a.Orders.Length, 1, Signed.MaxLength); Assert.Null(city.Gate.Take(a)); } Assert.Equal($"{o1.Next + 900}", city.Gate.After); Assert.Equal(900, city.Gate.Memory().Back!.Length); Assert.Empty(city.Gate.Backs());
     }
     [Fact] public async Task WhoeverRegistersNow()
     {
@@ -91,6 +94,11 @@ public sealed class Calls
 
 public sealed class CallsAlone
 {
+    /// <summary>LOOKS-1: a door that knows of no till cannot say what he has.</summary>
+    [Fact] public async Task NoTill()
+    {
+        await using var o = await Own.Make(); var c = o.C; var kim = await c.Enter("kim"); var city = await c.NewCity(kim); Say.Yes(await c.Pass(kim, city.Id)); Say.Is(Refusals.TryAgain, await c.As<LooksAnswer>(kim, "/v1/looks", new LooksAsk(city.Id)));
+    }
     /// <summary>The copy is older than the order, than a city and than the word about its place.</summary>
     [Fact] public async Task WeWerePutBack()
     {

@@ -43,6 +43,7 @@ public sealed class TillLine : IDisposable
     /// <summary>What he has and still owns. Without a till nobody can say.</summary>
     public async Task<PurseThing[]> Things(Guid account)
     {
+        if (!There) throw new Refuse(Refusals.TryAgain, 503) { RetryAfter = 60 };
         var (status, text, _) = await Ask("/v1/purse", "{}", account, "", 5);
         return status == 200 && JsonSerializer.Deserialize(text, typeof(PurseAnswer), Json.Default) is PurseAnswer p ? p.Things : throw new Refuse(Refusals.TryAgain, 503) { RetryAfter = 5 };
     }
@@ -75,7 +76,7 @@ static class Purse
                 await TripRequests.Time(h, t); return (p, t.Now);        // one clock for all copies of the door: a later one is never lower
             });
             var rows = Rows(await h.Of<TillLine>().Things(me.Account), h.Of<KeyFolder>().Hash, community); var day = new DateTimeOffset(now.UtcDateTime.Date, TimeSpan.Zero); var until = day + LooksLife;
-            // two cities that lay their statements side by side find no moment that is the same: only the day, and a number that starts elsewhere for each
+            // two cities that lay their statements side by side find no moment that is the same, only the day, and a number that starts elsewhere for each
             var number = now.ToUnixTimeMilliseconds() + (long)(BinaryPrimitives.ReadUInt64BigEndian(HMACSHA256.HashData(h.Of<KeyFolder>().Hash, Encoding.UTF8.GetBytes($"looks-number:{community}:{person}"))) >> 24);
             var (keys, text) = h.Of<Signers>().Both(Kinds.Looks, JsonSerializer.SerializeToUtf8Bytes(new LooksBody(h.Of<DoorSettings>().World, community.ToString(), number, day.ToUnixTimeSeconds(), until.ToUnixTimeSeconds(), person.ToString(), rows), Json.Default.LooksBody));
             return Say(new LooksAnswer(keys, text, until));

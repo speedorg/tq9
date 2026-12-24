@@ -11,9 +11,10 @@ namespace Online.Contract
     /// <param name="Seats">For each person and key of ours, as "person key": is a key withdrawn, anybody may have written its numbers, and they count no more; those of the other keys do.</param>
     /// <param name="Back">The signed texts that call files and programs back, also those whose time has not come and those whose key it does not know yet.</param>
     /// <param name="Unlisted">Until then it does not stand in our list, in seconds.</param>
+    /// <param name="Heard">The latest time that we told it, moved on by what the program ran: so late it is for certain.</param>
     /// <param name="By">The names of our keys that signed what stands here.</param>
     public sealed record GateMemory(string World, string Community, string After, long Life, DateTimeOffset Floor, KeysMemory Keys,
-        Dictionary<string, DateTimeOffset?> Banned, List<string> Gone, string[]? By = null, Dictionary<string, long>? Locked = null, Dictionary<string, SeatUsed>? Seats = null, string[]? Back = null, long? Unlisted = null);
+        Dictionary<string, DateTimeOffset?> Banned, List<string> Gone, string[]? By = null, Dictionary<string, long>? Locked = null, Dictionary<string, SeatUsed>? Seats = null, string[]? Back = null, long? Unlisted = null, DateTimeOffset? Heard = null);
 
     /// <summary>The door of a city: decides without a network who comes in (PASS-2 to 10). One thread at a time.</summary>
     public sealed class CityGate
@@ -58,7 +59,7 @@ namespace Online.Contract
             return now;
         }
         DateTimeOffset? Said() => said is { } s ? s + pc.GetElapsedTime(saidAt) : (DateTimeOffset?)null;
-        public GateMemory Memory() { Now(); return m with { Keys = keys.Memory(), Gone = gone.ToList(), Locked = new Dictionary<string, long>(locked), Seats = new Dictionary<string, SeatUsed>(seats), Banned = new Dictionary<string, DateTimeOffset?>(m.Banned) }; }
+        public GateMemory Memory() { Now(); return m with { Heard = Said() is { } t && !(m.Heard > t) ? t : m.Heard, Keys = keys.Memory(), Gone = gone.ToList(), Locked = new Dictionary<string, long>(locked), Seats = new Dictionary<string, SeatUsed>(seats), Banned = new Dictionary<string, DateTimeOffset?>(m.Banned) }; }
 
         /// <summary>After which number to ask. Was one of the keys withdrawn that signed what we know, somebody else may have written it: then everything is asked anew, and until the whole of it is here the old counts (KEY-6).</summary>
         public string After => Doubt ? anew == null || anew.Doubt ? "0" : anew.m.After : m.After;
@@ -70,8 +71,9 @@ namespace Online.Contract
             return "after=" + After + "&ask=" + asked;
         }
         /// <summary>The list of our keys, from whoever brings it: a player has it with his pass. So a city that cannot reach us learns of a new key and of a withdrawn one (KEY-6).</summary>
-        public int KeyChanges => keys.Changes;
         public string? TakeKeys(string text) => text == keys.Text ? null : keys.Take(text);
+        /// <summary>Rises with each new list and each key that we hear is withdrawn: then a text that was good before is looked at again.</summary>
+        public int KeyChanges => keys.Changes;
 
         /// <summary>Takes over an answer. The same one twice changes nothing, and neither does an older one that arrives late. null = taken over; else why not, and then nothing in it counts but the list of keys.</summary>
         public string? Take(NewsAnswer a)
@@ -127,7 +129,7 @@ namespace Online.Contract
             return looked.Good;
         }
         /// <summary>Did we call this file (by its SHA-256) or this program (by its version) back, and has its time come? By our own time if we told it, else a little later than its clock says: one that is ahead must not shorten the wait.</summary>
-        public bool IsBack(string kind, string what) { var here = Now(); var now = (Said() is { } t ? t < here ? t : here : here - Slack).ToUnixTimeSeconds(); return Backs().Any(c => c.Kind == kind && c.What == what && c.From <= now); }
+        public bool IsBack(string kind, string what) { var here = Now(); var now = (Said() is { } t ? t < here ? t : here : m.Heard > here - Slack ? m.Heard.Value : here - Slack).ToUnixTimeSeconds(); return Backs().Any(c => c.Kind == kind && c.What == what && c.From <= now); }
         /// <summary>Does it stand in our list, as far as we told it?</summary>
         public bool Listed => !(m.Unlisted > Now().ToUnixTimeSeconds());
         string[] With(string by) => m.By == null ? new[] { by } : m.By.Contains(by) ? m.By : m.By.Append(by).ToArray();
