@@ -28,7 +28,7 @@ public sealed class JournalFile(IPlace place)
     public static string Sum(string s) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(s)))[..16];
     static string Write(Line l) { var s = JsonSerializer.Serialize(l, Form); return Sum(s) + " " + s + "\n"; }
     /// <summary>Null = nobody can read it: torn, changed, or no line of ours in spite of a right sum.</summary>
-    static Line? Of(string s)
+    public static Line? Of(string s)
     {
         if (s.Length <= 17 || s[16] != ' ' || s[..16] != Sum(s[17..])) return null;
         try { return JsonSerializer.Deserialize<Line>(s[17..], Form) is { } l && (l.Beat ?? l.Life ?? l.Act?.No) != null && l.Act is null or { Kind: not null, Body.ValueKind: JsonValueKind.Object } ? l : null; } catch (JsonException) { return null; }
@@ -104,14 +104,14 @@ public sealed class Gate(Work work, JournalFile file, Settings s, ILogger<Gate> 
     const string Here = "(select oid::text from pg_database where datname = current_database()) || ' ' || extract(epoch from pg_postmaster_start_time())::text";
     HashSet<Guid> inFile = [], before = []; Damage damage = new();
     readonly SemaphoreSlim one = new(1);
-    long read, lifeFor, beat = -1, lives, life, nextBeat, seenBeat, seenWritten;
+    long read, lifeFor, beat = -1, beatBefore = -1, lives, life, nextBeat, seenBeat, seenWritten;
     bool compared, more;
-    /// <summary>The database (<see cref="Here"/>) for which the file was read, <see cref="lifeFor"/> its life. <see cref="before"/>: what stood in the file when we looked at another one.</summary>
+    /// <summary>The database (<see cref="Here"/>) for which the file was read, <see cref="lifeFor"/> its life. <see cref="before"/>: what stood in the file when we looked at another one, and how far the beat was: between two acts somebody may have logged out.</summary>
     string readFor = "";
     /// <summary>Seconds, for the one question that reads the whole table: with the short limit of a request a program with a large journal would never open.</summary>
     const int Long = 120;
     /// <summary>Acts in one go into the file: after a lost journal all of them wait, and a keeper takes only so much at once.</summary>
-    const int Most = 2000, MostBytes = 4 << 20;
+    const int Most = 2000, MostBytes = 1 << 20;
     volatile string home = "";
     volatile bool open;
     public bool Open => open;
@@ -159,7 +159,7 @@ public sealed class Gate(Work work, JournalFile file, Settings s, ILogger<Gate> 
     {
         if (readFor == now && lifeFor == itsLife) return true;
         if (open) Shut("another database");
-        if (itsLife > lifeFor) before = []; else before.UnionWith(inFile);
+        if (itsLife > lifeFor) (before, beatBefore) = ([], -1); else { before.UnionWith(inFile); beatBefore = Math.Max(beatBefore, beat); }
         (readFor, lifeFor, compared, inFile, damage, read, beat, lives) = (now, itsLife, false, [], new(), 0, -1, 0); return false;
     }
     /// <summary>False = another database than the last time.</summary>
@@ -176,7 +176,7 @@ public sealed class Gate(Work work, JournalFile file, Settings s, ILogger<Gate> 
     {
         more = false;
         // before the transaction, which is ended when it waits for a slow keeper
-        var wrong = file.Gone ? "journal-gone" : More() < 0 ? "journal-cut" : !compared && file.Damaged(damage).New > 0 ? "journal-damaged" : !before.IsSubsetOf(inFile) ? "journal-cut" : null;
+        var wrong = file.Gone ? "journal-gone" : More() < 0 ? "journal-cut" : !compared && file.Damaged(damage).New > 0 ? "journal-damaged" : beat < beatBefore || !before.IsSubsetOf(inFile) ? "journal-cut" : null;
         long? told = null;
         await using (var t = await c.BeginTransactionAsync())
         {
@@ -185,7 +185,7 @@ public sealed class Gate(Work work, JournalFile file, Settings s, ILogger<Gate> 
             if (!row.Open) { Shut(row.Why ?? "shut"); return true; }
             var why = wrong ?? await Misfit(c, t, row);
             if (why != null) { await c.ExecuteAsync($"update {s.Books}.gate set open = false, why = @why", new { why }, t); await t.CommitAsync(); Shut(why); return true; }
-            before = [];
+            (before, beatBefore) = ([], -1);
             var due = (await c.QueryAsync<(long No, Guid Id, DateTime At, string Kind, string Body)>(
                 $"select no, id, at, kind, body::text from {s.Books}.journal where not written order by no limit {Most}", transaction: t)).AsList();
             var (found, size) = (due.Count, 0); due = [.. due.TakeWhile((d, i) => (size += d.Body.Length) < MostBytes || i == 0)]; more = found == Most || due.Count < found;

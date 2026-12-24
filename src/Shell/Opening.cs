@@ -20,18 +20,20 @@ public sealed class Opening(Work work, JournalFile file, Settings set, IReplay o
         var b = set.Books;
         if (journalIsLost) try { file.Create(); } catch (IOException) when (file.There) { }         // one that is there is never touched; this also makes a folder that went with its disk
         if (!file.There) { return $"journal-gone: say --journal-is-lost if you know that {own.Acts} since the copy are lost"; }
-        var (here, counted) = await work.In(t => t.One<(long, long)>($"select life, beat from {b}.gate"));
+        var (here, counted, shut) = await work.In(t => t.One<(long, long, string?)>($"select life, beat, why from {b}.gate"));
         var known = (await work.In(t => t.Many<(Guid Id, bool Written)>($"select id, written from {b}.journal"))).ToDictionary(r => r.Id, r => r.Written);
         // only what the database does not know is kept: the journal of years does not fit into memory
         var (ids, fresh, most, beat, last, missed) = (new HashSet<Guid>(), new List<Entry>(), 1L, 0L, 0L, false);
         var damage = new Damage();
-        var end = file.Each(0, (l, s) =>
+        void See(Line? l, string s)
         {
             damage.See(l, s);
             beat = Math.Max(beat, l?.Beat ?? 0); last = Math.Max(last, l?.Life ?? 0); missed |= l?.Lost == true && l.Life > here;
             if (l?.Act is { } a && ids.Add(a.Id)) { most = Math.Max(most, a.No); if (!known.ContainsKey(a.Id)) fresh.Add(a); }
-        });
-        if (end < 0) return "journal-cut: it got shorter while it was read; nothing was changed";
+        }
+        var end = file.Each(0, See); if (end < 0) return "journal-cut: it got shorter while it was read; nothing was changed";
+        // only the end of the line is missing: a line like any other
+        var tail = file.Tail(end); if (JournalFile.Of(tail) is { } whole) { See(whole, tail); tail = ""; }
         var lost = known.Count(k => k.Value && !ids.Contains(k.Key));
         if (counted > beat + 1 && !journalIsLost) return $"journal-short: the database counted to {counted}, the journal only to {beat}; say --journal-is-lost if you know that {own.Acts} since then are lost";
         var bad = file.Damaged(damage);
@@ -40,7 +42,7 @@ public sealed class Opening(Work work, JournalFile file, Settings set, IReplay o
         if (here > last && !journalIsLost) return "journal-short: the database knows a later life than the journal; say --journal-is-lost if you know that";
         if (lost > 0 && !journalIsLost) return $"journal-short: {lost} acts of the database are not in it; say --journal-is-lost if you know that";
         // a line cut off in the middle: nobody had an answer for it yet, unless the file was cut. The next line ends it, and the gate must not take it for new damage
-        var tail = file.Tail(end); if (tail != "") { damage.See(null, tail); file.Damaged(damage); }
+        if (tail != "") { damage.See(null, tail); file.Damaged(damage); }
         var life = Math.Max(last, here) + 1; var gone = journalIsLost || missed;
         // a third memory beside the keys, for the day when journal and database are both old, and the clock too
         var third = Path.Combine(set.Keys, "life.txt"); if (File.Exists(third) && long.TryParse(File.ReadAllText(third), out var had)) life = Math.Max(life, had + 1);
@@ -64,7 +66,7 @@ public sealed class Opening(Work work, JournalFile file, Settings set, IReplay o
             await t.Do($"select setval(pg_get_serial_sequence('{b}.journal', 'no'), greatest((select max(no) from {b}.journal), @most, 1))", new { most });
             var said = await own.Done(t, gone);
             await t.Do($"update {b}.gate set life = @life, open = true, why = null, beat = @beat, written = @Count", new { life, beat, ids.Count });
-            return $"open, life {life}, {n} acts replayed, {said}{(damage.All > bad.All ? "; the last line was cut off in the middle: an act nobody had an answer for, or somebody cut the file" : "")}";
+            return $"open, life {life}, {n} acts replayed, {said}{(damage.All > bad.All ? "; the last line was cut off in the middle: an act nobody had an answer for, or somebody cut the file" : "")}{(shut == null ? "" : "; it was shut because of " + shut)}";
         }, replaying: true);
     }
 }

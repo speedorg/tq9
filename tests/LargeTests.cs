@@ -71,6 +71,9 @@ public sealed class Large
         await using var o = await Own.Make(); var s = o.Stack; Say.Yes(await o.C.Ban((await o.C.Enter("kim")).Account)); await s.Backup(); s.KillAll(); var other = new Line(new Entry(99, Guid.NewGuid(), DateTimeOffset.UnixEpoch, "ban", JsonSerializer.SerializeToElement(new { a = 1 })));
         var f = s.File; f.Append([other]); var all = await File.ReadAllBytesAsync(f.Path); await File.WriteAllBytesAsync(f.Path, all[..^30]); await s.Restore(); var (code, said) = await s.Open(); Assert.True(code == 0 && said.Contains("cut off in the middle"), said);
         foreach (var x in await s.StartAll()) Assert.StartsWith("READY", x); Assert.Equal("open", await s.StateOf()); Assert.Equal((1, 0), f.Damaged());
+        // only the end of the last line is missing: its act counts
+        s.KillAll(); var more = new Line(other.Act! with { Id = Guid.NewGuid(), No = 100, Kind = "free", Body = JsonSerializer.SerializeToElement(new { account = Guid.NewGuid(), by = "tester" }) }); f.Append([more]); all = await File.ReadAllBytesAsync(f.Path); await File.WriteAllBytesAsync(f.Path, all[..^1]);
+        (code, said) = await s.Open(); Assert.True(code == 0 && said.Contains(" 1 acts replayed") && !said.Contains("cut off"), said); foreach (var x in await s.StartAll()) Assert.StartsWith("READY", x); Assert.Equal("open", await s.StateOf()); s.KillAll();
         // and if it is written whole later on, it does not make room for another bad line
         f.Append([other]); await File.AppendAllTextAsync(f.Path, "abc\n"); Assert.Equal((1, 1), f.Damaged());
     }
@@ -82,6 +85,13 @@ public sealed class Large
         await using var db = NpgsqlDataSource.Create(await s.AdminLine()); var (work, set) = await Ours(db, s); var gate = new Gate(work, s.File, set, NullLogger<Gate>.Instance); Assert.True(await gate.Push(), gate.Why);
         await s.Restore(); await File.WriteAllBytesAsync(s.File.Path, old); s.File.Append(Enumerable.Repeat(new Line(Beat: 0), 60));        // and it has grown since, so its length tells nothing
         for (var i = 0; i < 5; i++) Assert.False(await gate.Push()); Assert.Equal("shut, journal-cut", await s.StateOf());
+    }
+    [Fact] public async Task BothPutBackBetweenTwoActs()
+    {
+        // no act since, only beats: but somebody may have logged out, and that stands in no journal
+        await using var o = await Own.Make(); var s = o.Stack; s.KillAll(); await using var db = NpgsqlDataSource.Create(await s.AdminLine()); var (work, set) = await Ours(db, s); set.BeatSeconds = 0;
+        var gate = new Gate(work, s.File, set, NullLogger<Gate>.Instance); Assert.True(await gate.Push(), gate.Why); await s.Backup(); var old = await File.ReadAllBytesAsync(s.File.Path); await Later.Until(() => gate.Push()); for (var i = 0; i < 3; i++) Assert.True(await gate.Push(), gate.Why);
+        await s.Restore(); await File.WriteAllBytesAsync(s.File.Path, old); for (var i = 0; i < 5; i++) Assert.False(await gate.Push()); Assert.Equal("shut, journal-cut", await s.StateOf());
     }
     [Fact] public async Task ThousandsWait()
     {

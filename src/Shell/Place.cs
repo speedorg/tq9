@@ -24,7 +24,8 @@ public sealed class FolderPlace(string folder) : IPlace
     public bool There => File.Exists(Path);
     /// <summary>"Not there" and "cannot look" are two things: a share that is away for a moment must not shut us for good.</summary>
     public bool Gone => !There && (Directory.Exists(folder) ? true : throw new IOException("the folder of the journal is away"));
-    public long Length => new FileInfo(Path).Length;
+    /// <summary>Of the opened file: a share may answer the question about the folder from memory.</summary>
+    public long Length { get { using var f = new FileStream(Path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite); return f.Length; } }
     public void Create(byte[] first)
     {
         Directory.CreateDirectory(folder);
