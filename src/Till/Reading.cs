@@ -1,0 +1,90 @@
+using Online.Contract;
+using Online.Shell;
+
+namespace Online.Till;
+
+
+// Looking at the books, and playing the journal again (TILL-8, 9)
+public sealed partial class Books
+{
+    // ---------------------------------------------------------------- reading and checking
+
+    public static async Task<string> StateOf(Tx t, long id, Guid account) =>
+        await t.One<string>("select state from till.orders where id = @id and account = @account", new { id, account }) ?? throw new Refuse(Refusals.NoSuchOrder, 404);
+    public static Task<bool> SalesOpen(Tx t) => t.One<bool>("select coalesce(until > @Now, false) from till.sales", new { t.Now });
+    public static async Task<TillAnswer> State(Tx t)
+    {
+        var (until, why) = await t.One<(DateTimeOffset?, string?)>("select until, why from till.sales");
+        var held = await t.Many<(long Id, Guid Account, string Hold, string? Why, long Size, long Cents, long Back, int Asks)>("select l.id, l.account, l.hold, l.hold_why, l.size, o.cents, o.part_cents, o.asks from till.lot l join till.orders o on o.id = l.id where l.hold is not null order by l.made limit 200");
+        var odd = (await t.Many<(long Id, string Word)>("select order_id, word from till.doubt where not judged and order_id = any(@ids)", new { ids = held.Select(l => l.Id).ToArray() })).ToLookup(x => x.Id, x => x.Word);
+        return new(until, why, await t.One<long>("select count(*) from till.orders where ask_at is not null"), [.. held.Select(l => new HeldLot(l.Id.ToString(), l.Account.ToString(), l.Hold, l.Why, l.Size, l.Cents, l.Back, l.Asks, [.. odd[l.Id]]))],
+            [.. (await t.Many<(string No, string Said, DateTimeOffset At)>("select order_no, said, at from till.strange order by at desc limit 200")).Select(x => new StrangeWord(x.No, x.Said, x.At))]);
+    }
+
+    public async Task<PurseAnswer> Purse(Tx t, Guid account)
+    {
+        // the orders first: one that is paid in between then stands there as under way, never as nothing
+        var orders = await t.Many<Order>(OrderRow + " where account = @account and (state <> 'failed' or made > @from) order by made desc, id", new { account, from = t.Now.AddDays(-30) }); var lots = await t.Many<Lot>(LotRow + " where account = @account and not gone order by made, id", new { account });
+        var things = await t.Many<(Guid Id, string Sku, long Coins, DateTimeOffset Made)>("select id, sku, coins, made from till.spending where account = @account and ended is null order by made desc, id", new { account });
+        return new(lots.Where(l => l.Hold == null).Sum(l => l.Free), lots.Where(l => l.Hold != null).Sum(l => l.Free), [.. things.Select(x => new PurseThing(x.Id.ToString(), x.Sku, x.Coins, x.Made))],
+            [.. orders.Select(o => new PurseOrder(o.Id.ToString(), o.Pack, o.Coins, o.Cents, o.State, lots.FirstOrDefault(l => l.Id == o.Id)?.Hold, o.Made))]);
+    }
+    public async Task<WaresAnswer> Wares(Tx t) => new([.. await t.Many<Pack>("select sku, coins, cents from till.pack where for_sale order by coins, sku")], [.. await t.Many<Thing>("select sku, coins from till.thing where for_sale order by sku")]);
+
+    /// <summary>TILL-9: do the books add up? One question, so that everything is seen at one moment. Null = yes.</summary>
+    public static Task<string?> Check(Tx t) => t.One<string>("""
+        select string_agg(wrong, '; ') from (
+        select 'lot ' || l.id || ' does not add up' as wrong from till.lot l left join
+            (select p.lot, sum(p.coins) as used from till.part p join till.spending s on s.id = p.spending where s.ended is null group by p.lot) u on u.lot = l.id
+            where l.free + coalesce(u.used, 0) <> case when l.gone then 0 else l.size end
+        union all select 'spending ' || s.id || ' does not add up' from till.spending s left join (select spending, sum(coins) as paid from till.part group by spending) p on p.spending = s.id where s.coins <> coalesce(p.paid, 0)
+        union all select 'spending ' || s.id || ' took coins of somebody else' from till.spending s join till.part p on p.spending = s.id join till.lot l on l.id = p.lot where l.account <> s.account
+        union all select 'order ' || o.id || ' does not fit its lot' from till.orders o left join till.lot l on l.id = o.id
+            where case o.state when 'paid' then l.id is null or l.gone or not l.bought or l.size <> o.coins or l.account <> o.account when 'back' then l.id is not null and not l.gone else l.id is not null end
+        union all select 'lot ' || l.id || ' has no order' from till.lot l where l.bought and not exists (select from till.orders o where o.id = l.id)
+        limit 10) x
+        """, null, 60);
+
+    // ---------------------------------------------------------------- after a restore
+
+    /// <summary>One line of the journal once more. An act on something nobody knows (the journal itself was damaged) is kept for staff and holds up nothing.</summary>
+    public static async Task Again(Tx t, Entry a)
+    {
+        T Of<T>() => System.Text.Json.JsonSerializer.Deserialize<T>(a.Body, JournalFile.Form)!;
+        async Task<bool> Known(string id, string table = "orders")
+        {
+            if (await t.One<bool>($"select exists (select from till.{table} where id = @id)", new { id = long.Parse(id) })) return true;
+            await Strange(t, id, "journal: " + a.Kind + " without its order"); return false;
+        }
+        switch (a.Kind)
+        {
+            case "asked": await SetAsked(t, Of<AskedEntry>(), a.At); break;
+            case "paid": { var e = Of<PaidEntry>(); if (await Known(e.Order)) await SetPaid(t, e, a.At); break; }
+            case "spent": { var e = Of<SpentEntry>(); foreach (var p in e.Parts) if (!await Known(p.Lot, "lot")) return;
+                foreach (var p in e.Parts) if (await LotOf(t, long.Parse(p.Lot)) is not { } l || l.Free < p.Coins) { await Strange(t, p.Lot, "journal: spent more than was there"); return; }
+                await SetSpent(t, e, a.At); break; }
+            case "hold": { var e = Of<HoldEntry>(); if (await Known(e.Order)) await SetHold(t, e); break; }
+            case "doubt": { var e = Of<DoubtEntry>(); if (await Known(e.Order)) await SetDoubt(t, e); break; }
+            case "free": { var e = Of<FreeEntry>(); if (await Known(e.Order)) await SetFree(t, e); break; }
+            case "back": { var e = Of<BackEntry>(); if (await Known(e.Order)) await SetBack(t, e, a.At); break; }
+            case "sales": await SetSales(t, Of<SalesEntry>()); break;
+            case "let": break;                                                   // an hour that is over; whoever still wants it says so again
+            case "gift": await SetGift(t, Of<GiftEntry>(), a.At); break;
+            default: throw new InvalidOperationException($"the journal has an act this program does not know: {a.Kind}");
+        }
+    }
+}
+
+/// <summary>After the journal was played: the shop is asked about everything that was under way, and nothing is on sale before the books were checked.</summary>
+public sealed class Replay : IReplay
+{
+    public string Acts => "orders, coins and refunds";
+    public Task NewLife(Tx t, long life) => Task.CompletedTask;
+    public Task Again(Tx t, Entry act) => Books.Again(t, act);
+    public async Task<string> Done(Tx t)
+    {
+        var n = await t.Do("update till.orders o set ask_at = @Now, asks = 0 where state = 'asked' or exists (select from till.lot l where l.id = o.id and (l.hold = 'wish' or l.hold_why = 'many-backs'))", new { t.Now });
+        await t.Do("update till.sales set until = null, checked = null, heard = null, let_until = null, why = case when why = 'staff' then why else 'restored' end");
+        return $"{n} orders to ask the shop about";
+    }
+}

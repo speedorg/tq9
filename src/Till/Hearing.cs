@@ -1,0 +1,137 @@
+using Online.Contract;
+using Online.Shell;
+
+namespace Online.Till;
+
+
+// What the shop says, and money that goes back (TILL-3 to 5, 7, 8, 10)
+public sealed partial class Books
+{
+    /// <summary>TILL-3 to 5, 9: what the shop says now becomes true here, once. Every road ends here: its answer, our question, its report.</summary>
+    /// <returns>True when it is a word about money that fits our order. Nothing may be freed after any other word.</returns>
+    public async Task<bool> Hear(Tx t, ShopOrder said)
+    {
+        if (said.State.Length > 40) said = said with { State = said.State[..40] };
+        if (!long.TryParse(said.Order, out var id) || await Held(t, id) is not { } o) { await Strange(t, said.Order, $"{said.State} {said.Cents}: an order we do not know"); return false; }
+        if (said.State is "charged" && (said.Cents, said.BackCents) != (o.Cents, 0) || said.State is "back" && (said.Cents, said.BackCents) != (o.Cents, o.Cents) || said.State is "part" && (said.Cents != o.Cents || said.BackCents < 1 || said.BackCents >= o.Cents)) return await Odd(t, o, said);
+        switch (said.State)
+        {
+            case not ("charged" or "part" or "back") when said.BackCents != 0: return await Odd(t, o, said);
+            case "none" when o.State == "asked" && o.Made < t.Now.AddHours(-1):
+            case "begun" when o.State == "asked" && o.Made < t.Now.AddDays(-1):
+            case "failed" when o.State == "asked":
+                await t.Do("update till.orders set state = 'failed', ask_at = null where id = @id", new { id }); return false;      // charged later all the same? then it still counts
+            case "none" or "begun" or "failed": if (o.State == "paid" && (said.State != "begun" || o.Made < t.Now.AddHours(-1))) await Strange(t, said.Order, said.State + ", but it is paid for here"); return false;
+            case "charged": await Paid(t, o); break;
+            case "part":
+                await Paid(t, o);
+                if (said.BackCents > o.PartCents && await LotOf(t, id) is { Gone: false } l)
+                {
+                    // a wish goes on, and money that went back whole stays frozen for that: only the sum is noted
+                    var stays = l.Hold == "wish" || l.HoldWhy == "many-backs";
+                    var h = new HoldEntry(said.Order, stays ? l.Hold! : "staff", stays ? l.HoldWhy : "part-refund", said.BackCents, null); await t.Journal("hold", h); await SetHold(t, h);
+                }
+                break;
+            case "back": await Back(t, o); return true;
+            case not ("none" or "begun" or "failed") when o.State == "paid": return await Odd(t, o, said);
+            default: if (o.State == "asked" && o.Made < t.Now.AddDays(-1)) await t.Do("update till.orders set state = 'failed', ask_at = null where id = @id", new { id }); await Strange(t, said.Order, "a word we do not know: " + said.State); return false;
+        }
+        await Quiet(t, id); return true;
+    }
+    /// <summary>TILL-4: a word that cannot belong to our order. A person reads it; nothing is booked and nothing freed. An open order ends, so it blocks nobody's limit (paid all the same? then the right word still counts).
+    /// If it speaks of money that went back, the doubt stays with the order, whatever comes after, until a person has judged this very word. The sum itself is not kept as if it were true.</summary>
+    static async Task<bool> Odd(Tx t, Order o, ShopOrder said)
+    {
+        await Strange(t, said.Order, $"{said.State}: {said.Cents} cents, {said.BackCents} of them back. Our order is {o.Cents}");
+        await t.Do("update till.orders set state = 'failed' where id = @Id and state = 'asked'", new { o.Id }); await Quiet(t, o.Id);
+        var e = new DoubtEntry(said.Order, $"{said.State} {said.Cents} {said.BackCents}");
+        if ((said.State != "charged" || said.BackCents != 0) && o.State != "back" && !await t.One<bool>("select exists (select from till.doubt where order_id = @Id and word = @Word) or (select count(*) >= 20 from till.doubt where order_id = @Id and not judged)", new { o.Id, e.Word })) { await t.Journal("doubt", e); await SetDoubt(t, e); }
+        return false;
+    }
+    static async Task SetDoubt(Tx t, DoubtEntry e)
+    {
+        var id = long.Parse(e.Order); await t.Do("insert into till.doubt (order_id, word) values (@id, @Word) on conflict do nothing", new { id, e.Word });
+        await t.Do("update till.orders set state = 'failed', ask_at = null where id = @id and state = 'asked'", new { id });
+        await t.Do("update till.lot set hold = 'staff', hold_why = 'odd-word' where id = @id and hold is null and not gone", new { id });
+    }
+    const string Unjudged = "exists (select from till.doubt where order_id = @id and not judged)";
+    static Task<List<string>> Doubts(Tx t, long id) => t.Many<string>("select word from till.doubt where order_id = @id and not judged", new { id });
+    /// <summary>Nothing more to ask the shop, unless a wish still waits.</summary>
+    static Task Quiet(Tx t, long id) => t.Do("update till.orders set ask_at = null where id = @id and not exists (select from till.lot l where l.id = orders.id and l.hold = 'wish')", new { id });
+    static async Task Paid(Tx t, Order o)
+    {
+        if (o.State is "paid" or "back") return;             // heard before; "back" is the last word
+        var e = new PaidEntry(o.Id.ToString()); await t.Journal("paid", e); await SetPaid(t, e, t.Now);
+    }
+    static async Task SetPaid(Tx t, PaidEntry e, DateTimeOffset at)
+    {
+        var id = long.Parse(e.Order);
+        if (await t.Do("update till.orders set state = 'paid' where id = @id and state in ('asked', 'failed')", new { id }) == 1)
+            await t.Do("insert into till.lot (id, account, bought, size, free, made, hold, hold_why) select id, account, true, coins, coins, @at, case when " + Unjudged + " then 'staff' end, case when " + Unjudged + " then 'odd-word' end from till.orders where id = @id", new { id, at });
+    }
+    public static Task Strange(Tx t, string order, string said) =>
+        t.Do("insert into till.strange (order_no, said, at) values (@order, @said, @Now) on conflict do nothing", new { order = order.Length > 40 ? order[..40] : order, said, t.Now });
+
+    // ---------------------------------------------------------------- giving back
+
+    /// <summary>TILL-7: the lot is frozen and the wish written, here and in the journal; only then the shop is called. Nothing is given back on any other road.</summary>
+    public async Task Wish(Tx t, long id, Guid? account, string? by, Guid? request = null)
+    {
+        if (await Held(t, id) is not { } o || account is { } a && a != o.Account) throw new Refuse(Refusals.NoSuchOrder, 404);
+        if (request is { } r && await t.Did(r, "hold", "order", id.ToString()) || o.State == "back") return;       // sent late once more: it does not wish again after a no
+        if (await LotOf(t, id) is not { } l) throw new Refuse(Refusals.NotPaid, 409);
+        if (l.Hold == "wish" && by == null) return;
+        if (l.Hold != null && by == null) throw new Refuse(Refusals.Frozen, 409);
+        if (by == null && (l.Denied || o.Made < t.Now.AddDays(-set.WishDays))) throw new Refuse(Refusals.TooLate, 409);
+        var e = new HoldEntry(id.ToString(), "wish", null, o.PartCents, by); await t.Journal("hold", e, request); await SetHold(t, e);
+        await t.Do("update till.orders set ask_at = @at, asks = 0 where id = @id", new { id, at = by == null ? t.Now.AddSeconds(set.ShopSeconds * 4) : t.Now });       // his own request calls the shop at once; the queue only if that dies
+    }
+    static async Task SetHold(Tx t, HoldEntry e)
+    {
+        var id = long.Parse(e.Order);
+        await t.Do("update till.lot set wishes = wishes + case when @Hold = 'wish' and (hold is distinct from 'wish' or @By::text is not null) then 1 else 0 end, hold = @Hold, hold_why = @Why, denied = denied or @Denied where id = @id and not gone", new { id, e.Hold, e.Why, e.Denied, e.By });
+        await t.Do("update till.orders set part_cents = greatest(part_cents, @PartCents), ask_at = case when @Hold = 'wish' then ask_at end where id = @id", new { id, e.PartCents, e.Hold });
+    }
+    /// <summary>The shop said no for good: the coins are free again, and he cannot wish it a second time. If a part went back before, a person looks at it again.</summary>
+    /// <param name="wish">Which wish it is an answer to: a late one ends no newer wish.</param>
+    public async Task Deny(Tx t, long id, int wish)
+    {
+        if (await Held(t, id) is not { } o || await LotOf(t, id) is not { Hold: "wish" } || await t.One<int>("select wishes from till.lot where id = @id", new { id }) != wish) return;
+        // one line, not two: half of it would free coins whose money is partly gone
+        if (o.PartCents > 0 || (await Doubts(t, id)).Count > 0) { var h = new HoldEntry(id.ToString(), "staff", o.PartCents > 0 ? "part-refund" : "odd-word", o.PartCents, null, true); await t.Journal("hold", h); await SetHold(t, h); }
+        else { var e = new FreeEntry(id.ToString(), true, null); await t.Journal("free", e); await SetFree(t, e); }
+    }
+    static async Task SetFree(Tx t, FreeEntry e)
+    {
+        var id = long.Parse(e.Order);
+        await t.Do("update till.lot set hold = null, hold_why = null, denied = denied or @Denied where id = @id and not gone", new { id, e.Denied }); await Quiet(t, id);
+        if (e.By != null) await t.Do("update till.doubt set judged = true where order_id = @id", new { id });
+    }
+
+    /// <summary>TILL-5, 10: the money went back at the shop. Too many of these in one hour, and a person looks first: the lot stays frozen until he says so, however long that takes.</summary>
+    async Task Back(Tx t, Order o)
+    {
+        if (o.State == "back") return;
+        var lot = await LotOf(t, o.Id); var how = lot?.Hold == "wish" ? "wish" : "shop";
+        if (lot is { Gone: false } && how == "shop")
+        {
+            await t.Do("select one from till.sales for update");           // counted one after the other
+            if (await t.One<bool>("select (let_until is null or let_until <= @Now) and (@waits or (select count(*) from till.orders where back_how = 'shop' and back_at > @from) >= @MostBacks) from till.sales", new { waits = lot.HoldWhy == "many-backs", t.Now, from = t.Now.AddHours(-1), set.MostBacks }))
+            {
+                if (lot.HoldWhy != "many-backs") { var h = new HoldEntry(o.Id.ToString(), "staff", "many-backs", o.PartCents, null); await t.Journal("hold", h); await SetHold(t, h); }
+                return;
+            }
+        }
+        var e = new BackEntry(o.Id.ToString(), how); await t.Journal("back", e); await SetBack(t, e, t.Now);
+    }
+    /// <summary>The rest of the lot goes; what it helped to buy ends; other lots get back what they had paid towards it.</summary>
+    static async Task SetBack(Tx t, BackEntry e, DateTimeOffset at)
+    {
+        var id = long.Parse(e.Order);
+        if (await t.Do("update till.orders set state = 'back', ask_at = null, back_at = @at, back_how = @How where id = @id and state <> 'back'", new { id, at, e.How }) != 1) return;
+        var hit = await t.Many<Guid>("select s.id from till.spending s join till.part p on p.spending = s.id where p.lot = @id and s.ended is null", new { id });
+        await t.Do("update till.lot l set free = l.free + x.coins from (select lot, sum(coins)::bigint as coins from till.part where spending = any(@hit) group by lot) x where l.id = x.lot and l.id <> @id and not l.gone", new { hit = hit.ToArray(), id });
+        await t.Do("update till.spending set ended = @at where id = any(@hit)", new { hit = hit.ToArray(), at });
+        await t.Do("update till.lot set free = 0, gone = true, hold = null, hold_why = null where id = @id", new { id });
+    }
+}
