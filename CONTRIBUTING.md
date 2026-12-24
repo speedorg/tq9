@@ -1,0 +1,12 @@
+# How a change gets in
+
+One command checks everything: `bash tools/check.sh` (needs the .NET SDK of `global.json`, Docker, Node and Java). It builds, runs all tests against a real PostgreSQL and the quick runs of the models.
+
+1. One promise of `SPEC.md` per pull request, under about 400 lines. The promise and its test change in the same pull request.
+2. A dangerous promise gets a planted fault in `faults/run.py`: the test must go red with it.
+3. `check` is green.
+4. Two independent reviews at high effort, by two different reviewers, on every change. A true finding is fixed with a test; a false one is answered in one sentence. Then the thread is resolved.
+5. The review on GitHub starts by itself only where money, login or a restore is touched, once per pull request. Other reviewers may come; nobody waits for them.
+6. `gh pr merge --auto`: the merge queue does the rest.
+
+Never in this repository: names of people, products or companies, addresses of private networks, keys (also no test keys that look real). What was pushed once stays public, so the whole diff is searched before every push.
