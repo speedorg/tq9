@@ -1,0 +1,15 @@
+# Only code reaches the reviewer.
+reviews:
+  profile: chill
+  poem: false
+  sequence_diagrams: false
+  path_filters: ["**/*.cs", "**/*.sql", "**/*.csproj"]
+  path_instructions:
+    - path: "**/*.cs"
+      instructions: >-
+        Server code with money, logins and restores. Whole numbers for money, time handed in from outside, one database
+        transaction per request, every request safe to send twice. Report bugs that lose, double or leak something,
+        or that a retry, a crash or two requests at once can trigger; skip style.
+  auto_review:
+    enabled: true
+    auto_incremental_review: false   # one review per pull request; ask for another with a comment
