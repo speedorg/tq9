@@ -59,7 +59,9 @@ namespace Online.Contract
             return now;
         }
         DateTimeOffset? Said() => said is { } s ? s + pc.GetElapsedTime(saidAt) : (DateTimeOffset?)null;
-        public GateMemory Memory() { Now(); return m with { Heard = Said() is { } t && !(m.Heard > t) ? t : m.Heard, Keys = keys.Memory(), Gone = gone.ToList(), Locked = new Dictionary<string, long>(locked), Seats = new Dictionary<string, SeatUsed>(seats), Banned = new Dictionary<string, DateTimeOffset?>(m.Banned) }; }
+        /// <summary>So late it is for certain, as far as we told it: a clock that is a little ahead of ours ends no ban early and calls nothing back early.</summary>
+        DateTimeOffset Sure(DateTimeOffset here) { var sure = Said() ?? (m.Heard > here - Slack ? m.Heard.Value : here - Slack); return sure < here ? sure : here; }
+        public GateMemory Memory() { Now(); return m with { Heard = Said() ?? m.Heard, Keys = keys.Memory(), Gone = gone.ToList(), Locked = new Dictionary<string, long>(locked), Seats = new Dictionary<string, SeatUsed>(seats), Banned = new Dictionary<string, DateTimeOffset?>(m.Banned) }; }
 
         /// <summary>After which number to ask. Was one of the keys withdrawn that signed what we know, somebody else may have written it: then everything is asked anew, and until the whole of it is here the old counts (KEY-6).</summary>
         public string After => Doubt ? anew == null || anew.Doubt ? "0" : anew.m.After : m.After;
@@ -129,7 +131,7 @@ namespace Online.Contract
             return looked.Good;
         }
         /// <summary>Did we call this file (by its SHA-256) or this program (by its version) back, and has its time come? By our own time if we told it, else a little later than its clock says: one that is ahead must not shorten the wait.</summary>
-        public bool IsBack(string kind, string what) { var here = Now(); var now = (Said() is { } t ? t < here ? t : here : m.Heard > here - Slack ? m.Heard.Value : here - Slack).ToUnixTimeSeconds(); return Backs().Any(c => c.Kind == kind && c.What == what && c.From <= now); }
+        public bool IsBack(string kind, string what) { var here = Now(); var now = Sure(here).ToUnixTimeSeconds(); return Backs().Any(c => c.Kind == kind && c.What == what && c.From <= now); }
         /// <summary>Does it stand in our list, as far as we told it?</summary>
         public bool Listed => !(m.Unlisted > Now().ToUnixTimeSeconds());
         string[] With(string by) => m.By == null ? new[] { by } : m.By.Contains(by) ? m.By : m.By.Append(by).ToArray();
@@ -200,7 +202,7 @@ namespace Online.Contract
         }
         string? NotHere(string who, DateTimeOffset now) =>
             gone.Contains(who) ? Refusals.Gone : locked.ContainsKey(who) ? Refusals.BeingSettled
-            : m.Banned.TryGetValue(who, out var end) && (end == null || end > (Said() ?? now - Slack)) ? Refusals.Banned : null;      // a clock a little ahead of ours ends no ban early
+            : m.Banned.TryGetValue(who, out var end) && (end == null || end > Sure(now)) ? Refusals.Banned : null;      // a clock a little ahead of ours ends no ban early
 
         /// <summary>A second player with a seat pass (SEAT-3, 4). null = come in. The city writes its memory down before he plays: the number is used now.</summary>
         /// <param name="pc">The mark of the PC on whose line he speaks.</param>

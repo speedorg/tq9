@@ -39,6 +39,8 @@ public sealed class Calls
         var body = o1 with { After = o1.Next, Next = n + 1, Orders = [.. bad, new(n + 1, NewsKinds.Banned, "somebody", 1)], Ask = null, Now = s.Now.ToUnixTimeMilliseconds() };
         string Signs(OrdersBody b) => s.SignWith("orders-o1.pem", Kinds.Orders, "o1", JsonSerializer.SerializeToUtf8Bytes(b, Json.Default.OrdersBody)); Assert.Null(city.Gate.Take(new(s.KeysNow, Signs(body))));
         Assert.Empty(city.Gate.Backs()); Assert.False(city.Gate.IsBack(NewsKinds.FileBack, File)); Assert.False(city.Gate.IsBack(NewsKinds.FileBack, Other)); Assert.True(city.Gate.Memory().Banned.ContainsKey("somebody"));
+        // what can never count is not kept
+        Assert.DoesNotContain("x", city.Gate.Memory().Back ?? []);
         // only the inner text says what is called back
         n += 2; Assert.Null(city.Gate.Take(new(s.KeysNow, Signs(body with { After = n - 1, Next = n, Orders = [new(n, NewsKinds.Build, null, 1, null, null, Other, good)] })))); Assert.True(city.Gate.IsBack(NewsKinds.FileBack, File)); Assert.False(city.Gate.IsBack(NewsKinds.Build, Other)); n--;
         // an order about a person needs one

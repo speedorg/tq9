@@ -107,7 +107,7 @@ public sealed class Trips(Shared s) : Backend(s)
     {
         var seed = Environment.TickCount * 7 + part; var many = int.Parse(Environment.GetEnvironmentVariable("ONLINE_TRIPS") ?? "3"); var (back, steps, moved, abroad) = (0, 0, 0L, 0); var each = new List<string>();
         // in about one storm of ten nobody happens to be abroad with a permission: then more storms, until they show something
-        for (var n = 0; n < many || n < many * 4 && !(moved > many * 5 && abroad > many * 3); n++)
+        var n = 0; for (; n < many || n < many * 4 && !(moved > n * 5 && abroad > n * 3); n++)
         {
             var dice = new Random(seed + n * 1000); var l = await Land.Make(C, seed + n * 1000, trouble: true); foreach (var w in l.Towns) w.Rate = 0.8 + dice.NextDouble() * 0.45; if (dice.Next(3) == 0) l.Towns[0].Rate = 0.5;
             var copies = l.Towns.Select(w => w.D.Copy()).ToArray();
@@ -123,7 +123,7 @@ public sealed class Trips(Shared s) : Backend(s)
             }
             catch (Exception e) when (e is not Xunit.Sdk.XunitException) { throw new InvalidOperationException($"seed {seed + n * 1000}: {e.Message}\n{l.Story}", e); }
         }
-        Assert.True(moved > many * 5 && abroad > many * 3, $"{moved} travelled, {abroad} seen awake abroad: this storm shows nothing. Seed {seed}; {string.Join("; ", each)}"); Console.WriteLine($"TRIPS: seed {seed}, {steps} steps, {moved} hand-overs, {abroad} times somebody seen awake abroad ({string.Join("; ", each)}), {back} towns put back, nobody twice, nobody lost");
+        Assert.True(moved > n * 5 && abroad > n * 3, $"{moved} travelled, {abroad} seen awake abroad: this storm shows nothing. Seed {seed}; {string.Join("; ", each)}"); Console.WriteLine($"TRIPS: seed {seed}, {steps} steps, {moved} hand-overs, {abroad} times somebody seen awake abroad ({string.Join("; ", each)}), {back} towns put back, nobody twice, nobody lost");
     }
     [Fact] public async Task SameAnswer()
     {
