@@ -107,19 +107,19 @@ public sealed class Counter(Work work, Gate gate, IShop shop, Books books, TillS
     /// <summary>TILL-10: nothing is freed unless the shop's word fits. An order we do not know is no question for the shop, and a release that is done needs none.</summary>
     public async Task BeforeRelease(long id, Guid request)
     {
-        if (!await In(t => t.One<bool>("select exists (select from till.orders where id = @id)", new { id }))) throw new Refuse(Refusals.NoSuchOrder, 404);
+        if (!await In(t => t.One<bool>("select exists (select from till.lot where id = @id and bought)", new { id }))) throw new Refuse(Refusals.NoSuchOrder, 404);
         if (!await In(t => t.Did(request, "free", "order", id.ToString())) && !await Look(id)) throw new Refuse(Refusals.Frozen, 409);
     }
 
     /// <summary>TILL-7: carries out a wish. The call goes out only when the wish is in the journal; silence means the same call again, later.</summary>
     public async Task Settle(long id)
     {
-        if (await In(t => t.One<long?>("select o.cents from till.lot l join till.orders o on o.id = l.id where l.id = @id and l.hold = 'wish'", new { id })) is not { } cents || !await gate.Push()) { await Look(id); return; }
+        if (await In(t => t.One<(long Cents, int Wish)?>("select o.cents, l.wishes from till.lot l join till.orders o on o.id = l.id where l.id = @id and l.hold = 'wish'", new { id })) is not { } our || !await gate.Push()) { await Look(id); return; }
         // the bank may have been faster: money that went back already is not asked for a second time. And never another sum than ours
-        var now = await shop.Ask(id); if (now.State is not ("charged" or "part") || now.Cents != cents) { await Hear(now); return; }
-        if (now.State == "part") await Hear(now);           // a part that went back is written down before anything else, so a "no" never frees coins past a person
+        var now = await shop.Ask(id); if (now.State is not ("charged" or "part") || now.Cents != our.Cents) { await Hear(now); return; }
+        if (now.State == "part" && !await Hear(now)) return;           // a part that went back is written down before anything else, so a "no" never frees coins past a person
         var taken = await shop.PayBack(id); var said = await shop.Ask(id); var fits = await Hear(said);
-        if (fits && !taken && said.State is ("charged" or "part")) await In(async t => { await books.Deny(t, id); return 0; });
+        if (fits && !taken && said.State is ("charged" or "part")) await In(async t => { await books.Deny(t, id, our.Wish); return 0; });
     }
 
     public const int AtOnce = 5;
@@ -152,15 +152,15 @@ public sealed class Counter(Work work, Gate gate, IShop shop, Books books, TillS
         await In(t => t.Do("update till.sales set checked = case when heard is null then null else checked end, heard = @Now, report_to = greatest(report_to, least(@seen, @Now))", new { seen, t.Now }), stop);
     }
 
-    /// <summary>TILL-9: the sales are a permission that ends by itself after 36 hours; only books that add up renew it. Two copies may check at once: a mistake always counts, a clean look only when nobody else looked since.</summary>
+    /// <summary>TILL-9: the sales are a permission that ends by itself after 36 hours; only books that add up renew it. Two copies may check at once: a mistake always shuts, a clean look counts only when nobody else looked since and the shop was not heard for the first time meanwhile; else they are looked at again at once.</summary>
     public Task<string?> Check(CancellationToken stop) => In(async t =>
     {
-        await t.Do("set local statement_timeout = '60s'"); var was = await t.One<DateTimeOffset?>("select checked from till.sales"); var wrong = await Books.Check(t);
+        await t.Do("set local statement_timeout = '60s'"); var (was, heard) = await t.One<(DateTimeOffset? Checked, DateTimeOffset? Heard)>("select checked, heard from till.sales"); var wrong = await Books.Check(t);
         await t.Do("""
-            update till.sales set checked = @Now, until = case when @wrong::text is null and heard is not null and why is distinct from 'staff' then @until else null end,
+            update till.sales set checked = case when checked is not distinct from @was and heard is not distinct from @heard then @Now end, until = case when @wrong::text is null and heard is not null and why is distinct from 'staff' then @until else null end,
               why = case when why = 'staff' then why when @wrong::text is not null then 'books: ' || @wrong when heard is null then 'the shop was not heard yet' end
-            where @wrong::text is not null or checked is not distinct from @was
-            """, new { t.Now, wrong, was, until = t.Now.AddHours(36) });
+            where @wrong::text is not null or (checked is not distinct from @was and heard is not distinct from @heard)
+            """, new { t.Now, wrong, was, heard, until = t.Now.AddHours(36) });
         return wrong;
     }, stop);
 }

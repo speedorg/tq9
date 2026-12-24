@@ -29,10 +29,10 @@ create table till.orders (
 create index orders_due on till.orders (ask_at) where ask_at is not null;
 create index orders_account on till.orders (account);
 create index orders_back on till.orders (back_at) where back_at is not null;
--- coins somebody has: bought (same number as the order) or given by us. hold: wish = we ask the shop to pay back, staff = a person must look
+-- coins somebody has: bought (same number as the order) or given by us. hold: wish = we ask the shop to pay back, staff = a person must look. wishes: how many there were; a late "no" to an older one ends no newer one
 create table till.lot (
     id bigint primary key check (id > 0), account uuid not null references till.purse, bought bool not null, size bigint not null check (size between 1 and 1000000),
-    free bigint not null check (free between 0 and size), hold text check (hold in ('wish', 'staff')), hold_why text, denied bool not null default false,
+    free bigint not null check (free between 0 and size), hold text check (hold in ('wish', 'staff')), hold_why text, denied bool not null default false, wishes int not null default 0,
     gone bool not null default false, made timestamptz not null, check (not gone or free = 0)
 );
 create index lot_account on till.lot (account, made, id);

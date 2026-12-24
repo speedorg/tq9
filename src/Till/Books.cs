@@ -81,9 +81,10 @@ public sealed class Books(TillSettings set)
             case "begun" when o.State == "asked" && o.Made < t.Now.AddDays(-1):
             case "failed" when o.State == "asked":
                 await t.Do("update till.orders set state = 'failed', ask_at = null where id = @id", new { id }); return false;      // charged later all the same? then it still counts
-            case "none" or "begun" or "failed": return false;
+            case "none" or "begun" or "failed": if (o.State == "paid") await Strange(t, said.Order, said.State + ": but it is paid for here"); return false;
+            case "charged" when said.BackCents != 0:
+            case "part" when said.BackCents < 1 || said.BackCents >= o.Cents: await Strange(t, said.Order, $"{said.State}, and {said.BackCents} of {o.Cents} cents went back"); return false;
             case "charged": await Paid(t, o); break;
-            case "part" when said.BackCents < 1: await Strange(t, said.Order, "a part went back, but not how much"); return false;
             case "part":
                 await Paid(t, o);
                 if (said.BackCents > o.PartCents && await LotOf(t, id) is { Gone: false } l)
@@ -162,13 +163,14 @@ public sealed class Books(TillSettings set)
     static async Task SetHold(Tx t, HoldEntry e)
     {
         var id = long.Parse(e.Order);
-        await t.Do("update till.lot set hold = @Hold, hold_why = @Why, denied = denied or @Denied where id = @id and not gone", new { id, e.Hold, e.Why, e.Denied });
+        await t.Do("update till.lot set wishes = wishes + case when @Hold = 'wish' and hold is distinct from 'wish' then 1 else 0 end, hold = @Hold, hold_why = @Why, denied = denied or @Denied where id = @id and not gone", new { id, e.Hold, e.Why, e.Denied });
         await t.Do("update till.orders set part_cents = greatest(part_cents, @PartCents), ask_at = case when @Hold = 'wish' then ask_at end where id = @id", new { id, e.PartCents, e.Hold });
     }
     /// <summary>The shop said no for good: the coins are free again, and he cannot wish it a second time. If a part went back before, a person looks at it again.</summary>
-    public async Task Deny(Tx t, long id)
+    /// <param name="wish">Which wish it is an answer to: a late one ends no newer wish.</param>
+    public async Task Deny(Tx t, long id, int wish)
     {
-        if (await Held(t, id) is not { } o || await LotOf(t, id) is not { Hold: "wish" }) return;
+        if (await Held(t, id) is not { } o || await LotOf(t, id) is not { Hold: "wish" } || await t.One<int>("select wishes from till.lot where id = @id", new { id }) != wish) return;
         // one line, not two: half of it would free coins whose money is partly gone
         if (o.PartCents > 0) { var h = new HoldEntry(id.ToString(), "staff", "part-refund", o.PartCents, null, true); await t.Journal("hold", h); await SetHold(t, h); }
         else { var e = new FreeEntry(id.ToString(), true, null); await t.Journal("free", e); await SetFree(t, e); }

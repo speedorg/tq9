@@ -204,7 +204,15 @@ public sealed class TillTrouble
     {
         await using var o = await OwnTill.Make(new() { ["ShopSeconds"] = "0.5" }); var t = o.T; var kim = Guid.NewGuid(); var id = await t.Bought(kim); var was = (await t.Sales()).Single(); await t.Lie(was with { Cents = 999 });
         Assert.Equal("paid", (await t.GiveBack(kim, id)).Ok.State); await Task.Delay(4000, Stop); Assert.Equal(0, (await t.Sales()).Single().Paybacks); Assert.Equal(500, (await t.Purse(kim)).Frozen); Assert.Contains((await t.State()).Strange, x => x.Order == id);
+        await t.Lie(was with { State = "part", BackCents = 0 }); await Task.Delay(4000, Stop); Assert.Equal(0, (await t.Sales()).Single().Paybacks);       // a part, but none went back: no word to act on
         await t.Lie(was); await TillShared.Until(async () => (await t.Purse(kim)).Orders.Single().State == "back", "the wish goes on"); await TillShared.Sound(t);
+    }
+    /// <summary>TILL-7: the shop says no, and then something that does not fit: his coins stay frozen, the wish goes on.</summary>
+    [Fact] public async Task NoWithAWrongWordFreesNothing()
+    {
+        await using var o = await OwnTill.Make(new() { ["ShopSeconds"] = "3" }); var t = o.T; var kim = Guid.NewGuid(); var id = await t.Bought(kim); var was = (await t.Sales()).Single();
+        await t.Mood(new { denies = true, late = 1.0, lateBy = 1500, only = "pay-back" }); var ask = t.GiveBack(kim, id); await Task.Delay(700, Stop); await t.Lie(was with { Cents = 999 }); await ask; Assert.Equal(500, (await t.Purse(kim)).Frozen);
+        await t.Lie(was); await t.Mood(new { }); await TillShared.Until(async () => (await t.Purse(kim)).Orders.Single().State == "back", "the wish goes on"); await TillShared.Sound(t);
     }
     /// <summary>TILL-9: the sales shut while somebody stands before the shop's window: his money is not taken. Open again, it goes on.</summary>
     [Fact] public async Task ShutTakesNoMoney()

@@ -58,7 +58,7 @@ public sealed class PretendShop(TillSettings set, byte[] key) : IShop, IDisposab
     /// <summary>Line by line: one that is not whole goes to staff and hides none after it.</summary>
     static ShopOrder One(JsonElement e)
     {
-        try { if (e.Deserialize<ShopOrder>(All) is { } o) return o; } catch (JsonException) { }
+        try { if (e.Deserialize<ShopOrder>(All) is { Order: not null, State: not null } o) return o; } catch (JsonException) { }
         return new("?", e.GetRawText() is var s && s.Length > 200 ? s[..200] : s, 0, 0, default);
     }
     public void Dispose() => http.Dispose();
