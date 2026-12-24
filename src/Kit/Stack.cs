@@ -88,10 +88,18 @@ public sealed class Stack
         }
         s.Save(); return s;
     }
+    static readonly HashSet<int> given = [];
+    /// <summary>Below the numbers that the system lends to outgoing connections: else, while a program of ours is down, one of those takes its place.</summary>
     static int[] Free(int n)
     {
-        var all = Enumerable.Range(0, n).Select(_ => { var l = new TcpListener(IPAddress.Loopback, 0); l.Start(); return l; }).ToArray();
-        var ports = all.Select(l => ((IPEndPoint)l.LocalEndpoint).Port).ToArray(); foreach (var l in all) l.Stop(); return ports;
+        var ports = new List<int>();
+        lock (given)
+            while (ports.Count < n)
+            {
+                var p = Random.Shared.Next(20_000, 30_000); if (!given.Add(p)) continue;
+                try { var l = new TcpListener(IPAddress.Loopback, p); l.Start(); l.Stop(); ports.Add(p); } catch (SocketException) { }
+            }
+        return [.. ports];
     }
     /// <summary>PASS-9: a further key; the running copies take it at their next round, without a restart.</summary>
     public async Task NewPassKey(string kid)

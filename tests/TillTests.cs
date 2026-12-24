@@ -299,7 +299,7 @@ public sealed class TillRestore
         var was = await Task.WhenAll(new[] { kim, lee }.Select(t.Purse));
         s.KillAll(); await s.Restore(); var said = await s.StartAll(); Assert.Contains(said, l => l.Contains("old-copy")); Say.Is(Refusals.Shut, await new Shopping(s) { Patience = 0 }.Send<PurseAnswer>("/v1/purse", null, kim)); s.KillAll();
         var (code, opened) = await s.Open(till: true); Assert.True(code == 0, opened); Assert.Equal("wish", await s.Ask<string>($"select hold from till.lot where id = {bobs}")); Assert.Equal("asked", await s.Ask<string>($"select state from till.orders where id = {paid}")); Assert.Equal("back", await s.Ask<string>($"select state from till.orders where id = {l1}"));
-        await s.Start("shop"); await t.Mood(new { never = 1.0 }); foreach (var c in new[] { "a", "b", "till-a", "till-b" }) Assert.StartsWith("READY", await s.Start(c));
+        Assert.StartsWith("READY", await s.Start("shop")); await t.Mood(new { never = 1.0 }); foreach (var c in new[] { "a", "b", "till-a", "till-b" }) Assert.StartsWith("READY", await s.Start(c));
         Assert.Equal(JsonSerializer.Serialize(was), JsonSerializer.Serialize(await Task.WhenAll(new[] { kim, lee }.Select(t.Purse)))); Assert.True((await t.Spend(kim, "coat", request: r)).Ok.Again);
         await Task.Delay(3000, Stop); Say.Is(Refusals.SalesShut, await t.Buy(kim));                                      // nothing is sold before the shop told what it did meanwhile
         await t.Mood(new { }); await TillShared.Until(async () => (await t.Purse(ann)).Coins == 500, "her coins are found"); await TillShared.Until(async () => (await t.Purse(bob)).Orders.Single().State == "back", "his wish goes on");
