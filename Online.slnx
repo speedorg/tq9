@@ -3,4 +3,5 @@
   <Project Path="src/Door/Door.csproj" />
   <Project Path="src/Kit/Kit.csproj" />
   <Project Path="src/Vo/Vo.csproj" />
+  <Project Path="tests/Tests.csproj" />
 </Solution>
