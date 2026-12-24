@@ -12,6 +12,7 @@ public interface IPlace
     void Create(byte[] first);
     /// <summary>Whole lines at the end, on the disk when this returns. Returns the new length.</summary>
     long Append(byte[] lines);
+    long Length { get; }
     /// <summary>Everything from there on, or so many bytes of it; null = it is shorter than that.</summary>
     byte[]? Read(long from, int most = int.MaxValue);
 }
@@ -23,7 +24,8 @@ public sealed class FolderPlace(string folder) : IPlace
     public bool There => File.Exists(Path);
     /// <summary>"Not there" and "cannot look" are two things: a share that is away for a moment must not shut us for good.</summary>
     public bool Gone => !There && (Directory.Exists(folder) ? true : throw new IOException("the folder of the journal is away"));
-    public long Length => new FileInfo(Path).Length;
+    /// <summary>Of the opened file: a share may answer the question about the folder from memory.</summary>
+    public long Length { get { using var f = new FileStream(Path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite); return f.Length; } }
     public void Create(byte[] first)
     {
         Directory.CreateDirectory(folder);
@@ -69,6 +71,7 @@ public sealed class KeeperPlace : IPlace, IDisposable
     }
     static long Number((HttpStatusCode Status, byte[] Body) a) => a.Status == HttpStatusCode.OK && long.TryParse(System.Text.Encoding.ASCII.GetString(a.Body), out var n) ? n : throw new IOException($"the keeper says {(int)a.Status}");
     public bool There { get { var a = Send(HttpMethod.Get, "length"); if (a.Status == HttpStatusCode.NotFound) return false; Number(a); return true; } }
+    public long Length => Number(Send(HttpMethod.Get, "length"));
     public bool Gone => !There;
     public void Create(byte[] first) => Number(Send(HttpMethod.Post, "create", first));
     public long Append(byte[] lines) => Number(Send(HttpMethod.Post, "append", lines));

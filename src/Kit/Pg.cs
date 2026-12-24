@@ -117,7 +117,11 @@ public static class Pg
     public static async Task Copy(string from, string to)
     {
         var a = await Admin();
-        await Sql(a, $"select pg_terminate_backend(pid) from pg_stat_activity where datname = '{from}'"); await Drop(to + "_new");
-        await Sql(a, $"create database {to}_new template {from}"); await Drop(to); await Sql(a, $"alter database {to}_new rename to {to}");
+        await Drop(to + "_new");
+        // a program that still runs comes back each second, sometimes just between the two
+        for (var i = 0; ; i++)
+            try { await Sql(a, $"select pg_terminate_backend(pid) from pg_stat_activity where datname = '{from}'"); await Sql(a, $"create database {to}_new template {from}"); break; }
+            catch (PostgresException e) when (e.SqlState == PostgresErrorCodes.ObjectInUse && i < 5) { }
+        await Drop(to); await Sql(a, $"alter database {to}_new rename to {to}");
     }
 }
