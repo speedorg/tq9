@@ -15,7 +15,7 @@ static class TripRequests
     /// <summary>A community with a thousand guests names them all.</summary>
     const int MostBytes = 256 * 1024;
 
-    static Task Time(HttpContext h, Tx t) => t.OneClock(((Clock)h.Of<TimeProvider>()).Ahead);
+    internal static Task Time(HttpContext h, Tx t) => t.OneClock(((Clock)h.Of<TimeProvider>()).Ahead);
     static void City<TAsk, TAnswer>(this WebApplication app, string path, Func<Trips, Tx, Guid, TAsk, Task<TAnswer>> act) =>
         app.MapPost(path, async (HttpContext h) => { var ask = await Body<TAsk>(h); return Say(await Safely(h, async t => { await Time(h, t); return await Requests.Known(h, t, id => act(h.Of<Trips>(), t, id, ask)); })); })
             .RequireRateLimiting("trips").WithMetadata(new May(Who.Server, path), new RequestSizeLimitAttribute(MostBytes));

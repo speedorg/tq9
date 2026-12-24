@@ -235,6 +235,46 @@ public sealed class Trips(Shared s) : Backend(s)
         // by itself: nobody asks, for the question alone would bring him home
         await l.Pass(TimeSpan.FromMinutes(1)); await Later.Until(async () => await Stack.Ask<long>($"select count(*) from travel.person where home = '{l.Doors[0].Id}' and at <> home") == 0); Assert.Empty((await C.As<StaysAnswer>(l.Players[0], "/v1/trips/where")).Ok.Stays); Assert.Equal(2, Assert.Single((await Say1<WorkAnswer>(l, 0, "work", new WorkAsk(L1))).Ok.Back).Number);
     }
+    /// <summary>Whoever was never there has a number there before the target is asked, and it is the one his first pass will name.</summary>
+    [Fact] public async Task FirstVisitIsATrip()
+    {
+        var l = await Land.Make(C, 7, 1, 2); var there = await C.NewCity(l.Owner, "There"); var call = New; var people = new[] { new Mover(l.Person(0, 0), 1), new Mover(l.Person(1, 0), 1) };
+        Assert.Equal("open", (await Say1<CallAnswer>(l, 0, "leave", new LeaveAsk(call, there.Id, L1, people))).Ok.State); async Task<Arrival> Asked() => Assert.Single((await C.Post<WorkAnswer>("/v1/trips/work", new WorkAsk(L1), there.Auth)).Ok.Reserve);
+        var first = await Asked(); Assert.Equal(2, first.People.Length); Assert.Equal(first.People.Select(p => p.Person).Order(), (await Asked()).People.Select(p => p.Person).Order());
+        var ana = (await C.Pass(l.Players[0], there.Id)).Ok.Person; Assert.Contains(ana, first.People.Select(p => p.Person)); Assert.Equal("yes", (await C.Post<CallAnswer>("/v1/trips/reserve", new ReserveAsk(l.Doors[0].Id, call, L1, true), there.Auth)).Ok.State);
+        // a trip and a first pass at the same moment: still one number
+        var last = there.Id;
+        for (var i = 0; i < 12; i++)
+        {
+            var next = await C.NewCity(l.Owner, "Next"); Say.Yes(await C.As<Yes>(l.Owner, "/v1/communities/close", new CommunityAsk(last))); last = next.Id; var p = await C.Enter("walker-" + New[..8]); var me = (await C.Pass(p, l.Doors[0].Id)).Ok.Person; var leave = Say1<CallAnswer>(l, 0, "leave", new LeaveAsk(New, next.Id, L1, [new(me, 1)])); var pass = C.Pass(p, next.Id); _ = (await leave).Ok;
+            Assert.Equal((await pass).Ok.Person, Assert.Single(Assert.Single((await C.Post<WorkAnswer>("/v1/trips/work", new WorkAsk(L1), next.Auth)).Ok.Reserve).People).Person);
+        }
+    }
+    /// <summary>One of two friends may not come: all stay, the others learn who, and only he learns why.</summary>
+    [Fact] public async Task NotWelcome()
+    {
+        var (l, call) = await Away(2); var (ana, ben) = (l.Person(0, 1), l.Person(2, 1)); ReserveAsk No(params Unwelcome[] who) => new(l.Doors[0].Id, call, L1, false, null, who);
+        foreach (var bad in new[] { No(new Unwelcome(New, "banned")), No(new Unwelcome(ben, "Because!")), No(new Unwelcome(ben, "")), No(new Unwelcome(ben, "banned")) with { Room = true } }) Say.Is(Refusals.BadRequest, await Say1<CallAnswer>(l, 1, "reserve", bad));
+        Assert.Equal(TripWhy.NotWelcome, (await Say1<CallAnswer>(l, 1, "reserve", No(new Unwelcome(ben, "sealed-city")))).Ok.Why);
+        for (var i = 0; i < 2; i++)
+        {
+            var a = i == 0 ? Assert.Single((await Say1<WorkAnswer>(l, 0, "work", new WorkAsk(L1))).Ok.Answers) : (await Say1<CallAnswer>(l, 0, "leave", new LeaveAsk(call, l.Doors[1].Id, L1, [new(l.Person(0, 0), 1), new(l.Person(2, 0), 1)]))).Ok;
+            Assert.Equal(("no", TripWhy.NotWelcome), (a.State, a.Why)); Assert.Equal(l.Person(2, 0), Assert.Single(a.NotWelcome!)); Assert.True(a.People.All(p => p.Here)); Assert.DoesNotContain("sealed-city", System.Text.Json.JsonSerializer.Serialize(a));
+        }
+        var why = Assert.Single((await C.As<StaysAnswer>(l.Players[2], "/v1/trips/where")).Ok.Turned); Assert.Equal((l.Doors[0].Id, call, l.Doors[1].Id, "sealed-city"), (why.Home, why.Call, why.By, why.Why)); Assert.Empty((await C.As<StaysAnswer>(l.Players[0], "/v1/trips/where")).Ok.Turned);
+    }
+    /// <summary>Two lives of one city say their first word in the same moment: whichever wins, the older one never comes back.</summary>
+    [Fact] public async Task TwoFirstWords()
+    {
+        var owner = await C.Enter("owner-" + New[..8]);
+        for (var i = 0; i < 25; i++)
+        {
+            var city = await C.NewCity(owner); var old = Task.WhenAll(Enumerable.Range(0, 4).Select(_ => C.Post<WorkAnswer>("/v1/trips/work", new WorkAsk(L1), city.Auth))); await Task.Delay(i % 5); var know = await C.Post<KnowAnswer>("/v1/trips/know", new KnowAsk(L2, L1), city.Auth); await old;
+            Assert.Equal(L2, know.Ok.Life); Say.Is(Refusals.OldLife, await C.Post<WorkAnswer>("/v1/trips/work", new WorkAsk(L1), city.Auth)); _ = (await C.Post<WorkAnswer>("/v1/trips/work", new WorkAsk(L2), city.Auth)).Ok; Say.Yes(await C.As<Yes>(owner, "/v1/communities/close", new CommunityAsk(city.Id)));
+        }
+        // a first life is no second one: nobody has to wait for an older one
+        var fresh = await C.NewCity(owner); Assert.Null((await C.Post<KnowAnswer>("/v1/trips/know", new KnowAsk(L1, null), fresh.Auth)).Ok.NoPermissionBefore); Assert.Equal(1, await Stack.Ask<int>($"select lives from travel.world where community = '{fresh.Id}'"));
+    }
     /// <summary>A big community: what we know of it does not fit into one letter.</summary>
     [Fact] public async Task ManyParts()
     {
@@ -267,12 +307,12 @@ public sealed class Trips(Shared s) : Backend(s)
     {
         var l = await Land.Make(C, 4, 2, 2); var other = await Land.Make(C, 5, 1, 1); LeaveAsk To(string to, long number = 1) => new(New, to, L1, [new(l.Person(0, 0), number)]);
         Assert.Equal(TripWhy.OtherOwner, (await Say1<CallAnswer>(l, 0, "leave", To(other.Doors[0].Id))).Ok.Why); Assert.Equal(TripWhy.NoSuchCommunity, (await Say1<CallAnswer>(l, 0, "leave", To(New, 2))).Ok.Why);
-        var third = await C.NewCity(l.Owner, "Third"); Assert.Equal(TripWhy.NoCard, (await Say1<CallAnswer>(l, 0, "leave", To(third.Id, 3))).Ok.Why); Say.Is(Refusals.BadRequest, await Say1<CallAnswer>(l, 0, "leave", To(l.Doors[0].Id, 4)));
+        var third = await C.NewCity(l.Owner, "Third"); Assert.Equal(TripWhy.OldHandOver, (await Say1<CallAnswer>(l, 0, "leave", To(third.Id, 9))).Ok.Why); Say.Is(Refusals.BadRequest, await Say1<CallAnswer>(l, 0, "leave", To(l.Doors[0].Id, 4)));
         Say.Is(Refusals.NoSuchCall, await Say1<CallAnswer>(l, 1, "reserve", new ReserveAsk(l.Doors[0].Id, New, L1, true)));
         // of somebody nobody knows: a no as final as any other, also when he is known later
         var odd = new LeaveAsk(New, l.Doors[1].Id, L1, [new(New, 1)]); for (var i = 0; i < 2; i++) { var a = (await Say1<CallAnswer>(l, 0, "leave", odd)).Ok; Assert.Equal(TripWhy.GoneSince, a.Why); Assert.Empty(a.People); } Assert.Contains((await Say1<WorkAnswer>(l, 0, "work", new WorkAsk(L1))).Ok.Answers, a => a.Call == odd.Call);
         // two calls about one person: the second hears busy; whoever is deleted goes nowhere, and nothing of him stays
-        var first = To(l.Doors[1].Id, 4); Assert.Equal("open", (await Say1<CallAnswer>(l, 0, "leave", first)).Ok.State); Assert.Equal(TripWhy.Busy, (await Say1<CallAnswer>(l, 0, "leave", To(l.Doors[1].Id, 4))).Ok.Why);
-        Say.Yes(await C.As<Yes>(l.Players[0], "/v1/me/delete")); Assert.NotEqual("yes", (await Yes(l, first.Call)).State); Assert.Equal(0L, await Stack.Ask<long>($"select count(*) from travel.person where account = '{l.Players[0].Account}'"));
+        var first = To(l.Doors[1].Id, 3); Assert.Equal("open", (await Say1<CallAnswer>(l, 0, "leave", first)).Ok.State); Assert.Equal(TripWhy.Busy, (await Say1<CallAnswer>(l, 0, "leave", To(l.Doors[1].Id, 3))).Ok.Why);
+        Say.Yes(await C.Delete(l.Players[0])); Assert.NotEqual("yes", (await Yes(l, first.Call)).State); Assert.Equal(0L, await Stack.Ask<long>($"select count(*) from travel.person where account = '{l.Players[0].Account}'"));
     }
 }

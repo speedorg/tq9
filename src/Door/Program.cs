@@ -56,12 +56,18 @@ sealed class Rounds(Work work, Places places, Signers signers, Accounts accounts
     {
         for (var n = 0; !stop.IsCancellationRequested; n++)
         {
-            try
+            // each by itself: whoever may go today does not wait for a list that cannot be signed
+            await Try(async () => { for (var i = 0; i < 100 && gate.Open && await work.In(async t => { await gate.Same(t); return await forgetting.Due(t); }, stop: stop); i++) { } });
+            await Try(async () =>
             {
-                if (gate.Open) { signers.Load(); if (n % 600 == 60) await work.In(async t => { await accounts.Sweep(t); return 0; }, stop: stop); await work.In(async t => { await places.MakeList(t); return 0; }, stop: stop); for (var i = 0; i < 100 && await work.In(async t => { await gate.Same(t); return await forgetting.Due(t); }, stop: stop); i++) { } }
-            }
-            catch (Exception e) when (e is NpgsqlException or TimeoutException or IOException or UnauthorizedAccessException or InvalidOperationException or Refuse) { log.LogWarning("round: {Why}", e.Message); }
+                if (gate.Open) { signers.Load(); if (n % 600 == 60) await work.In(async t => { await accounts.Sweep(t); return 0; }, stop: stop); await work.In(async t => { await places.MakeList(t); return 0; }, stop: stop); }
+            });
             try { await Task.Delay(gate.Open && signers.Ready ? Places.ListSeconds * 1000 : 200, stop); } catch (OperationCanceledException) { return; }
+        }
+        async Task Try(Func<Task> what)
+        {
+            try { await what(); }
+            catch (Exception e) when (e is NpgsqlException or TimeoutException or IOException or UnauthorizedAccessException or InvalidOperationException or Refuse) { log.LogWarning("round: {Why}", e.Message); }
         }
     }
 }

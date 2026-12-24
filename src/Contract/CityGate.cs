@@ -114,7 +114,7 @@ namespace Online.Contract
         {
             var d = keys.Open(text, Kinds.Deletion, Json.Default.DeletionBody, m.Community, out var why); if (d == null) return why;
             if (d.What != NewsKinds.Gone && d.What != NewsKinds.Stays || d.Who == null) return Refusals.BrokenText;
-            if (!gone.Contains(d.Who) && !(locked.TryGetValue(d.Who, out var n) && n == d.Deletion)) return Refusals.NoSuchDeletion;
+            if (!(gone.Contains(d.Who) && d.What == NewsKinds.Gone) && !(locked.TryGetValue(d.Who, out var n) && n == d.Deletion)) return Refusals.NoSuchDeletion;
             Settle(d.Who, d.What == NewsKinds.Gone, d.Deletion); m = m with { By = With(Signed.KeyName(text)) }; return null;
         }
         /// <summary>The orders rise, lie after what was asked, and the last one is where it ends: so nothing can be passed over without a word.</summary>

@@ -13,7 +13,7 @@ namespace Online.Contract
         // of the target
         public const string Full = "full", Trial = "trial", Closing = "closing", NotAllowed = "not-allowed";
         // ours
-        public const string NoAnswer = "no-answer", NotHere = "not-here", OldHandOver = "old-hand-over", NoCard = "no-card", NoSuchCommunity = "no-such-community", OtherOwner = "other-owner", Busy = "busy",
+        public const string NoAnswer = "no-answer", NotHere = "not-here", OldHandOver = "old-hand-over", NotWelcome = "not-welcome", NoSuchCommunity = "no-such-community", OtherOwner = "other-owner", Busy = "busy",
             GoneSince = "gone", PutBack = "put-back", OlderLifeRuns = "older-life-runs", ClockDiffers = "clock-differs";
         public static readonly string[] OfTheTarget = { Full, Trial, Closing, NotAllowed };
     }
@@ -29,9 +29,13 @@ namespace Online.Contract
     /// <param name="State">open, yes, no. Yes and no are for ever.</param>
     /// <param name="People">Whom a no does not name we do not know (made after a copy of ours that was put back, or deleted): he has not left, his number is used up.</param>
     /// <param name="Centre">Our own life: an answer of an older one counts no more.</param>
-    public sealed record CallAnswer(string Call, string State, string? Why, Stands[] People, long Centre);
+    /// <param name="NotWelcome">With the reason not-welcome: who cannot come. Never why: only he himself hears that (trips/where).</param>
+    public sealed record CallAnswer(string Call, string State, string? Why, Stands[] People, long Centre, string[]? NotWelcome = null);
     /// <param name="Room">True only when the places are written down on the target's disk.</param>
-    public sealed record ReserveAsk(string From, string Call, string Life, bool Room, string? Why = null);
+    /// <param name="NotWelcome">Who may not come, with the reason in a word of the target (a to z and "-", at most 40). Then Room is false and Why is left out.</param>
+    public sealed record ReserveAsk(string From, string Call, string Life, bool Room, string? Why = null, Unwelcome[]? NotWelcome = null);
+    /// <param name="Person">The number the target knows him by.</param>
+    public sealed record Unwelcome(string Person, string Why);
     public sealed record WorkAsk(string Life);
     public sealed record Arrival(string From, string Call, Mover[] People);
     /// <summary>Everything that waits for this community, until it says done.</summary>
@@ -68,7 +72,7 @@ namespace Online.Contract
         /// <summary>What we know, if all parts are there and are the right ones; else null.</summary>
         public KnowBody? Whole(IReadOnlyList<KnowPart> parts)
         {
-            if (parts.Count != Parts || parts.Where((p, i) => p.Revision != Revision || p.Part != i).Any()) return null;
+            if (parts.Count != Parts || parts.Where((p, i) => p?.Text == null || p.Revision != Revision || p.Part != i).Any()) return null;
             var all = new System.IO.MemoryStream(); foreach (var p in parts) { if (Paper.Bytes(p.Text) is not { } b) return null; all.Write(b, 0, b.Length); }
             var whole = all.ToArray(); return whole.Length == Bytes && SumOf(whole) == Sum ? JsonSerializer.Deserialize(whole, Json.Default.KnowBody) : null;
         }
@@ -82,5 +86,8 @@ namespace Online.Contract
     public sealed record CallHomeAsk(string Home, long Number);
     /// <param name="Until">At this moment he is home, whatever the other community does.</param>
     public sealed record Stay(string Home, string At, long Number, bool CalledHome, DateTimeOffset? Until);
-    public sealed record StaysAnswer(Stay[] Stays);
+    /// <summary>Why another community did not let him come. Only he himself gets this.</summary>
+    public sealed record TurnedAway(string Home, string Call, string By, string Why, DateTimeOffset At);
+    /// <param name="Turned">The last ten.</param>
+    public sealed record StaysAnswer(Stay[] Stays, TurnedAway[] Turned);
 }

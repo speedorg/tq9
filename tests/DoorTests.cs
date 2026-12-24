@@ -174,7 +174,7 @@ public sealed class Later(Later.Place place) : IClassFixture<Later.Place>
     internal static async Task Until(Func<Task<bool>> what, int seconds = 15) { var w = Stopwatch.StartNew(); while (!await what()) { Assert.True(w.Elapsed.TotalSeconds < seconds, "did not happen in time"); await Task.Delay(100); } }
     [Fact] public async Task KeptHashIsForgotten()
     {
-        var p = await C.Enter(N()); Say.Yes(await C.As<Yes>(p, "/v1/me/delete")); var rows = $"select count(*) from door.gone_account where account = '{p.Account}'"; Assert.Equal(1, await Stack.Ask<long>(rows));
+        var p = await C.Enter(N()); Say.Yes(await C.Delete(p)); var rows = $"select count(*) from door.gone_account where account = '{p.Account}'"; Assert.Equal(1, await Stack.Ask<long>(rows));
         await C.MoveClock(TimeSpan.FromDays(31)); Say.Is(Refusals.NoSuchAccount, await C.Ban(p.Account));
     }
     [Fact] public async Task BanOutlivesTheKeptNumber()

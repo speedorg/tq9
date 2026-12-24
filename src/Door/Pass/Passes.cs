@@ -19,6 +19,7 @@ public sealed class Passes(Places places, Signers signers, Settings set)
         var key = SHA256.HashData(Paper.Bytes(a.PlayerKey!)!);
         if (await t.One<(Guid Person, byte[] Key)?>("select person, player_key from pass.card where community = @community and account = @Account", new { community, me.Account }) is { } had
             && had.Key.AsSpan().SequenceEqual(key)) return (had.Person, city);
+        await OneNumber(t, community, me.Account);
         var mine = await t.One<Guid>("""
             insert into pass.card (community, account, person, player_key, made) values (@community, @Account, coalesce((select k.person from pass.kept k where k.community = @community and k.account = @Account), @person), @key, @Now)
             on conflict (community, account) do update set player_key = @key returning person
@@ -45,6 +46,14 @@ public sealed class Passes(Places places, Signers signers, Settings set)
     /// <summary>The other way round.</summary>
     public async Task<Dictionary<Guid, Guid>> As(Tx t, Guid community, Guid[] accounts) =>
         (await t.Many<(Guid Account, Guid Person)>($"select account, person from {Cards} c where community = @community and account = any(@accounts)", new { community, accounts })).ToDictionary(r => r.Account, r => r.Person);
+    /// <summary>A card and a trip may both make his first number here at the same moment: one waits for the other.</summary>
+    static Task OneNumber(Tx t, Guid community, Guid account) => t.Do("select pg_advisory_xact_lock(hashtextextended(@key, 7))", new { key = $"{community} {account}" });
+    /// <summary>He is about to come for the first time, on a trip: his number there is made now, without a key (TRIP-13).</summary>
+    public async Task<Guid> Number(Tx t, Guid community, Guid account)
+    {
+        await OneNumber(t, community, account); if ((await As(t, community, [account])).TryGetValue(account, out var had)) return had;
+        var person = t.Chance.Id(); await Keep(t, community, account, person); return person;
+    }
     /// <summary>From the journal: under this number the community knows him, also if the card is younger than the copy.</summary>
     public Task Keep(Tx t, Guid community, Guid account, Guid person) => person == Guid.Empty ? Task.CompletedTask : t.Do("insert into pass.kept (community, account, person) select @community, @account, @person where not exists (select from pass.card where community = @community and account = @account) on conflict do nothing", new { community, account, person });
     public async Task Tell(Tx t, Guid account, string kind, DateTimeOffset? until)

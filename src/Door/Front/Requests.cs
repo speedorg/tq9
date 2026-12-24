@@ -62,7 +62,7 @@ public static class Requests
         app.MapGet("/v1/well", (Gate g) => Say(new WellAnswer(g.Open, g.Life, set.Copy))).WithMetadata(new May(Who.Anybody, "/v1/well"));
 
         app.Player<Yes, MeAnswer>("/v1/me", (_, _, me, _) => Task.FromResult(new MeAnswer(me.Account.ToString())), settling: true);
-        app.Player<Yes, Yes>("/v1/me/stay", async (h, t, me, _) => { await h.Of<Forgetting>().Stay(t, me.Account); return new(); }, alone: true, journal: true, settling: true);
+        app.Player<StayAsk, Yes>("/v1/me/stay", async (h, t, me, a) => { await h.Of<Forgetting>().Stay(t, me.Account, a.Number); return new(); }, alone: true, journal: true, often: false, settling: true);
         app.Player<Yes, Yes>("/v1/logout", async (h, t, me, _) => { await h.Of<Accounts>().EndSession(t, me); return new(); }, settling: true);
         app.Player<Yes, Yes>("/v1/logout-all", async (h, t, me, _) => { await h.Of<Accounts>().EndAll(t, me.Account); return new(); }, alone: true, settling: true);
         app.Player<RegisterAsk, RegisterAnswer>("/v1/communities/register", async (h, t, me, a) => { await h.Of<Accounts>().Buyer(t, me.Account); return await h.Of<Places>().Register(t, me, a); }, alone: true, journal: true, often: false);
@@ -87,15 +87,14 @@ public static class Requests
         // the one request a person without an account may send: whoever is gone already hears yes again (DEL-4)
         app.MapPost("/v1/me/delete", async (HttpContext h) =>
         {
-            var me = await Token(h); using var r = new StreamReader(h.Request.Body); var text = await r.ReadToEndAsync(h.RequestAborted);
-            DeleteAsk ask; try { ask = text == "" ? new() : JsonSerializer.Deserialize(text, Json.Default.DeleteAsk) ?? new(); } catch (JsonException) { throw new Refuse(Refusals.BadRequest); }
+            var me = await Token(h); var ask = await Body<DeleteAsk>(h); if (!Guid.TryParse(ask.Request, out var request)) throw new Refuse(Refusals.BadRequest);
             // gone already: yes again (DEL-4). But whoever paid and was forgotten by a restore logs in first: he gets his account back, and only then can delete it
             var (asked, had) = await Safely<(DateTimeOffset?, DeleteAnswer)>(h, async t =>
             {
                 var none = new DeleteAnswer(null, null);
                 if (await h.Of<Accounts>().Take(t, me.Account) == null) return await h.Of<Accounts>().Bought(t, me.Account) ? throw new Refuse(Refusals.SessionOver, 401) : (null, none);
                 await h.Of<Accounts>().Hold(t, me, settling: true);
-                return await h.Of<Forgetting>().Asked(t, me.Account) is { } d ? (null, d) : (await h.Of<Accounts>().Clock(t), none);
+                return await h.Of<Forgetting>().Asked(t, me.Account, request) is { } d ? (null, d) : (await h.Of<Accounts>().Clock(t), none);
             });
             if (asked is not { } then) return Say(had);
             // his coins would be lost with him: he has to say that he knows (DEL-6). The till is asked while we hold nothing; an order that began meanwhile stops the deletion
@@ -104,17 +103,17 @@ public static class Requests
             return Say(await Safely(h, async t =>
             {
                 if (await h.Of<Accounts>().Take(t, me.Account) == null) return new DeleteAnswer(null, null);
-                await h.Of<Accounts>().Hold(t, me, alone: true, settling: true); if (await h.Of<Forgetting>().Asked(t, me.Account) is { } d) return d;
+                await h.Of<Accounts>().Hold(t, me, alone: true, settling: true); if (await h.Of<Forgetting>().Asked(t, me.Account, request) is { } d) return d;
                 if (await h.Of<Accounts>().Buying(t, me.Account, then)) throw new Refuse(Refusals.TryAgain, 503) { RetryAfter = 5 };
-                return await h.Of<Forgetting>().Lock(t, me.Account);
+                return await h.Of<Forgetting>().Lock(t, me.Account, request);
             }));
-        }).WithMetadata(new May(Who.Player, "/v1/me/delete"));
+        }).RequireRateLimiting(limited).WithMetadata(new May(Who.Player, "/v1/me/delete"));
 
         Purse.Map(app, Token); TripRequests.Map(app, Token);
         app.MapPost("/v1/alive", async (HttpContext h) =>
         {
             var ask = await Body<AliveAsk>(h); var from = h.Connection.RemoteIpAddress ?? IPAddress.None;
-            var (said, trips) = await Act(h, t => Known(h, t, async id => (await h.Of<Places>().Alive(t, id, ask, from), await Trips.Works(t)))); var s = h.Of<Signers>();
+            var (said, trips) = await Act(h, async t => { await TripRequests.Time(h, t); return await Known(h, t, async id => (await h.Of<Places>().Alive(t, id, ask, from), await Trips.Works(t))); }); var s = h.Of<Signers>();
             return Say(said with { Passes = s.Can(Kinds.Pass), Orders = s.Can(Kinds.Orders), Trips = trips });
         }).WithMetadata(new May(Who.Server, "/v1/alive"));
         app.Server("GET", "/v1/news", async (h, t, id) =>
@@ -125,10 +124,10 @@ public static class Requests
 
         app.Staff<BanAsk, Yes>("/staff/ban", (h, t, a) => h.Of<Cases>().Ban(t, a));
         app.Staff<UnbanAsk, Yes>("/staff/unban", (h, t, a) => h.Of<Cases>().Free(t, a));
-        app.Staff<StaffAsk, Yes>("/staff/stay", async (h, t, a) =>
+        app.Staff<StaffStayAsk, Yes>("/staff/stay", async (h, t, a) =>
         {
             if (!Guid.TryParse(a.Account, out var id) || !Signed(a.By)) throw new Refuse(Refusals.BadRequest);
-            return await h.Of<Forgetting>().Stay(t, id, a.By) ? new() : throw new Refuse(Refusals.NoSuchDeletion, 404);
+            await h.Of<Forgetting>().Stay(t, id, a.Number, a.By); return new();
         });
         app.Staff<StaffAsk, Yes>("/staff/delete", async (h, t, a) =>
         {

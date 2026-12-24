@@ -29,7 +29,8 @@ create table travel.call (
 create index call_open on travel.call (asked) where state = 'open';
 create index call_home on travel.call (by) where not home_done;
 create index call_target on travel.call (target) where not target_done;
-create table travel.call_person (by uuid not null, id uuid not null, home uuid not null, account uuid not null, number bigint not null, primary key (by, id, home, account), foreign key (by, id) references travel.call);
+-- why: the target does not let him in. Only he himself hears it
+create table travel.call_person (by uuid not null, id uuid not null, home uuid not null, account uuid not null, number bigint not null, why text, primary key (by, id, home, account), foreign key (by, id) references travel.call);
 create index call_person_account on travel.call_person (account);
 
 -- the number a community knows somebody by, from the journal: his card itself may be younger than the copy that was put back

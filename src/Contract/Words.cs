@@ -79,7 +79,11 @@ namespace Online.Contract
     public sealed record UnbanAsk(string Request, string Account, string By);
 
     /// <param name="EvenCoins">He knows that his coins and things go with him.</param>
-    public sealed record DeleteAsk(bool EvenCoins = false);
+    /// <param name="Request">A number of his program for this wish. A letter that comes late once more makes no second wish.</param>
+    public sealed record DeleteAsk(string Request, bool EvenCoins = false);
+    /// <param name="Number">The deletion he takes back. A letter that comes late ends no newer one.</param>
+    public sealed record StayAsk(string Number);
+    public sealed record StaffStayAsk(string Account, string Number, string By);
     /// <param name="Number">The number of the deletion. With it he can fetch our signed last word later, when he has no account any more. Empty = he was gone already.</param>
     /// <param name="On">The day he is gone. Until then me/stay takes it back.</param>
     public sealed record DeleteAnswer(string? Number, DateTimeOffset? On);
@@ -124,7 +128,7 @@ namespace Online.Contract
     [JsonSerializable(typeof(NewKeyAsk)), JsonSerializable(typeof(NewKeyAnswer)), JsonSerializable(typeof(PassAsk)), JsonSerializable(typeof(PassAnswer)), JsonSerializable(typeof(AliveAsk))]
     [JsonSerializable(typeof(AliveAnswer)), JsonSerializable(typeof(NewsAnswer)), JsonSerializable(typeof(KeysAnswer)), JsonSerializable(typeof(ServersAnswer))]
     [JsonSerializable(typeof(WellAnswer)), JsonSerializable(typeof(BanAsk)), JsonSerializable(typeof(StaffAsk)), JsonSerializable(typeof(UnbanAsk))]
-    [JsonSerializable(typeof(DeleteAsk)), JsonSerializable(typeof(DeleteAnswer)), JsonSerializable(typeof(DeletionAnswer)), JsonSerializable(typeof(DeletionBody)), JsonSerializable(typeof(WaresAnswer)), JsonSerializable(typeof(BuyAsk)), JsonSerializable(typeof(OrderAsk)), JsonSerializable(typeof(OrderAnswer)), JsonSerializable(typeof(SpendAsk)), JsonSerializable(typeof(SpendAnswer))]
+    [JsonSerializable(typeof(DeleteAsk)), JsonSerializable(typeof(StayAsk)), JsonSerializable(typeof(StaffStayAsk)), JsonSerializable(typeof(DeleteAnswer)), JsonSerializable(typeof(DeletionAnswer)), JsonSerializable(typeof(DeletionBody)), JsonSerializable(typeof(WaresAnswer)), JsonSerializable(typeof(BuyAsk)), JsonSerializable(typeof(OrderAsk)), JsonSerializable(typeof(OrderAnswer)), JsonSerializable(typeof(SpendAsk)), JsonSerializable(typeof(SpendAnswer))]
     [JsonSerializable(typeof(PurseAnswer)), JsonSerializable(typeof(GiftAsk)), JsonSerializable(typeof(StaffOrderAsk)), JsonSerializable(typeof(SalesAsk)), JsonSerializable(typeof(LetAsk)), JsonSerializable(typeof(ReleaseAsk)), JsonSerializable(typeof(TillAnswer))]
     [JsonSerializable(typeof(PassHead)), JsonSerializable(typeof(PassBody)), JsonSerializable(typeof(GateMemory)), JsonSerializable(typeof(KeysMemory)), JsonSerializable(typeof(KeysBody)), JsonSerializable(typeof(OrdersBody)), JsonSerializable(typeof(CitiesBody))]
     [JsonSerializable(typeof(LeaveAsk)), JsonSerializable(typeof(ReturnAsk)), JsonSerializable(typeof(CallAnswer)), JsonSerializable(typeof(ReserveAsk)), JsonSerializable(typeof(WorkAsk)), JsonSerializable(typeof(WorkAnswer))]

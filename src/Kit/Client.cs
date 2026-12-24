@@ -119,6 +119,8 @@ public sealed class Client(Stack s, HttpClient? own = null)
     public Task<Said<PassAnswer>> Pass(Person p, string community) => As<PassAnswer>(p, "/v1/pass", new PassAsk(community, p.PublicKey(community)));
 
     // ---- staff
+    public Task<Said<DeleteAnswer>> Delete(Person p, bool evenCoins = false, Guid? request = null) => As<DeleteAnswer>(p, "/v1/me/delete", new DeleteAsk((request ?? Guid.NewGuid()).ToString(), evenCoins));
+    public Task<Said<Yes>> Stay(Person p, string number) => As<Yes>(p, "/v1/me/stay", new StayAsk(number));
     public Task<Said<Yes>> Ban(string account, DateTimeOffset? until = null, Guid? request = null, string reason = "cheating") =>
         Post<Yes>("/staff/ban", new BanAsk((request ?? Guid.NewGuid()).ToString(), account, reason, until, "tester", null));
     public Task<Said<Yes>> Unban(string account, Guid? request = null) => Post<Yes>("/staff/unban", new UnbanAsk((request ?? Guid.NewGuid()).ToString(), account, "tester"));

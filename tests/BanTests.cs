@@ -10,7 +10,7 @@ public sealed class Bans(Shared s) : Backend(s)
     {
         var p = await Somebody(); var city = await C.NewCity(await Somebody()); Say.Yes(await C.Ban(p.Account));
         foreach (var copy in Stack.Copies) Say.Is(Refusals.Banned, await C.Me(p, copy));
-        Say.Is(Refusals.Banned, await C.Pass(p, city.Id)); Say.Is(Refusals.Banned, await C.Register(p, "City")); Say.Is(Refusals.Banned, await C.As<Yes>(p, "/v1/me/delete")); Say.Is(Refusals.Banned, await C.TryEnter(p)); Say.Is(Refusals.Banned, await C.Again(p.Refresh));
+        Say.Is(Refusals.Banned, await C.Pass(p, city.Id)); Say.Is(Refusals.Banned, await C.Register(p, "City")); Say.Is(Refusals.Banned, await C.Delete(p)); Say.Is(Refusals.Banned, await C.TryEnter(p)); Say.Is(Refusals.Banned, await C.Again(p.Refresh));
     }
     [Fact] public async Task Says()
     {
@@ -57,24 +57,24 @@ public sealed class Bans(Shared s) : Backend(s)
     }
     [Fact] public async Task DeleteFirst()
     {
-        var p = await Somebody(); Say.Yes(await C.As<Yes>(p, "/v1/me/delete")); var again = await C.Enter(p.Login); Assert.NotEqual(p.Account, again.Account); var city = await C.NewCity(await Somebody()); await city.Listen(); var pass = (await C.Pass(again, city.Id)).Ok.Pass;
+        var p = await Somebody(); Say.Yes(await C.Delete(p)); var again = await C.Enter(p.Login); Assert.NotEqual(p.Account, again.Account); var city = await C.NewCity(await Somebody()); await city.Listen(); var pass = (await C.Pass(again, city.Id)).Ok.Pass;
         Say.Yes(await C.Ban(p.Account)); Say.Is(Refusals.Banned, await C.Me(again)); Say.Is(Refusals.Banned, await C.TryEnter(again)); await city.Listen(); Assert.Equal(Refusals.Banned, city.Join(again, pass));
         Say.Yes(await C.Unban(p.Account)); Say.Yes(await C.TryEnter(again)); await city.Listen(); Assert.Null(city.Join(again, pass));
     }
     [Fact] public async Task DeleteTwice()
     {
-        var name = Name(); var one = await C.Enter(name); Say.Yes(await C.As<Yes>(one, "/v1/me/delete")); var two = await C.Enter(name); Say.Yes(await C.As<Yes>(two, "/v1/me/delete")); var three = await C.Enter(name);
+        var name = Name(); var one = await C.Enter(name); Say.Yes(await C.Delete(one)); var two = await C.Enter(name); Say.Yes(await C.Delete(two)); var three = await C.Enter(name);
         Say.Yes(await C.Ban(one.Account)); Say.Is(Refusals.Banned, await C.Me(three)); Say.Is(Refusals.Banned, await C.TryEnter(three)); Say.Yes(await C.Unban(one.Account)); Say.Yes(await C.TryEnter(three));
     }
     [Fact] public async Task UnbanOfTheOldNumberLeavesTheNewBan()
     {
-        var name = Name(); var one = await C.Enter(name); Say.Yes(await C.As<Yes>(one, "/v1/me/delete")); var two = await C.Enter(name); Say.Yes(await C.As<Yes>(two, "/v1/me/delete")); Say.Yes(await C.Ban(two.Account));
+        var name = Name(); var one = await C.Enter(name); Say.Yes(await C.Delete(one)); var two = await C.Enter(name); Say.Yes(await C.Delete(two)); Say.Yes(await C.Ban(two.Account));
         Say.Yes(await C.Unban(one.Account)); Say.Is(Refusals.Banned, await C.TryEnter(new Person(name))); Say.Yes(await C.Unban(two.Account)); Say.Yes(await C.TryEnter(new Person(name)));
     }
     [Fact] public async Task UnbanOfTheNewNumberLeavesTheOldBan()
     {
         // he deleted himself, came back, was banned under the old number; then the new number is deleted by staff and freed
-        var name = Name(); var one = await C.Enter(name); Say.Yes(await C.As<Yes>(one, "/v1/me/delete")); var two = await C.Enter(name); Say.Yes(await C.Ban(one.Account)); Say.Yes(await C.Post<Yes>("/staff/delete", new StaffAsk(two.Account, "tester")));
+        var name = Name(); var one = await C.Enter(name); Say.Yes(await C.Delete(one)); var two = await C.Enter(name); Say.Yes(await C.Ban(one.Account)); Say.Yes(await C.Post<Yes>("/staff/delete", new StaffAsk(two.Account, "tester")));
         await C.Unban(two.Account); Say.Is(Refusals.Banned, await C.TryEnter(new Person(name))); Say.Yes(await C.Unban(one.Account)); Say.Yes(await C.TryEnter(new Person(name)));
     }
     [Fact] public async Task LateUnban()
@@ -86,7 +86,7 @@ public sealed class Bans(Shared s) : Backend(s)
     [Fact] public async Task ShorterBanLeavesTheLonger()
     {
         // for good, then a day for something else: the longer one counts, and the servers hear that one; also when the day was put on his old number
-        var name = Name(); var one = await C.Enter(name); Say.Yes(await C.As<Yes>(one, "/v1/me/delete")); var two = await C.Enter(name); var city = await C.NewCity(await Somebody()); _ = (await C.Pass(two, city.Id)).Ok; var day = Stack.Now.AddDays(1);
+        var name = Name(); var one = await C.Enter(name); Say.Yes(await C.Delete(one)); var two = await C.Enter(name); var city = await C.NewCity(await Somebody()); _ = (await C.Pass(two, city.Id)).Ok; var day = Stack.Now.AddDays(1);
         Say.Yes(await C.Ban(two.Account)); Say.Yes(await C.Ban(two.Account, day)); Say.Yes(await C.Ban(one.Account, day)); Assert.Null((await C.TryEnter(two)).No!.Until); Assert.All((await city.Read("0")).Orders, n => Assert.Null(n.Until));
         // the long one is lifted: the day on the old number still holds him
         Say.Yes(await C.Unban(two.Account)); Assert.Equal(day.ToUnixTimeSeconds(), (await C.TryEnter(two)).No!.Until!.Value.ToUnixTimeSeconds()); var last = (await city.Read("0")).Orders[^1]; Assert.Equal(NewsKinds.Banned, last.Kind); Assert.NotNull(last.Until);
@@ -95,7 +95,7 @@ public sealed class Bans(Shared s) : Backend(s)
     [Fact] public async Task LateBan()
     {
         // the answer to the ban was lost; he was freed, deleted himself and came back before it was sent again
-        var p = await Somebody(); var request = Guid.NewGuid(); Say.Yes(await C.Ban(p.Account, null, request)); Say.Yes(await C.Unban(p.Account)); Say.Yes(await C.TryEnter(p)); Say.Yes(await C.As<Yes>(p, "/v1/me/delete")); var again = await C.Enter(p.Login);
+        var p = await Somebody(); var request = Guid.NewGuid(); Say.Yes(await C.Ban(p.Account, null, request)); Say.Yes(await C.Unban(p.Account)); Say.Yes(await C.TryEnter(p)); Say.Yes(await C.Delete(p)); var again = await C.Enter(p.Login);
         Say.Yes(await C.Ban(p.Account, null, request)); Say.Yes(await C.Me(again));
         // the number of a done ban with another account is no "yes"
         Say.Is(Refusals.BadRequest, await C.Ban(again.Account, null, request)); Say.Is(Refusals.BadRequest, await C.Unban(p.Account, request)); Say.Yes(await C.Me(again));
@@ -106,7 +106,7 @@ public sealed class Bans(Shared s) : Backend(s)
         await using var o = await Own.Make(); var c = new Client(o.Stack);
         for (var round = 0; round < 10; round++)
         {
-            var name = Name(); var one = await o.C.Enter(name); Say.Yes(await o.C.As<Yes>(one, "/v1/me/delete")); var two = await o.C.Enter(name); foreach (var a in await AtOnce(6, i => c.Ban(i % 2 == 0 ? one.Account : two.Account))) Say.Yes(a);
+            var name = Name(); var one = await o.C.Enter(name); Say.Yes(await o.C.Delete(one)); var two = await o.C.Enter(name); foreach (var a in await AtOnce(6, i => c.Ban(i % 2 == 0 ? one.Account : two.Account))) Say.Yes(a);
             foreach (var a in await AtOnce(2, i => c.Unban(i == 0 ? one.Account : two.Account))) Say.Yes(a); Say.Yes(await o.C.TryEnter(two));
         }
     }
@@ -133,7 +133,7 @@ public sealed class Deletion(Shared s) : Backend(s)
     {
         var p = await Somebody(); var owner = await Somebody(); var one = await C.NewCity(owner); var two = await C.NewCity(owner); await one.Listen(); var pass = (await C.Pass(p, one.Id)).Ok; var there = (await C.Pass(p, two.Id)).Ok;
         var own = await C.NewCity(p); Say.Yes(await C.As<Yes>(p, "/v1/communities/close", new CommunityAsk(own.Id))); _ = await C.Again(p.Refresh);
-        Say.Yes(await C.As<Yes>(p, "/v1/me/delete")); Say.Yes(await C.As<Yes>(p, "/v1/me/delete"));            // twice is yes twice
+        Say.Yes(await C.Delete(p)); Say.Yes(await C.Delete(p));            // twice is yes twice
         Say.Is(Refusals.SessionOver, await C.Me(p)); Say.Is(Refusals.SessionOver, await C.Again(p.Refresh));
         await one.Listen(); Assert.Equal(Refusals.Gone, one.Join(p, pass.Pass)); Assert.Contains((await two.Read("0")).Orders, n => n.Kind == NewsKinds.Gone && n.Who == there.Person);
         foreach (var t in await Stack.Tables())
@@ -145,7 +145,7 @@ public sealed class Deletion(Shared s) : Backend(s)
     }
     [Fact] public async Task Owner()
     {
-        var p = await Somebody(); var city = await C.NewCity(p); var no = await C.As<Yes>(p, "/v1/me/delete"); Say.Is(Refusals.OwnsCommunity, no); Assert.Equal([city.Id], no.No!.Which!); Say.Yes(await C.Me(p));
+        var p = await Somebody(); var city = await C.NewCity(p); var no = await C.Delete(p); Say.Is(Refusals.OwnsCommunity, no); Assert.Equal([city.Id], no.No!.Which!); Say.Yes(await C.Me(p));
         // a banned one cannot close it himself: staff delete both
         Say.Yes(await C.Ban(p.Account)); Say.Yes(await C.Post<Yes>("/staff/delete", new StaffAsk(p.Account, "tester"))); Say.Is(Refusals.BadKey, await city.Alive());
         Say.Yes(await C.Post<Yes>("/staff/delete", new StaffAsk(p.Account, "tester"))); Say.Is(Refusals.NoSuchAccount, await C.Post<Yes>("/staff/delete", new StaffAsk(Guid.NewGuid().ToString(), "tester")));
@@ -161,11 +161,12 @@ public sealed class Rights(Shared s) : Backend(s)
         var victim = (await Somebody()).Account; var key = new Person("x").PublicKey("x");
         object? Body(string path) => path switch
         {
-            "/v1/challenge" or "/v1/me" or "/v1/logout" or "/v1/logout-all" or "/v1/me/delete" => null,
+            "/v1/challenge" or "/v1/me" or "/v1/logout" or "/v1/logout-all" => null,
+            "/v1/me/delete" => new DeleteAsk(Guid.NewGuid().ToString()), "/v1/me/stay" => new StayAsk("7"), "/staff/stay" => new StaffStayAsk(victim, "7", "t"),
             "/v1/communities/register" => new RegisterAsk(Guid.NewGuid().ToString(), "City", key), "/v1/communities/new-key" => new NewKeyAsk(Guid.NewGuid().ToString(), city.Id), "/v1/communities/close" => new CommunityAsk(city.Id), "/v1/pass" => new PassAsk(city.Id, key),
             "/v1/alive" => new AliveAsk(1, 1, 1, "1"), "/staff/ban" => new BanAsk(Guid.NewGuid().ToString(), victim, "other", null, "t", null), "/staff/unban" => new UnbanAsk(Guid.NewGuid().ToString(), victim, "t"), "/staff/delete" => new StaffAsk(victim, "t"),
             "/v1/purse" or "/v1/purse/wares" or "/v1/purse/buy" or "/v1/purse/finish" or "/v1/purse/spend" or "/v1/purse/give-back" => null,
-            "/v1/trips/leave" or "/v1/trips/reserve" or "/v1/trips/return" or "/v1/trips/work" or "/v1/trips/done" or "/v1/trips/permission" or "/v1/trips/know" or "/v1/trips/home" or "/v1/trips/where" or "/staff/trips/open" => null,
+            "/v1/trips/leave" or "/v1/trips/reserve" or "/v1/trips/return" or "/v1/trips/work" or "/v1/trips/done" or "/v1/trips/permission" or "/v1/trips/know" or "/v1/trips/know-part" or "/v1/trips/home" or "/v1/trips/where" or "/staff/trips/open" => null,
             _ => throw new InvalidOperationException("Rights does not know " + path),
         };
         var list = (await C.Get<string[]>("/staff/requests")).Ok; Assert.True(list.Length > 20); var cells = 0;
@@ -174,7 +175,7 @@ public sealed class Rights(Shared s) : Backend(s)
             {
                 Person? p = asker is "player" or "banned" ? await Somebody() : null; if (asker == "banned") Say.Yes(await C.Ban(p!.Account));
                 var auth = asker switch { "nobody" => "", "player" or "banned" => Client.Bearer(p!), "city" => city.Auth, "shutcity" => shut.Auth, "wrongkey" => $"Server {city.Id}.{shut.Key}", _ => "Staff " + Stack.StaffKey };
-                var get = path is "/v1/servers" or "/v1/keys" or "/v1/well" or "/v1/news" or "/staff/requests";
+                var get = path is "/v1/servers" or "/v1/keys" or "/v1/well" or "/v1/deletion" or "/v1/news" or "/staff/requests";
                 var a = get ? await C.Get<string>(path, auth) : await C.Post<string>(path, Body(path), auth); cells++;
                 var may = who switch { "Anybody" => true, "Player" => asker is "player" or "banned", "Server" => asker == "city", _ => asker == "staff" };
                 var no = a.Refusal is Refusals.SessionOver or Refusals.BadKey; Assert.True(may != no, $"{asker} {path}: {a.Refusal ?? "yes"}, but it is for {who}");
@@ -192,7 +193,7 @@ public sealed class Contract(Shared s) : Backend(s)
     /// <summary>Rubbish gets a named no, never an error of ours (the client throws at a no without a name).</summary>
     [Fact] public async Task Rubbish()
     {
-        var p = await Somebody(); var city = await C.NewCity(p); var list = (await C.Get<string[]>("/staff/requests")).Ok.Select(l => l.Split(' ')).Where(l => l[1] is not ("/v1/logout" or "/v1/logout-all" or "/v1/me/delete" or "/staff/clock"));
+        var p = await Somebody(); var city = await C.NewCity(p); var list = (await C.Get<string[]>("/staff/requests")).Ok.Select(l => l.Split(' ')).Where(l => l[1] is not ("/v1/logout" or "/v1/logout-all" or "/staff/clock"));
         foreach (var l in list)
         {
             var auth = l[0] switch { "Player" => Client.Bearer(p), "Server" => city.Auth, "Staff" => "Staff " + Stack.StaffKey, _ => null };

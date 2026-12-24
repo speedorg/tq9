@@ -43,3 +43,5 @@ leave none all holds
 leave doesNotLookAgain HisLastWordCounts breaks
 leave stayNotLogged HisLastWordCounts breaks
 leave oldWordOpens OldWordsOpenNothing breaks
+leave lateAskIsNew HisLastWordCounts breaks
+leave stayNamesNone HisLastWordCounts breaks

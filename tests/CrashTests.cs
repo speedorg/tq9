@@ -28,7 +28,7 @@ public sealed class Journal(Shared s) : Backend(s)
     }
     [Fact] public async Task NoStoreNumber()
     {
-        var p = await C.Enter("76561198" + Random.Shared.Next(100_000_000, 999_999_999)); Say.Yes(await C.Ban(p.Account)); Say.Yes(await C.Unban(p.Account)); Say.Yes(await C.As<Yes>(await Again(p), "/v1/me/delete"));
+        var p = await C.Enter("76561198" + Random.Shared.Next(100_000_000, 999_999_999)); Say.Yes(await C.Ban(p.Account)); Say.Yes(await C.Unban(p.Account)); Say.Yes(await C.Delete(await Again(p)));
         using var r = new StreamReader(new FileStream(Stack.File.Path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite)); var text = await r.ReadToEndAsync();
         Assert.Contains(p.Account, text); Assert.DoesNotContain(p.Login, text); Assert.Equal(0, await Stack.Ask<long>($"select count(*) from shell.journal j where strpos(j::text, '{p.Login}') > 0"));
         async Task<Person> Again(Person x) { Say.Yes(await C.TryEnter(x)); return x; }
@@ -70,7 +70,7 @@ public sealed class Restore : RestoreBase
         Say.Yes(await c.Ban(bob.Account)); await city.Listen(); s.KillAll(); await s.Backup(); await s.StartAgain();
 
         // after the copy: Kim is banned, freed, banned again; Lee deletes himself; Ann is banned and freed; Bob is freed; the server key changes; the other city closes; Dan is new and comes in
-        Say.Yes(await c.Ban(kim.Account)); Say.Yes(await c.Unban(kim.Account)); Say.Yes(await c.Ban(kim.Account)); Say.Yes(await c.As<Yes>(lee, "/v1/me/delete")); Say.Yes(await c.Ban(ann.Account)); Say.Yes(await c.Unban(ann.Account)); Say.Yes(await c.Unban(bob.Account));
+        Say.Yes(await c.Ban(kim.Account)); Say.Yes(await c.Unban(kim.Account)); Say.Yes(await c.Ban(kim.Account)); Say.Yes(await c.Delete(lee)); Say.Yes(await c.Ban(ann.Account)); Say.Yes(await c.Unban(ann.Account)); Say.Yes(await c.Unban(bob.Account));
         var oldKey = city.Key; city.Key = (await c.NewKey(owner, city.Id)).Ok.Key!; Say.Yes(await c.As<Yes>(owner, "/v1/communities/close", new CommunityAsk(closed.Id))); _ = (await c.NewKey(owner, moved.Id, open: movedTo.Open)).Ok;
         var dan = await c.Enter(N("dan")); await city.Listen(); var dans = (await c.Pass(dan, city.Id)).Ok.Pass; Assert.Null(city.Join(dan, dans)); var heard = long.Parse(city.Gate.After);
 
@@ -103,7 +103,7 @@ public sealed class RestoreOld : RestoreBase
     {
         await using var o = await Own.Make(); var (c, s) = (o.C, o.Stack); var owner = await c.Enter(N("owner")); var city = await c.NewCity(owner); var lee = await c.Enter(N("lee")); s.KillAll(); await s.Backup(); await s.StartAgain();
         // after the copy: Lee gets his first number there and deletes himself; a new signing key comes and the old one goes
-        var number = (await c.Pass(lee, city.Id)).Ok.Person; Say.Yes(await c.As<Yes>(lee, "/v1/me/delete")); s.NewKey(Kinds.Pass, "k2"); s.WithdrawKey("k1"); s.KillAll(); await s.Restore(); await OpenAgain(o, 1);
+        var number = (await c.Pass(lee, city.Id)).Ok.Person; Say.Yes(await c.Delete(lee)); s.NewKey(Kinds.Pass, "k2"); s.WithdrawKey("k1"); s.KillAll(); await s.Restore(); await OpenAgain(o, 1);
         Assert.Contains((await city.Read("0")).Orders, n => n.Kind == NewsKinds.Gone && n.Who == number); Say.Yes(await c.TryEnter(owner)); await city.Listen(); Assert.Null(city.Join(owner, (await c.Pass(owner, city.Id)).Ok.Pass));
     }
     [Fact] public async Task BanFindsTheAccountTheCopyKnows()
@@ -237,7 +237,7 @@ public abstract class KillBase : RestoreBase
                 var old = k.P.Refresh; var again = await Sure(() => c.Again(old)); Want(null, again, "refresh"); Client.Keep(k.P, again);        // a lost answer never locks him out (DOOR-4)
                 var what = my.Next(3);
                 if (what == 0) { var request = Guid.NewGuid(); Want(null, await Sure(() => c.Ban(k.P.Account, null, request)), "ban"); k.Banned = true; }
-                if (what == 1) { Want(null, await Sure(() => c.As<Yes>(k.P, "/v1/communities/close", new CommunityAsk(k.City!))), "close"); Want(null, await Sure(() => c.As<Yes>(k.P, "/v1/me/delete")), "delete"); k.Gone = true; }
+                if (what == 1) { Want(null, await Sure(() => c.As<Yes>(k.P, "/v1/communities/close", new CommunityAsk(k.City!))), "close"); Want(null, await Sure(() => c.Delete(k.P)), "delete"); k.Gone = true; }
             }
         }
         var lives = Enumerable.Range(0, 5).Select(n => Task.Run(() => Life(n))).ToArray();

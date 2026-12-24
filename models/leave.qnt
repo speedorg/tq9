@@ -27,6 +27,9 @@ module leave {
 
   action ask = all { not(db.gone), db.pending == 0, made < 2, act({ kind: "lock", id: made + 1 }), made' = made + 1, wish' = made + 1, picked' = picked, opened' = opened, same }
   action stay = all { not(db.gone), db.pending != 0, act({ kind: "stay", id: db.pending }), wish' = 0, made' = made, picked' = picked, opened' = opened, same }
+  // letters that come late once more: of a wish that is over, of a "stay" about an older one. In the right design they do nothing
+  action lateAsk = all { Fault == "lateAskIsNew", not(db.gone), db.pending == 0, made == 1, act({ kind: "lock", id: made + 1 }), made' = made + 1, wish' = wish, picked' = picked, opened' = opened, same }
+  action lateStay = all { Fault == "stayNamesNone", not(db.gone), db.pending == 2, act({ kind: "stay", id: db.pending }), wish' = wish, made' = made, picked' = picked, opened' = opened, same }
   action days = all { db.pending != 0, db' = { ...db, over: true }, journal' = journal, made' = made, wish' = wish, picked' = picked, opened' = opened, same }
   // the round looks first and holds him second; between the two he may take it back, and even ask anew
   action pick = all { picked == 0, db.over, picked' = db.pending, db' = db, journal' = journal, made' = made, wish' = wish, opened' = opened, same }
@@ -59,7 +62,7 @@ module leave {
     opened' = if (a.kind == "stay" and city.locked != 0 and a.id != city.locked) opened.union(Set("openedByAnOldWord")) else opened,
     db' = db, copy' = copy, journal' = journal, made' = made, wish' = wish, picked' = picked, files' = files,
   }
-  action step = any { ask, stay, days, pick, go, backup, restore, hear, fetch(1), fetch(2), { nondet a = files.oneOf() bring(a) } }
+  action step = any { ask, stay, lateAsk, lateStay, days, pick, go, backup, restore, hear, fetch(1), fetch(2), { nondet a = files.oneOf() bring(a) } }
 
   invariant HisLastWordCounts = opened.intersect(Set("goneThoughHeStayed", "goneTooEarly")) == Set() and (db.gone or db.pending == wish)
   invariant OldWordsOpenNothing = not("openedByAnOldWord".in(opened))
@@ -72,3 +75,5 @@ module none             { import leave(Fault = "none").* }
 module doesNotLookAgain { import leave(Fault = "doesNotLookAgain").* }
 module stayNotLogged    { import leave(Fault = "stayNotLogged").* }
 module oldWordOpens     { import leave(Fault = "oldWordOpens").* }
+module lateAskIsNew     { import leave(Fault = "lateAskIsNew").* }
+module stayNamesNone    { import leave(Fault = "stayNamesNone").* }

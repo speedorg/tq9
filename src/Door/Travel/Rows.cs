@@ -7,7 +7,11 @@ namespace Online.Travel;
 /// <param name="AsHome">The number his home knows him by; AsGuest the one of the other community.</param>
 public sealed record Mover1(Guid Home, Guid Account, long Number, Guid AsHome, Guid AsGuest);
 /// <param name="Over">Named in the call, but passed over: he does not stand there under that number any more, or an older life may still use him (TRIP-5).</param>
-public sealed record TripEntry(Guid By, Guid Call, string Kind, Guid Other, bool Yes, string? Why, Mover1[] People, Mover1[]? Over = null);
+public sealed record TripEntry(Guid By, Guid Call, string Kind, Guid Other, bool Yes, string? Why, Mover1[] People, Mover1[]? Over = null, Turned1[]? Turned = null);
+/// <summary>Whom the target does not let in, and its word for the reason.</summary>
+public sealed record Turned1(Guid Account, string Why);
+/// <summary>His number in a community he has never visited, made for a trip.</summary>
+public sealed record NumberEntry(Guid Community, Guid Account, Guid Person);
 public sealed record Back1(Guid Home, Guid Account, long Number);
 /// <summary>We bring people home: Number is the new one.</summary>
 public sealed record HomeEntry(Back1[] People, string Why);
@@ -45,6 +49,7 @@ public sealed partial class Trips
         {
             await Here(t, p.Home, p.Account);
             await t.Do("insert into travel.call_person (by, id, home, account, number) values (@By, @Call, @Home, @Account, @Number) on conflict do nothing", new { e.By, e.Call, p.Home, p.Account, p.Number });
+            if (e.Turned?.FirstOrDefault(x => x.Account == p.Account) is { } turned) await t.Do("update travel.call_person set why = @Why where by = @By and id = @Call and account = @Account", new { turned.Why, e.By, e.Call, p.Account });
             if (t.Replaying) { await passes.Keep(t, p.Home, p.Account, p.AsHome); await passes.Keep(t, p.Home == e.By ? e.Other : e.By, p.Account, p.AsGuest); }
             if (e.Over?.Contains(p) == true) continue;
             // a no raises the number too, for the one who asked and has him: he has written it down already (TRIP-2)
@@ -59,6 +64,8 @@ public sealed partial class Trips
     static async Task SetLife(Tx t, LifeEntry e)
     {
         await t.Do("insert into travel.world (community) values (@Community) on conflict do nothing", e);
+        // its first life: no older one can still be using anybody
+        if (e.Before == null && await t.Do("update travel.world set life = @Life where community = @Community and life is null and lives = 1", e) == 1) return;
         await t.Do("insert into travel.life (community, life) select @Community, x from (select life from travel.world where community = @Community union select @Before) as o(x) where x is not null and x <> @Life on conflict do nothing", e);
         await t.Do("update travel.world set life = @Life, lives = lives + 1, older = greatest(older, given), given = null where community = @Community and life is distinct from @Life", e);
     }
@@ -68,6 +75,7 @@ public sealed partial class Trips
         {
             case "trip": await Set(t, (TripEntry)of(typeof(TripEntry))); break;
             case "home": foreach (var p in ((HomeEntry)of(typeof(HomeEntry))).People) { await Here(t, p.Home, p.Account); await Home(t, p); } break;
+            case "number": { var n = (NumberEntry)of(typeof(NumberEntry)); await passes.Keep(t, n.Community, n.Account, n.Person); break; }
             case "recall": await Recall(t, (RecallEntry)of(typeof(RecallEntry))); break;
             case "life": await SetLife(t, (LifeEntry)of(typeof(LifeEntry))); break;
         }

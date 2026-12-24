@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using Online.Bans;
 using Online.Communities;
 using Online.Contract;
@@ -23,21 +25,27 @@ public sealed class Forgetting(Accounts accounts, Places places, Passes passes, 
     static Known[] Of(Leaving d) => [.. d.Communities.Zip(d.Persons, (c, p) => new Known(c, p))];
     async Task<Known[]> KnownTo(Tx t, Guid account) => [.. (await passes.CardsOf(t, account)).Select(c => new Known(c.Community, c.Person))];
 
-    /// <summary>He asked already: the same number and day again.</summary>
-    public async Task<DeleteAnswer?> Asked(Tx t, Guid account) => await accounts.Leaving(t, account) is { } d ? new(d.Id.ToString(), d.Due) : null;
+    /// <summary>He asked already: the same number and day again. This very request also when he has taken it back since: a late letter is no new wish.</summary>
+    public async Task<DeleteAnswer?> Asked(Tx t, Guid account, Guid request)
+    {
+        if (!await t.Did(request, "lock", "account", account)) return await accounts.Leaving(t, account) is { } d ? new(d.Id.ToString(), d.Due) : null;
+        var (id, due) = await t.One<(long, DateTimeOffset)>("select (body ->> 'deletion')::bigint, (body ->> 'due')::timestamptz from shell.journal where id = @request", new { request }); return new(id.ToString(), due);
+    }
     /// <summary>DEL-7: from now on nothing of him works, and nothing is lost yet. The account must be held alone by the caller.</summary>
-    public async Task<DeleteAnswer> Lock(Tx t, Guid account)
+    public async Task<DeleteAnswer> Lock(Tx t, Guid account, Guid request)
     {
         var n = Number(t); if (set.DeletionDays == 0) { await Forget(t, account, number: n); return new(n.ToString(), t.Now); }
         if (await places.LivingOf(t, account) is { Count: > 0 } own) throw new Refuse(Refusals.OwnsCommunity, 409) { Which = own.ToArray() };
         var e = new LockEntry(account, n, t.Now.AddDays(set.DeletionDays), (await accounts.Hashes(t, account)).ToArray(), await KnownTo(t, account));
-        await t.Journal("lock", e); await Set(t, e); return new(n.ToString(), e.Due);
+        await t.Journal("lock", e, request); await Set(t, e); return new(n.ToString(), e.Due);
     }
-    /// <summary>He changed his mind. False = there is nothing to take back.</summary>
-    public async Task<bool> Stay(Tx t, Guid account, string? by = null)
+    /// <summary>He changed his mind about this deletion. If none is open he stays anyway, but after a lost journal a community may still hold him for it: so it hears the word in any case.</summary>
+    public async Task Stay(Tx t, Guid account, string number, string? by = null)
     {
-        await accounts.Take(t, account); if (await accounts.Leaving(t, account) is not { } d) return false;
-        var e = new StayEntry(account, d.Id, Of(d), by); await t.Journal("stay", e); await Set(t, e); return true;
+        if (!long.TryParse(number, out var n) || n <= 0) throw new Refuse(Refusals.BadRequest);
+        var there = await accounts.Take(t, account) != null; var id = new Guid(SHA256.HashData(Encoding.UTF8.GetBytes($"stay {account} {n}"))[..16]); if (await t.Did(id, "stay", "account", account)) return;
+        var d = await accounts.Leaving(t, account); if (d == null ? !there : d.Id != n) throw new Refuse(Refusals.NoSuchDeletion, 404) { Case = d?.Id.ToString() };
+        var e = new StayEntry(account, n, d == null ? await KnownTo(t, account) : Of(d), by); await t.Journal("stay", e, id); await Set(t, e);
     }
     /// <summary>DEL-8: his days are over. One person each time, any of them, so that one who cannot go stops nobody else; false = nobody is left.</summary>
     public async Task<bool> Due(Tx t)
@@ -51,8 +59,11 @@ public sealed class Forgetting(Accounts accounts, Places places, Passes passes, 
         foreach (var one in await places.LivingOf(t, account)) await places.Shut(t, Guid.Parse(one));
         var e = new ForgetEntry(account, d.Hashes, t.Now + Accounts.KeepAfterDeletion, [.. Of(d).Union(await KnownTo(t, account))], null, d.Id); await t.Journal("forget", e); await Set(t, e); return true;
     }
+    public Task JournalLost(Tx t) => accounts.Longer(t, t.Now.AddDays(set.DeletionDays));
     public async Task Set(Tx t, LockEntry e)
     {
+        // a restore may have forgotten him: he comes back under his own number, there too, else he could not take it back
+        if (t.Replaying) { foreach (var hash in e.Hashes) await accounts.SetBuyer(t, new(e.Account, hash)); foreach (var k in e.Known) await passes.Keep(t, k.Community, e.Account, k.Person); }
         await accounts.Leaves(t, new() { Account = e.Account, Id = e.Deletion, Due = e.Due, Hashes = e.Hashes, Communities = [.. e.Known.Select(k => k.Community)], Persons = [.. e.Known.Select(k => k.Person)] });
         await Tell(t, e.Known, NewsKinds.Locked, e.Deletion);
     }

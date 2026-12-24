@@ -101,7 +101,7 @@ public sealed class Town(Client c, City door, Random dice, Func<bool> trouble)
         foreach (var a in w.Reserve)
         {
             var room = dice.Next(8) != 0; if (room) D.Rooms.Add((a.From, a.Call)); Note($"reserve {a.Call[..4]} {room}");
-            await Send<CallAnswer>("reserve", new ReserveAsk(a.From, a.Call, D.Life, room, room ? null : TripWhy.Full), r => { if (r.State == "no") D.Rooms.Remove((a.From, a.Call)); }, no => { if (no.Refusal == Refusals.NoSuchCall) D.Rooms.Remove((a.From, a.Call)); });
+            await Send<CallAnswer>("reserve", (room || dice.Next(2) == 0 ? new ReserveAsk(a.From, a.Call, D.Life, room, room ? null : TripWhy.Full) : new(a.From, a.Call, D.Life, false, null, [new(a.People[0].Person, "banned")])), r => { if (r.State == "no") D.Rooms.Remove((a.From, a.Call)); }, no => { if (no.Refusal == Refusals.NoSuchCall) D.Rooms.Remove((a.From, a.Call)); });
         }
         var done = new DoneAsk(D.Life, w.Answers.Select(a => a.Call).ToArray(), [.. come], w.Back.Select(s => new Mover(s.Person, s.Number)).ToArray());
         if (done.Answers!.Length + done.Come!.Length + done.Back!.Length > 0) await Send<Yes>("done", done, _ => { });

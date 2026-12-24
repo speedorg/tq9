@@ -58,8 +58,8 @@ public abstract class ModelBase(Shared s) : Backend(s)
                 }
                 case 11:
                 {
-                    if (may != null && mine.Gone) { await Check("delete", null, C.As<Yes>(k.P, "/v1/me/delete")); break; }
-                    await Check("delete", may ?? (open.Count > 0 ? Refusals.OwnsCommunity : null), C.As<Yes>(k.P, "/v1/me/delete")); if (may == null && open.Count == 0) { mine.Gone = true; if (k.Account == k.Of) k.Account = -1; } break;
+                    if (may != null && mine.Gone) { await Check("delete", null, C.Delete(k.P)); break; }
+                    await Check("delete", may ?? (open.Count > 0 ? Refusals.OwnsCommunity : null), C.Delete(k.P)); if (may == null && open.Count == 0) { mine.Gone = true; if (k.Account == k.Of) k.Account = -1; } break;
                 }
             }
         }

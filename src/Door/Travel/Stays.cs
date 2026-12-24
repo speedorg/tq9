@@ -60,9 +60,10 @@ public sealed partial class Trips
         }
         await BringHome(t, "p.home = @me or p.at = @me", new { me, t.Now });
         var w = (await t.One<World>(Worlds + " where community = @me", new { me }))!;
-        var own = await Now(t, me, (await t.Many<Place1>(People + " where p.home = @me order by p.account", new { me })).Select(p => (p.Home, p.Account)));
-        var guests = await t.Many<Place1>(People + " where p.at = @me and p.at <> p.home order by p.home, p.account", new { me }); var names = await passes.As(t, me, guests.Select(g => g.Account).ToArray());
-        var whole = JsonSerializer.SerializeToUtf8Bytes(new KnowBody(own, guests.Where(g => names.ContainsKey(g.Account)).Select(g => new Guest(g.Home.ToString(), g.Call.ToString()!, names[g.Account].ToString(), g.Number)).ToArray()), Json.Default.KnowBody);
+        // all in one question: somebody may bring people home at this moment, and two questions would see two moments
+        var all = await t.Many<Place1>(People + " where p.home = @me or p.at = @me order by p.home, p.account", new { me }); var names = await passes.As(t, me, [.. all.Select(p => p.Account).Distinct()]); all.RemoveAll(p => !names.ContainsKey(p.Account));
+        var own = all.Where(p => p.Home == me).Select(p => new Stands(me.ToString(), names[p.Account].ToString(), p.Number, p.At == me)).ToArray();
+        var whole = JsonSerializer.SerializeToUtf8Bytes(new KnowBody(own, all.Where(p => p.Home != me).Select(g => new Guest(g.Home.ToString(), g.Call.ToString()!, names[g.Account].ToString(), g.Number)).ToArray()), Json.Default.KnowBody);
         var revision = t.Chance.Id(); var parts = whole.Chunk(PartBytes).ToArray();
         await t.Do("delete from travel.known where community = @me or made < @old", new { me, old = t.Now - TimeSpan.FromDays(1) });
         for (var n = 0; n < parts.Length; n++) await t.Do("insert into travel.known (community, revision, part, body, made) values (@me, @revision, @n, @body, @Now)", new { me, revision, n, body = parts[n], t.Now });
@@ -87,7 +88,9 @@ public sealed partial class Trips
     }
     public async Task<StaysAnswer> Where(Tx t, Guid account) { await Steady(t); await BringHome(t, "p.account = @account", new { account, t.Now }); return await Stays(t, account); }
     static async Task<StaysAnswer> Stays(Tx t, Guid account) => new((await t.Many<Place1>(People + " where p.account = @account and p.at <> p.home order by p.home", new { account }))
-        .Select(p => new Stay(p.Home.ToString(), p.At.ToString(), p.Number, p.Recalled, p.Until)).ToArray());
+        .Select(p => new Stay(p.Home.ToString(), p.At.ToString(), p.Number, p.Recalled, p.Until)).ToArray(),
+        (await t.Many<(Guid By, Guid Id, Guid Target, string Why, DateTimeOffset Asked)>("select c.by, c.id, c.target, p.why, c.asked from travel.call_person p join travel.call c on c.by = p.by and c.id = p.id where p.account = @account and p.why is not null order by c.asked desc, c.id limit 10", new { account }))
+        .Select(x => new TurnedAway(x.By.ToString(), x.Id.ToString(), x.Target.ToString(), x.Why, x.Asked)).ToArray());
 
     /// <summary>By ourselves, every few seconds: whoever's time is over is home, and a target that says nothing has said no. False = something is left to do.</summary>
     public async Task<bool> Round(Tx t)

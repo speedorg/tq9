@@ -55,7 +55,7 @@ public sealed class Leaving
 /// <summary>What the module Door does with accounts. Every other module reaches them only through here.</summary>
 public sealed class Accounts(KeyFolder keys)
 {
-    sealed record Row(string Stamp, DateTimeOffset? ShutUntil, Guid? ShutCase, string? Session, long? Deletion, DateTimeOffset? Due);
+    sealed record Row(string Stamp, DateTimeOffset? ShutUntil, Guid? ShutCase, string? Session);
     public static readonly DateTimeOffset ForGood = new(9999, 12, 31, 0, 0, 0, TimeSpan.Zero);
     public static readonly TimeSpan KeepAfterDeletion = TimeSpan.FromDays(30);
 
@@ -65,13 +65,13 @@ public sealed class Accounts(KeyFolder keys)
     {
         var r = await t.One<Row>($"""
             select a."SecurityStamp" as stamp, a."ShutUntil" as shutuntil, a."ShutCase" as shutcase,
-              (select s."Status" from door."OpenIddictAuthorizations" s where s."Id" = @Session) as session,
-              (select d.id from door.deletion d where d.account = a."Id") as deletion, (select d.due from door.deletion d where d.account = a."Id") as due
+              (select s."Status" from door."OpenIddictAuthorizations" s where s."Id" = @Session) as session
             from door.account a where a."Id" = @Account for {(alone ? "update" : "share")} of a
             """, who);
         if (r != null && r.ShutUntil > t.Now) throw Shut(r.ShutUntil, r.ShutCase);
         if (r == null || r.Stamp != who.Stamp || r.Session != "valid") throw new Refuse(Refusals.SessionOver, 401);
-        if (r.Deletion is { } n && !settling) throw new Refuse(Refusals.BeingSettled, 403) { Case = n.ToString(), Until = r.Due };
+        // a question of its own: only now that he is held can no wish be on its way that we do not see
+        if (!settling && await t.One<(long Id, DateTimeOffset Due)?>("select id, due from door.deletion where account = @Account", who) is { } d) throw new Refuse(Refusals.BeingSettled, 403) { Case = d.Id.ToString(), Until = d.Due };
     }
     public static Refuse Shut(DateTimeOffset? until, Guid? c) =>
         new(Refusals.Banned, 403) { Case = c?.ToString(), Until = until == ForGood ? null : until };
@@ -182,6 +182,8 @@ public sealed class Accounts(KeyFolder keys)
         on conflict (account) do update set id = @Id, due = @Due, hashes = @Hashes, communities = @Communities, persons = @Persons
         """, who);
     public Task Stays(Tx t, Guid account, long id) => t.Do("delete from door.deletion where account = @account and id = @id", new { account, id });
+    /// <summary>The journal is lost: whether somebody took it back nobody knows any more. All of them get their full time again.</summary>
+    public Task Longer(Tx t, DateTimeOffset due) => t.Do("update door.deletion set due = greatest(due, @due)", new { due });
     /// <summary>Any one of those whose days are over.</summary>
     public Task<Guid?> Over(Tx t) => t.One<Guid?>("select account from door.deletion where due <= @Now order by random() limit 1", new { t.Now });
     public Task<bool> Deleted(Tx t, Guid account) => t.One<bool>("select exists (select from door.gone_account where account = @account and kept_until > @Now)", new { account, t.Now });
