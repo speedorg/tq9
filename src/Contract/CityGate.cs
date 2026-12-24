@@ -4,7 +4,8 @@ using System.Security.Cryptography;
 namespace Online.Contract
 {
     /// <summary>The highest seat pass somebody came in with, and until when it was good: when that is over no lower one can count either.</summary>
-    public sealed record SeatUsed(long Number, long Until);
+    /// <param name="Kid">The key it was signed with. Is that one withdrawn, anybody may have written the number, and it counts no more.</param>
+    public sealed record SeatUsed(long Number, long Until, string Kid);
     /// <summary>What a city keeps on its disk about us, so that it can go on alone after a restart.</summary>
     /// <param name="Floor">The latest time it ever knew, moved on by what the program ran.</param>
     /// <param name="Locked">Who asked to be deleted and can still take it back, with the number of the deletion.</param>
@@ -182,10 +183,10 @@ namespace Online.Contract
             if (!known || b.Pc != pc || player == null || sig == null || !player.VerifyData(Paper.Proof(m.Community, challenge, openKey), sig, HashAlgorithmName.SHA256)) return Refusals.PassNotHolder;
             // made before we were put back: we may not know his number any more, and no ban would reach him
             if (b.Life != life || b.Number >> 32 < m.Life) return Refusals.SeatPassOver;
-            if (seats.TryGetValue(b.Who, out var used) && (b.Number < used.Number || b.Number == used.Number && !stands)) return Refusals.SeatPassOver;
+            if (seats.TryGetValue(b.Who, out var used) && !keys.Withdrawn(used.Kid) && (b.Number < used.Number || b.Number == used.Number && !stands)) return Refusals.SeatPassOver;
             if (NotHere(b.Who, now) is { } no) return no;
             foreach (var old in seats.Where(s => s.Value.Until + 86_400 < now.ToUnixTimeSeconds()).Select(s => s.Key).ToList()) seats.Remove(old);
-            seats[b.Who] = new SeatUsed(b.Number, b.Until); person = b.Who; return null;
+            seats[b.Who] = new SeatUsed(b.Number, b.Until, Signed.KeyName(pass)); person = b.Who; return null;
         }
     }
 }

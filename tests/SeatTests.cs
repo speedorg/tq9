@@ -54,7 +54,8 @@ public sealed class Seats(Shared s) : Backend(s)
         var won = many[Array.FindIndex(said, x => x.No == null)]; Assert.Equal(5, said.Count(x => x.Refusal == Refusals.NoSuchCode)); Assert.Equal((await C.Pass(won, city.Id)).Ok.Person, (await sofa.Fetch()).Ok.Person);
         // nobody else fetches it, she herself is not her own guest, and a new code ends the open one
         var eve = await Somebody(); Say.Is(Refusals.NoSuchCode, await C.As<SeatPassAnswer>(eve, "/v1/seat/pass", new SeatPassAsk(sofa.Number))); var next = new Sofa(C, ana); _ = (await next.Show(city)).Ok; Say.Is(Refusals.BadRequest, await C.Confirm(ana, next.Code));
-        var was = next.Code; _ = (await next.Show(city)).Ok; Say.Is(Refusals.NoSuchCode, await C.Confirm(eve, was)); Say.Yes(await C.Confirm(eve, next.Code));
+        await Task.WhenAll(Enumerable.Range(0, 6).Select(_ => next.Show(city))); Assert.Equal(1, await Stack.Ask<long>($"select count(*) from seats.code where by = '{ana.Account}' and who is null"));
+        _ = (await next.Show(city)).Ok; var was = next.Code; _ = (await next.Show(city)).Ok; Say.Is(Refusals.NoSuchCode, await C.Confirm(eve, was)); Say.Yes(await C.Confirm(eve, next.Code));
         foreach (var bad in new[] { "", "short", new string('G', 32) }) Say.Is(Refusals.BadRequest, await C.As<SeatCodeAnswer>(ana, "/v1/seat/code", new SeatCodeAsk(city.Id, ana.PublicKey(city.Id), bad, city.Life)));
     }
     [Fact] public async Task WrongCodes()
@@ -83,11 +84,16 @@ public sealed class SeatsAlone
     [Fact] public async Task AfterARestore()
     {
         await using var o = await Own.Make(); var (s, c) = (o.Stack, new Client(o.Stack) { Patience = 20 }); var ana = await c.Enter("ana-" + Guid.NewGuid().ToString("N")[..10]); var cem = await c.Enter("cem-" + Guid.NewGuid().ToString("N")[..10]); var city = await c.NewCity(ana); await city.Listen();
-        s.KillAll(); await s.Backup(); foreach (var x in await s.StartAll()) Assert.StartsWith("READY", x);
+        var shown = new Sofa(c, ana); _ = (await shown.Show(city)).Ok; s.KillAll(); await s.Backup(); foreach (var x in await s.StartAll()) Assert.StartsWith("READY", x);
         var sofa = new Sofa(c, ana); async Task<SeatPassAnswer> Get(Sofa f) { _ = (await f.Show(city)).Ok; Say.Yes(await c.Confirm(cem, f.Code)); var a = (await f.Fetch()).Ok; city.Gate.TakeKeys(a.Keys!); return a; }
         var before = await Get(sofa); Assert.Null(sofa.Sit(city, before.Pass!)); var unused = new Sofa(c, ana); var kept = await Get(unused);
+        // his number is not in the journal yet: no paper
+        var third = new Sofa(c, ana); var two = await c.NewCity(ana); _ = (await third.Show(two)).Ok; s.JournalAway(true); Say.Is(Refusals.JournalAway, await c.Confirm(cem, third.Code)); Say.Is(Refusals.JournalAway, await third.Fetch()); s.JournalAway(false); await Later.Until(async () => (await third.Fetch()).No == null, 20); Say.Yes(await c.Confirm(cem, shown.Code));
         s.KillAll(); await s.Restore(); var (code, said) = await s.Open(); Assert.True(code == 0, said); foreach (var x in await s.StartAll()) Assert.StartsWith("READY", x);
         Say.Yes(await c.TryEnter(ana)); Say.Yes(await c.TryEnter(cem)); await city.Listen(); Assert.Equal(Refusals.SeatPassOver, unused.Sit(city, kept.Pass!));
-        var next = new Sofa(c, ana); var after = await Get(next); Assert.Equal(before.Person, after.Person); Assert.Null(next.Sit(city, after.Pass!));
+        Say.Is(Refusals.NoSuchCode, await c.Confirm(await c.Enter("eve-" + Guid.NewGuid().ToString("N")[..10]), shown.Code)); var next = new Sofa(c, ana); var after = await Get(next); Assert.Equal(before.Person, after.Person); Assert.Null(next.Sit(city, after.Pass!));
+        // somebody had our key and wrote a huge number; the key is withdrawn, and so is its number
+        var body = JsonNode.Parse(Paper.Bytes(after.Pass!.Split('.')[1])!)!.AsObject(); body["num"] = long.MaxValue - 1; Assert.Null(next.Sit(city, s.SignWith("seatpass-s1.pem", Kinds.Seat, "s1", Encoding.UTF8.GetBytes(body.ToJsonString())))); s.NewKey(Kinds.Seat, "s2"); s.WithdrawKey("s1"); await Task.Delay(12_000);
+        var fresh = new Sofa(c, ana); var real = await Get(fresh); city.Restart(); Assert.Null(fresh.Sit(city, real.Pass!));
     }
 }

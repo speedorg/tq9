@@ -14,7 +14,7 @@ namespace Online.Contract
         public const string Full = "full", Trial = "trial", Closing = "closing", NotAllowed = "not-allowed";
         // ours
         public const string NoAnswer = "no-answer", NotHere = "not-here", OldHandOver = "old-hand-over", NotWelcome = "not-welcome", NoSuchCommunity = "no-such-community", OtherOwner = "other-owner", Busy = "busy",
-            GoneSince = "gone", PutBack = "put-back", OlderLifeRuns = "older-life-runs", ClockDiffers = "clock-differs";
+            GoneSince = "gone", PutBack = "put-back", OlderLifeRuns = "older-life-runs", ClockDiffers = "clock-differs", ServiceEnded = "service-ended";
         public static readonly string[] OfTheTarget = { Full, Trial, Closing, NotAllowed };
     }
     /// <param name="Number">His hand-over number: in a call the new one, one higher than before; else the one he has.</param>

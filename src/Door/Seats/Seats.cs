@@ -76,6 +76,8 @@ public sealed class Codes(Accounts accounts, Places places, Passes passes, Trips
         var until = r.Made!.Value + PassLife; var body = new SeatBody(set.World, r.Community.ToString(), r.Num!.Value, r.Made.Value.ToUnixTimeSeconds(), until.ToUnixTimeSeconds(), person.ToString(), r.Key, r.Pc, r.Life);
         return () => { var (keys, pass) = signers.Both(Kinds.Seat, JsonSerializer.SerializeToUtf8Bytes(body, Json.Default.SeatBody)); return new(pass, person.ToString(), until, city, keys); };
     }
+    /// <summary>After a restore: a code of the old copy may have been confirmed since.</summary>
+    public static Task Restored(Tx t) => t.Do("delete from seats.code");
     public async Task Forget(Tx t, Guid account)
     {
         await t.Do("delete from seats.code where by = @account or who = @account", new { account }); await t.Do("delete from seats.wrong where account = @account", new { account }); await t.Do("delete from seats.number where account = @account", new { account });

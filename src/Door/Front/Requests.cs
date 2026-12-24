@@ -77,7 +77,7 @@ public static class Requests
             return Say(h.Of<Passes>().Sign(ask, person, city, h.Of<Gate>().Life, now, h.Of<Chance>()));
         }).WithMetadata(new May(Who.Player, "/v1/pass"));
 
-        app.Player<SeatCodeAsk, SeatCodeAnswer>("/v1/seat/code", (h, t, me, a) => h.Of<Codes>().Show(t, me, a), often: false);
+        app.Player<SeatCodeAsk, SeatCodeAnswer>("/v1/seat/code", (h, t, me, a) => h.Of<Codes>().Show(t, me, a), alone: true, often: false);
         Seat<SeatLookAnswer>("/v1/seat/look", (c, t, me, a) => c.Look(t, me, a)); Seat<Yes>("/v1/seat/confirm", (c, t, me, a) => c.Confirm(t, me, a));
         void Seat<T>(string path, Func<Codes, Tx, Caller, SeatAsk, Task<(T?, Refuse?)>> act) where T : class => app.MapPost(path, async (HttpContext h) =>
         {
@@ -88,7 +88,8 @@ public static class Requests
         app.MapPost("/v1/seat/pass", async (HttpContext h) =>
         {
             var me = await Token(h); var ask = await Body<SeatPassAsk>(h);
-            var sign = await Act(h, async t => { await h.Of<Accounts>().Hold(t, me); return await h.Of<Codes>().Fetch(t, me, ask); }); return Say(sign());
+            // his number there may be new: nobody plays under one that a restore could forget
+            var sign = await Safely(h, async t => { await h.Of<Accounts>().Hold(t, me); return await h.Of<Codes>().Fetch(t, me, ask); }); return Say(sign());
         }).WithMetadata(new May(Who.Player, "/v1/seat/pass"));
 
         // no account needed: the number is his key, nobody can guess it, and he may have no account any more (DEL-9)

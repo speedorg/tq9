@@ -10,40 +10,50 @@ namespace Online.Contract
         [property: JsonPropertyName("iss")] string World, [property: JsonPropertyName("num")] long Number, [property: JsonPropertyName("iat")] long At, [property: JsonRequired] long Last);
 
     /// <summary>What a program keeps on its disk about our end.</summary>
-    /// <param name="Heard">The last working answer of ours.</param>
-    /// <param name="Successors">The names of the keys for this word that our list held at that time: a list that came only in the silence names nobody.</param>
-    /// <param name="Texts">Good texts that lack a second one.</param>
-    public sealed record EndedMemory(bool Ended, DateTimeOffset? Heard, string[] Successors, string[] Texts) { public static EndedMemory None => new EndedMemory(false, null, Array.Empty<string>(), Array.Empty<string>()); }
+    /// <param name="Said">The word that counted: we have ended.</param>
+    /// <param name="Heard">The time in the last working answer of ours.</param>
+    /// <param name="Successors">The keys for this word that our list held at that time, name and key: a list that came only in the silence names nobody and changes no key.</param>
+    /// <param name="Texts">Good texts, also those that lack a second one.</param>
+    public sealed record EndedMemory(EndedBody? Said, DateTimeOffset? Heard, KeyRow[] Successors, string[] Texts) { public static EndedMemory None => new EndedMemory(null, null, Array.Empty<KeyRow>(), Array.Empty<string>()); }
 
     /// <summary>Has the service ended? For a city and for a player's program. Two keys must say the same: both roots; or one root and a successor, 90 days after we were last heard (END-2, 3).</summary>
     public sealed class Ending
     {
         public static readonly TimeSpan Silence = TimeSpan.FromDays(90);
-        const int Most = 8;
+        const int MostOfOne = 4;
         readonly KeyBook keys;
         EndedMemory m;
         public Ending(KeyBook keys, EndedMemory memory) { this.keys = keys; m = memory; }
-        public bool Ended => m.Ended;
+        /// <summary>The word that counted, or null: we have not ended.</summary>
+        public EndedBody? Said => m.Said;
         public EndedMemory Memory() => m;
 
         /// <summary>At each working answer of ours, whatever it says.</summary>
-        public void Heard(DateTimeOffset now) { if (m.Heard is { } h && h > now) now = h; m = m with { Heard = now, Successors = keys.Successors().ToArray() }; }
+        /// <param name="ours">The time in that answer, not that of the clock here: it may be wrong by years.</param>
+        public void Heard(DateTimeOffset ours) => m = m with { Heard = ours, Successors = keys.Successors() };
 
         /// <summary>A signed word, from whoever brings it. null = we have ended, for good.</summary>
         public string? Take(string text, DateTimeOffset now)
         {
-            if (m.Ended) return null;
+            if (m.Said != null) return null;
             if (Open(text, out var why) == null) return why;
-            var body = text.Split('.')[1]; var by = Signed.KeyName(text);
-            // of each key the newest word; a few, so that nobody fills the disk with them
-            var texts = m.Texts.Where(t => Signed.KeyName(t) != by).Append(text).ToArray(); m = m with { Texts = texts.Skip(Math.Max(0, texts.Length - Most)).ToArray() };
-            // looked at once more: a key may have been withdrawn since
-            var same = m.Texts.Where(t => t.Split('.')[1] == body && Open(t, out _) != null).Select(Signed.KeyName).ToArray(); var roots = same.Count(k => keys.Root(k) != null);
-            if (roots < 2 && (roots == 0 || same.Length < 2)) return Refusals.TwoKeysNeeded;
-            if (roots < 2 && !(m.Heard is { } heard && now >= heard + Silence)) return Refusals.NotYet;
-            m = m with { Ended = true }; return null;
+            // a few of each key, so that nobody who has one fills the disk
+            if (!m.Texts.Contains(text)) { var by = Signed.KeyName(text); var his = m.Texts.Where(t => Signed.KeyName(t) == by).ToArray(); m = m with { Texts = m.Texts.Where(t => his.Length < MostOfOne || t != his[0]).Append(text).ToArray() }; }
+            return Judge(Body(text), now);
         }
+        /// <summary>Once a day, and when the program starts: two words that came too early may count by now.</summary>
+        public bool Look(DateTimeOffset now) { foreach (var b in m.Texts.Select(Body).Distinct().ToArray()) if (m.Said == null) Judge(b, now); return m.Said != null; }
+
+        string? Judge(string body, DateTimeOffset now)
+        {
+            // each is looked at once more: its key may have been withdrawn since
+            var same = m.Texts.Where(t => Body(t) == body && Open(t, out _) != null).ToArray(); var by = same.Select(Signed.KeyName).Distinct().ToArray(); var roots = by.Count(k => keys.Root(k) != null);
+            if (roots < 2 && (roots == 0 || by.Length < 2)) return Refusals.TwoKeysNeeded;
+            if (roots < 2 && !(m.Heard is { } heard && now >= heard + Silence)) return Refusals.NotYet;
+            m = m with { Said = Open(same[0], out _), Texts = same }; return null;
+        }
+        static string Body(string text) => text.Split('.')[1];
         EndedBody? Open(string text, out string why) =>
-            Signed.Open(text, Kinds.Ended, Json.Default.EndedBody, keys.World, null, kid => keys.Root(kid) ?? (m.Successors.Contains(kid) ? keys.Of(Kinds.Ended, kid) : null), out why);
+            Signed.Open(text, Kinds.Ended, Json.Default.EndedBody, keys.World, null, kid => keys.Root(kid) ?? (keys.Withdrawn(kid) ? null : m.Successors.FirstOrDefault(k => k.Kid == kid)?.Public), out why);
     }
 }

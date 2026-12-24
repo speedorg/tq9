@@ -72,12 +72,18 @@ public sealed partial class Trips
         await t.Do("update travel.world set life = @Life, lives = lives + 1, older = greatest(older, given), given = null where community = @Community and life is distinct from @Life", e);
     }
     static Task SetEnd(Tx t, EndEntry e) => t.Do("update travel.centre set ended = coalesce(ended, @Now), last = coalesce(last, @Last)", new { t.Now, e.Last });
-    /// <summary>END-4: from now on no permission and no departure, for good; what runs home still runs. Waits for every permission that is being given, so the time it says is that of the last one.</summary>
-    /// <param name="said">From a word that both roots have signed: a restore with a lost journal may have forgotten the end, the word has not.</param>
-    public static async Task<EndAnswer> End(Tx t, string by, DateTimeOffset? said = null)
+    /// <summary>END-4: from now on no permission and no departure, for good; what brings people home still works. It waits for every permission that is being given, and only then looks at the clock: so the time it says is later than all of them.</summary>
+    public static async Task<EndAnswer> End(Tx t, string by, TimeSpan ahead)
     {
         if (await t.One<DateTimeOffset?>("select last from travel.centre for update") is { } last) return new(last);
-        var e = new EndEntry(said ?? DateTimeOffset.FromUnixTimeSeconds(t.Now.ToUnixTimeSeconds() + 1), by); await t.Journal("end", e); await SetEnd(t, e); return new(e.Last);
+        await t.OneClock(ahead); return await Write(t, new(DateTimeOffset.FromUnixTimeSeconds(t.Now.ToUnixTimeSeconds() + 1), by));
+    }
+    static async Task<EndAnswer> Write(Tx t, EndEntry e) { await t.Journal("end", e); await SetEnd(t, e); return new(e.Last); }
+    /// <summary>Both roots have signed that we ended then. Is it what we know? Only if our journal was lost we learn it from them: else somebody signed too early, and permissions were given since.</summary>
+    public static async Task<DateTimeOffset?> Ended(Tx t, DateTimeOffset word)
+    {
+        if (await EndedAt(t) is { } known) return known;
+        return await t.One<bool>("select last is null and shut is not null from travel.centre for update") ? (await Write(t, new(word, "both roots"))).Last : await EndedAt(t);
     }
     static async Task Goes(Tx t) { if (await EndedAt(t) != null) throw new Refuse(Refusals.ServiceEnded, 410); }
     public static Task<DateTimeOffset?> EndedAt(Tx t) => t.One<DateTimeOffset?>("select last from travel.centre");

@@ -99,12 +99,12 @@ public sealed partial class Trips(Accounts accounts, Places places, Passes passe
         var who = await passes.Who(t, me, ids); await accounts.Share(t, who.Values);
         await Begin(t, me, a.Life, to);
         if (await Find(t, me, id) is { } had) return had.Kind == "leave" && had.Target == to ? await Say(t, me, had) : throw new Refuse(Refusals.BadRequest);
-        await Goes(t);
         // a second look, now that the accounts are held: somebody may have been deleted meanwhile
         who = await passes.Who(t, me, ids); var known = a.People.Where(p => who.ContainsKey(Id(p.Person))).Select(p => (Home: me, Account: who[Id(p.Person)], p.Number)).ToArray(); var all = known.Select(k => k.Account).ToArray();
         foreach (var k in known) await Here(t, me, k.Account);
         var rows = (await t.Many<Place1>(People + " where p.home = @me and p.account = any(@all) order by p.account for update", new { me, all })).ToDictionary(p => p.Account);
-        var no = known.Length < ids.Length ? TripWhy.GoneSince
+        // END-4: also after our end he hears a no that is written down, and nothing stays open for ever
+        var no = await EndedAt(t) != null ? TripWhy.ServiceEnded : known.Length < ids.Length ? TripWhy.GoneSince
             : known.Any(k => rows[k.Account].At != me) ? TripWhy.NotHere
             : known.Any(k => rows[k.Account].Number + 1 != k.Number) ? TripWhy.OldHandOver
             : await t.One<bool>("select exists (select from travel.call c join travel.call_person p on p.by = c.by and p.id = c.id where c.state = 'open' and p.home = @me and p.account = any(@all))", new { me, all }) ? TripWhy.Busy
@@ -134,7 +134,7 @@ public sealed partial class Trips(Accounts accounts, Places places, Passes passe
         // whoever is gone since cannot be named any more; the others still are
         if (turned.Length < unwelcome.Length && people.Count == c.Size) throw new Refuse(Refusals.BadRequest);
         if (turned.Length == 0) turned = await Barred(t, [.. people.Select(p => p.Account)]);
-        var no = c.Asked + Silence < t.Now || await EndedAt(t) != null ? TripWhy.NoAnswer
+        var no = c.Asked + Silence < t.Now ? TripWhy.NoAnswer : await EndedAt(t) != null ? TripWhy.ServiceEnded
             : turned.Length > 0 ? TripWhy.NotWelcome
             : !a.Room ? TripWhy.OfTheTarget.Contains(a.Why) ? a.Why : TripWhy.NotAllowed
             : people.Count < c.Size || people.Any(p => !rows.ContainsKey(p.Account)) ? TripWhy.GoneSince

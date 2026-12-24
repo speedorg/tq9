@@ -87,8 +87,8 @@ namespace Online.Contract
         /// <summary>The open key of a root, or null.</summary>
         internal string? Root(string kid) => roots.TryGetValue(kid, out var r) ? r : null;
         internal string World => world;
-        /// <summary>The names of the keys that may say with one root that we have ended: who takes over from us.</summary>
-        internal IEnumerable<string> Successors() => rows.Values.Where(k => k.Kind == Kinds.Ended && !withdrawn.Contains(k.Kid)).Select(k => k.Kid);
+        /// <summary>The keys that may say with one root that we have ended: who takes over from us.</summary>
+        internal KeyRow[] Successors() => Rows.Where(k => k.Kind == Kinds.Ended && !withdrawn.Contains(k.Kid)).ToArray();
         /// <param name="named">Hears which key the text names.</param>
         public T? Open<T>(string text, string kind, JsonTypeInfo<T> form, string? community, out string why, Action<string>? named = null) where T : class => Signed.Open(text, kind, form, world, community, kid => { named?.Invoke(kid); return Of(kind, kid); }, out why);
     }

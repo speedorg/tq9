@@ -19,7 +19,7 @@ public sealed class Signers(KeyFolder folder, DoorSettings set, ILogger<Signers>
 
     /// <summary>The signed list. Not read yet is not "there are none".</summary>
     public string Keys => now?.Text ?? throw new Refuse(Refusals.TryAgain, 503) { RetryAfter = 2 };
-    /// <summary>The word that we are no more, if both roots have signed it and lie in the folder: one text in each line (END-1). What it says about the last permission is compared by whoever serves it.</summary>
+    /// <summary>The word that we are no more, if it lies in the folder signed by both roots, one text in each line (END-1): the texts that say the same, and the time they name. Whoever tells it compares that first.</summary>
     public (string[] Texts, DateTimeOffset Last)? Word { get; private set; }
     /// <summary>The same, as soon as it may be told.</summary>
     public string[]? Told { get; set; }
@@ -28,8 +28,9 @@ public sealed class Signers(KeyFolder folder, DoorSettings set, ILogger<Signers>
         try
         {
             var path = Path.Combine(folder.Folder, EndFile); if (!System.IO.File.Exists(path)) return null;
-            var texts = System.IO.File.ReadAllLines(path).Where(l => l != "").ToArray(); var e = new Ending(book, EndedMemory.None); foreach (var x in texts) e.Take(x, DateTimeOffset.MinValue);
-            if (e.Ended) return (texts, DateTimeOffset.FromUnixTimeSeconds(JsonSerializer.Deserialize(Paper.Bytes(texts[^1].Split('.')[1])!, Json.Default.EndedBody)!.Last));
+            // the last pair counts: a right one may have been written below a wrong one
+            var e = new Ending(book, EndedMemory.None); foreach (var x in System.IO.File.ReadAllLines(path).Reverse()) e.Take(x.Trim(), DateTimeOffset.MinValue);
+            if (e.Said is { } said) return (e.Memory().Texts, DateTimeOffset.FromUnixTimeSeconds(said.Last));
             wrong.Add(EndFile + " is not signed by both roots");
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentOutOfRangeException) { wrong.Add($"{EndFile} cannot be read: {e.Message}"); }

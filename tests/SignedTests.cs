@@ -59,13 +59,17 @@ public sealed class Signs
     {
         using var next = Key(); using var late = Key(); var day = DateTimeOffset.FromUnixTimeSeconds(1_800_000_000); string Text(string kid, ECDsa k, long last = 5) => Signed.Write(Kinds.Ended, kid, k, U($$"""{"iss":"{{World}}","num":1,"iat":9,"last":{{last}}}"""));
         string List1(long n, params KeyRow[] more) => List(n, [.. Rows, .. more]); var b = Book(); Assert.Null(b.Take(List1(8, new KeyRow("n1", Kinds.Ended, Open(next))))); Ending Fresh1() => new(b, EndedMemory.None);
-        var e = Fresh1(); Assert.Equal(Refusals.TwoKeysNeeded, e.Take(Text("root1", root1), day)); Assert.Equal(Refusals.TwoKeysNeeded, e.Take(Text("root1", root1), day.AddYears(5))); Assert.Equal(Refusals.TwoKeysNeeded, e.Take(Text("root2", root2, 6), day)); Assert.False(e.Ended);
+        var e = Fresh1(); Assert.Equal(Refusals.TwoKeysNeeded, e.Take(Text("root1", root1), day)); Assert.Equal(Refusals.TwoKeysNeeded, e.Take(Text("root1", root1), day.AddYears(5))); Assert.Equal(Refusals.TwoKeysNeeded, e.Take(Text("root2", root2, 6), day)); Assert.Null(e.Said);
         // the second half may come years and a restart later
-        e = new(b, System.Text.Json.JsonSerializer.Deserialize(System.Text.Json.JsonSerializer.Serialize(e.Memory(), Json.Default.EndedMemory), Json.Default.EndedMemory)!); Assert.Null(e.Take(Text("root1", root1, 6), day)); Assert.True(e.Ended); Assert.True(new Ending(b, e.Memory()).Ended);
+        e = new(b, System.Text.Json.JsonSerializer.Deserialize(System.Text.Json.JsonSerializer.Serialize(e.Memory(), Json.Default.EndedMemory), Json.Default.EndedMemory)!); Assert.Null(e.Take(Text("root1", root1, 6), day)); Assert.Equal(6, e.Said!.Last); Assert.Equal(6, new Ending(b, e.Memory()).Said!.Last); Assert.Equal(2, e.Memory().Texts.Length);
         // a successor whom our list named while we were heard, and one root, after 90 days of silence
         e = Fresh1(); Assert.Equal(Refusals.WrongKey, e.Take(Text("n1", next), day)); e.Heard(day); Assert.Equal(Refusals.TwoKeysNeeded, e.Take(Text("n1", next), day)); Assert.Equal(Refusals.NotYet, e.Take(Text("root2", root2), day.AddDays(89.9))); Assert.Null(e.Take(Text("root2", root2), day.AddDays(90)));
         // one whom only a list from the silence names is nobody: who has stolen one root cannot name himself
         e = Fresh1(); e.Heard(day); Assert.Null(b.Take(List1(9, new KeyRow("n1", Kinds.Ended, Open(next)), new KeyRow("n2", Kinds.Ended, Open(late))))); Assert.Equal(Refusals.WrongKey, e.Take(Text("n2", late), day.AddDays(100))); e.Take(Text("n1", next), day); Assert.Null(b.Take(List1(10, new KeyRow("n1", Kinds.Ended, Open(next), true)))); Assert.Equal(Refusals.TwoKeysNeeded, e.Take(Text("root1", root1), day.AddDays(100)));
+        // nor can he put his own key under the name that is there, nor drop the name; and nobody has to bring the two words again when the time is over
+        b = Book(); Assert.Null(b.Take(List1(8, new KeyRow("n1", Kinds.Ended, Open(next))))); e = Fresh1(); e.Heard(day); Assert.Null(b.Take(List1(9, new KeyRow("n1", Kinds.Ended, Open(late))))); Assert.Equal(Refusals.WrongKey, e.Take(Text("n1", late), day.AddDays(100)));
+        Assert.Null(b.Take(List1(10))); Assert.Equal(Refusals.TwoKeysNeeded, e.Take(Text("n1", next), day)); Assert.Equal(Refusals.NotYet, e.Take(Text("root1", root1), day.AddDays(1))); Assert.False(e.Look(day.AddDays(89))); Assert.True(e.Look(day.AddDays(91)));
+        e = Fresh1(); for (var i = 10; i < 30; i++) e.Take(Text("root1", root1, i), day); Assert.Equal(4, e.Memory().Texts.Length);
         foreach (var (kid, k) in new[] { ("p1", pass), ("o1", orders) }) Assert.Equal(Refusals.WrongKey, e.Take(Text(kid, k), day)); Assert.Equal(Refusals.BrokenText, e.Take(Signed.Write(Kinds.Ended, "root1", root1, U($$"""{"iss":"{{World}}","num":1,"iat":9}""")), day));
     }
     sealed record Theirs(Order[] Orders);                        // they write no life, after, next and now yet
