@@ -31,7 +31,7 @@ public sealed partial class Trips(Accounts accounts, Places places, Passes passe
     {
         await Steady(t); await Lock(t, [me, .. others]);
         var w = (await t.One<World>(Worlds + " where community = @me", new { me }))!;
-        if (w.Life != life) throw new Refuse(Refusals.OldLife, 409);
+        if (w.Life != life) throw new Refuse(Refusals.OldLife, 409) { Life = w.Life };
         await BringHome(t, "p.home = any(@who) or p.at = any(@who)", new { who = others.Append(me).ToArray(), t.Now }); return w;
     }
     /// <summary>TRIP-8: two hours after the last word that he may be used there, a guest is home.</summary>
@@ -133,7 +133,7 @@ public sealed partial class Trips(Accounts accounts, Places places, Passes passe
     /// <summary>TRIP-11: worked out of the tables each time, so no letter can be lost.</summary>
     public async Task<WorkAnswer> Work(Tx t, Guid me, WorkAsk a)
     {
-        await Steady(t); if ((await t.One<int?>("select life from travel.world where community = @me", new { me }) ?? 1) != a.Life) throw new Refuse(Refusals.OldLife, 409);
+        await Steady(t); var life = await t.One<int?>("select life from travel.world where community = @me", new { me }) ?? 1; if (life != a.Life) throw new Refuse(Refusals.OldLife, 409) { Life = life };
         await BringHome(t, "p.home = @me or p.at = @me", new { me, t.Now });
         var answers = new List<CallAnswer>(); var (reserve, come) = (new List<Arrival>(), new List<Arrival>());
         foreach (var c in await t.Many<Call1>(Calls + " where by = @me and not home_done and state <> 'open' order by asked, id limit 100", new { me })) answers.Add(await Say(t, me, c));

@@ -60,7 +60,7 @@ public sealed class Land(Client c, Random dice)
             case 15: all.GiveBack(); break;
             case 16: if (dice.Next(3) == 0) w.Restart(); break;
             case 17: { var p = Players[dice.Next(Players.Length)]; if ((await c.Me(p)).No != null) break; foreach (var s in (await c.As<StaysAnswer>(p, "/v1/trips/where")).Ok.Stays.Take(1)) _ = await c.As<StaysAnswer>(p, "/v1/trips/home", new CallHomeAsk(s.Home, s.Number)); break; }
-            default: await Pass(TimeSpan.FromSeconds(new[] { 5, 5, 20, 30, 70, 70, 300, 600, 1500, 3500, 7300 }[dice.Next(11)])); break;
+            default: await Pass(TimeSpan.FromSeconds(new[] { 5, 5, 20, 30, 70, 70, 300, 600, 1500, 3500, 7300 }[dice.Next(11)])); foreach (var t in Towns) if (dice.Next(2) == 0) await t.Permission(); break;        // a town asks again and again by itself
         }
         await w.Asks(); OneAwake();
     }
@@ -209,7 +209,8 @@ public sealed class Trips(Shared s) : Backend(s)
     [Fact] public async Task DeadCity()
     {
         var (l, call) = await Away(); _ = await Yes(l, call); Assert.Single((await May(l)).Named); await l.Pass(TimeSpan.FromMinutes(119)); await Task.Delay(2500); Assert.Single((await C.As<StaysAnswer>(l.Players[0], "/v1/trips/where")).Ok.Stays);
-        await l.Pass(TimeSpan.FromMinutes(1)); await Later.Until(async () => (await C.As<StaysAnswer>(l.Players[0], "/v1/trips/where")).Ok.Stays.Length == 0); Assert.Equal(2, Assert.Single((await Say1<WorkAnswer>(l, 0, "work", new WorkAsk(1))).Ok.Back).Number);
+        // by itself: nobody asks, for the question alone would bring him home
+        await l.Pass(TimeSpan.FromMinutes(1)); await Later.Until(async () => await Stack.Ask<long>($"select count(*) from travel.person where home = '{l.Doors[0].Id}' and at <> home") == 0); Assert.Empty((await C.As<StaysAnswer>(l.Players[0], "/v1/trips/where")).Ok.Stays); Assert.Equal(2, Assert.Single((await Say1<WorkAnswer>(l, 0, "work", new WorkAsk(1))).Ok.Back).Number);
     }
     [Fact] public async Task CityPutBack()
     {
