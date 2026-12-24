@@ -78,7 +78,7 @@ public static class Load
     static async Task<Person[]> People(Client c, string run, int n)
     {
         var all = new Person[n];
-        await Parallel.ForAsync(0, n, new ParallelOptions { MaxDegreeOfParallelism = 16 }, async (i, stop) => { all[i] = new Person($"{run}-p{i}"); _ = (await c.TryEnter(all[i])).Ok; });
+        await Parallel.ForAsync(0, n, new ParallelOptions { MaxDegreeOfParallelism = 16 }, async (i, stop) => { all[i] = new Person($"{run}-p{i}"); _ = (await c.TryEnter(all[i])).Ok; all[i].Account = (await c.Me(all[i])).Ok.Account; });
         return all;
     }
 }

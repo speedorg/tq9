@@ -104,7 +104,7 @@ public sealed class Gate(Work work, JournalFile file, Settings s, ILogger<Gate> 
     const string Here = "(select oid::text from pg_database where datname = current_database()) || ' ' || extract(epoch from pg_postmaster_start_time())::text";
     HashSet<Guid> inFile = [], before = []; Damage damage = new();
     readonly SemaphoreSlim one = new(1);
-    long read, lifeFor, beat = -1, beatBefore = -1, lives, life, nextBeat, seenBeat, seenWritten;
+    long read, lifeFor, beat = -1, beatBefore = -1, lives, life, nextBeat, seenBeat, seenWritten, started, good;
     bool compared, more;
     /// <summary>The database (<see cref="Here"/>) for which the file was read, <see cref="lifeFor"/> its life. <see cref="before"/>: what stood in the file when we looked at another one, and how far the beat was: between two acts somebody may have logged out.</summary>
     string readFor = "";
@@ -122,8 +122,13 @@ public sealed class Gate(Work work, JournalFile file, Settings s, ILogger<Gate> 
     /// <param name="mine">The act that waits: if an old copy took the database's place meanwhile, it is in no file.</param>
     public async Task<bool> Push(Guid? mine = null)
     {
-        await one.WaitAsync();
-        try { do await Look(); while (more); return open && (mine is not { } m || inFile.Contains(m)); }
+        // many wait at once, and one look writes for all of them: whoever came before it started has nothing left to do
+        var came = Interlocked.Read(ref started); await one.WaitAsync();
+        try
+        {
+            if (good <= came || !open) { var me = Interlocked.Increment(ref started); do await Look(); while (more); if (open) good = me; }
+            return open && (mine is not { } m || inFile.Contains(m));
+        }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or NpgsqlException or TimeoutException) { log.LogWarning("journal: {Why}", e.Message); return false; }
         finally { one.Release(); }
     }

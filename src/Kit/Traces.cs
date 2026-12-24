@@ -52,7 +52,8 @@ public static class Traces
     public static string Where(string folder, string path, DateTime since)
     {
         var all = All(folder).Where(s => s.At >= since).ToList();
-        var tops = all.Where(s => s.Tags.GetValueOrDefault("url.path") == path).ToDictionary(s => s.Trace); if (tops.Count == 0) return "no trace of " + path;
+        var tops = all.Where(s => s.Tags.GetValueOrDefault("url.path") == path).OrderBy(s => s.At).DistinctBy(s => s.Trace).ToDictionary(s => s.Trace);        // the door asks the till under the same path
+        if (tops.Count == 0) return "no trace of " + path;
         var mine = all.Where(s => tops.ContainsKey(s.Trace)).ToList(); var inside = mine.GroupBy(s => (s.Trace, s.Parent)).ToDictionary(g => g.Key, g => g.Sum(s => s.Ms));
         var parts = mine.Select(s => (What: s.Tags.ContainsKey("url.path") ? "program itself (and waiting for a connection)" : Text(s) is { Length: > 0 } q ? Short(q, 90) : s.Name, Own: Math.Max(0, s.Ms - inside.GetValueOrDefault((s.Trace, s.Id)))));
         var b = new StringBuilder($"{path}: {tops.Count} requests, {tops.Values.Average(s => s.Ms):0.00} ms on average\n");

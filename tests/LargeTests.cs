@@ -94,6 +94,22 @@ public sealed class Large
         var gate = new Gate(work, s.File, set, NullLogger<Gate>.Instance); Assert.True(await gate.Push(), gate.Why); await s.Backup(); var old = await File.ReadAllBytesAsync(s.File.Path); await Later.Until(() => gate.Push()); for (var i = 0; i < 3; i++) Assert.True(await gate.Push(), gate.Why);
         await s.Restore(); await File.WriteAllBytesAsync(s.File.Path, old); for (var i = 0; i < 5; i++) Assert.False(await gate.Push()); Assert.Equal("shut, journal-cut", await s.StateOf());
     }
+    /// <summary>The real file; counts how often it is looked at.</summary>
+    sealed class Counted(string folder) : IPlace
+    {
+        readonly FolderPlace real = new(folder); public int Looks; public bool There => real.There; public bool Gone { get { Interlocked.Increment(ref Looks); return real.Gone; } }
+        public long Length => real.Length; public void Create(byte[] first) => real.Create(first); public long Append(byte[] lines) { Thread.Sleep(30); return real.Append(lines); } public byte[]? Read(long from, int most) => real.Read(from, most);
+    }
+    [Fact] public async Task OneWritesForAllWhoWait()
+    {
+        await using var o = await Own.Make(); var s = o.Stack; s.KillAll(); await using var db = NpgsqlDataSource.Create(await s.AdminLine()); var (work, set) = await Ours(db, s);
+        var place = new Counted(s.Journal); var gate = new Gate(work, new JournalFile(place), set, NullLogger<Gate>.Instance); Assert.True(await gate.Push(), gate.Why); place.Looks = 0;
+        async Task<Guid> Act() { var id = Guid.NewGuid(); await s.Sql($"insert into shell.journal (id, at, kind, body) values ('{id}', now(), 'ban', '{{}}')"); return id; }
+        bool Stands(Guid id) => s.File.Read().Lines.Any(l => l.Act?.Id == id);
+        // each acts, waits and hears yes only when his act stands in the file; half of them do not say which act it was
+        await Task.WhenAll(Enumerable.Range(0, 60).Select(async i => { var id = await Act(); Assert.True(await gate.Push(i % 2 == 0 ? id : null)); Assert.True(Stands(id)); }));
+        Assert.True(place.Looks < 40, $"{place.Looks} looks for 60 acts"); var last = await Act(); Assert.True(await gate.Push()); Assert.True(Stands(last));
+    }
     [Fact] public async Task ThousandsWait()
     {
         // after a lost journal every act waits for the new file
