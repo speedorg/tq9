@@ -80,10 +80,10 @@ public sealed class Door(Shared s) : Backend(s)
     [Fact] public async Task RefreshAtOnce()
     {
         // however many ask at the same moment: at most one new token is still good afterwards (OneLiving of door.qnt)
-        for (var round = 0; round < 5; round++)
+        for (var round = 0; round < 12; round++)
         {
-            var p = await Somebody(); var got = (await AtOnce(12, _ => C.Again(p.Refresh))).Where(a => a.No == null).Select(a => a.Ok.RefreshToken).ToArray();
-            Assert.NotEmpty(got);
+            // and none of them is turned away: they wait for each other
+            var p = await Somebody(); var c = new Client(Stack); foreach (var a in await AtOnce(12, _ => c.Again(p.Refresh))) Say.Yes(a);
             Assert.Equal(1, await Stack.Ask<long>($"select count(*) from door.\"OpenIddictTokens\" where \"Subject\" = '{p.Account}' and \"Status\" = 'valid'"));
         }
     }

@@ -115,11 +115,12 @@ public sealed class RestoreOld : RestoreBase
         for (var i = 0; i < 2; i++) { s.KillAll(); await s.Restore(); File.Delete(s.File.Path); await OpenAgain(o, 0, lost: true); lives.Add((await o.C.Get<WellAnswer>("/v1/well")).Ok.Life); }
         Assert.True(lives[0] > 1000 && lives[1] > lives[0], string.Join(" ", lives));
     }
-    [Fact] public async Task OldCopyUnderARunningRequest()
+    [Fact] public async Task OldCopyUnderARunningRequest() => await Task.WhenAll(Enumerable.Range(0, 3).Select(_ => OldCopy()));
+    static async Task OldCopy()
     {
         // the copy takes the place of the database while both programs run: from the first request on nobody gets a "yes" from it
-        await using var o = await Own.Make(new() { ["BeatSeconds"] = "1" }); var (c, s) = (o.C, o.Stack); var kim = await c.Enter(N("kim")); await Task.Delay(1500); await s.Backup(); await Task.Delay(2500); Say.Yes(await c.TryEnter(kim));
-        // the worst moment: copy a has written the ban, copy b has not looked since
+        await using var o = await Own.Make(new() { ["BeatSeconds"] = "600" }); var (c, s) = (o.C, o.Stack); var kim = await c.Enter(N("kim"));
+        // the worst moment: the beat is the same, copy a has written the ban, copy b has not looked since (three times, because it looks each second)
         await s.Backup(); await Task.Delay(1200); Say.Yes(await c.Post<Yes>("/staff/ban", new BanAsk(Guid.NewGuid().ToString(), kim.Account, "cheating", null, "tester", null), null, "a"));
         await s.Restore(); for (var i = 0; i < 20; i++) Assert.NotNull((await new Client(s).Me(kim)).Refusal);
     }

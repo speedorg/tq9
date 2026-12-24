@@ -104,8 +104,8 @@ public sealed class Bans(Shared s) : Backend(s)
         // both lead to one login and one account; whoever is first, neither may block the other for good or get lost
         for (var round = 0; round < 10; round++)
         {
-            var name = Name(); var one = await C.Enter(name); Say.Yes(await C.As<Yes>(one, "/v1/me/delete")); var two = await C.Enter(name); foreach (var a in await AtOnce(6, i => C.Ban(i % 2 == 0 ? one.Account : two.Account))) Say.Yes(a);
-            foreach (var a in await AtOnce(2, i => C.Unban(i == 0 ? one.Account : two.Account))) Say.Yes(a); Say.Yes(await C.TryEnter(two));
+            var name = Name(); var c = new Client(Stack); var one = await C.Enter(name); Say.Yes(await C.As<Yes>(one, "/v1/me/delete")); var two = await C.Enter(name); foreach (var a in await AtOnce(6, i => c.Ban(i % 2 == 0 ? one.Account : two.Account))) Say.Yes(a);
+            foreach (var a in await AtOnce(2, i => c.Unban(i == 0 ? one.Account : two.Account))) Say.Yes(a); Say.Yes(await C.TryEnter(two));
         }
     }
     [Fact] public async Task FirstLoginsDuringBanAndDeletion()
