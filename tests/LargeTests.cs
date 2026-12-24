@@ -43,13 +43,14 @@ public sealed class Large
         public byte[]? Read(long from, int most) => ++asked > 1 && cut ? null : asked is 3 or 6 or 9 ? throw new IOException("the line broke") : real.Read(from, Math.Min(most, 700));
     }
     sealed class Nothing : IReplay { public string Acts => "acts"; public Task NewLife(Tx t, long life) => Task.CompletedTask; public Task Again(Tx t, Entry act) => Task.CompletedTask; public Task<string> Done(Tx t, bool lost) => Task.FromResult(""); }
+    static async Task<(Work, Settings)> Ours(NpgsqlDataSource db, Stack s) { var set = new Settings { Database = await s.AdminLine(), Keys = s.Keys }; return (new Work(db, TimeProvider.System, new Chance(), set), set); }
     [Fact] public async Task ReadingFailsInTheMiddle()
     {
         await using var o = await Own.Make(); var s = o.Stack; foreach (var n in new[] { "kim", "lee", "sam" }) Say.Yes(await o.C.Ban((await o.C.Enter(n)).Account)); await s.Backup(); s.KillAll();
         // a damaged line that a person has seen: counted twice it would look like new damage and shut us for good
         await File.AppendAllTextAsync(s.File.Path, "abc\n"); var (code, said) = await s.Open(journalIsLost: true); Assert.True(code == 0, said);
         for (var i = 0; i < 9; i++) s.File.Append([new Line(Beat: 0)]);
-        await using var db = NpgsqlDataSource.Create(await s.AdminLine()); var set = new Settings { Database = await s.AdminLine(), Keys = s.Keys }; var work = new Work(db, TimeProvider.System, new Chance(), set);
+        await using var db = NpgsqlDataSource.Create(await s.AdminLine()); var (work, set) = await Ours(db, s);
         var gate = new Gate(work, new JournalFile(new Bad(s.Journal, false)), set, NullLogger<Gate>.Instance); var tries = 0; while (!await gate.Push()) Assert.True(++tries < 30, gate.Why);
         Assert.True(tries > 1); Assert.Equal("open", await s.StateOf());
         // cut while it is opened by hand: the beginning alone is not the journal
@@ -61,6 +62,21 @@ public sealed class Large
         await using var o = await Own.Make(new() { ["BeatSeconds"] = "600" }); var s = o.Stack; var p = await o.C.Enter("kim"); Say.Yes(await o.C.Ban(p.Account)); await Task.Delay(1500); await s.Backup();
         var path = s.File.Path; byte[] all; await using (var f = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite)) { all = new byte[f.Length]; await f.ReadExactlyAsync(all); f.Seek(all.AsSpan().IndexOf("cheating"u8), SeekOrigin.Begin); f.WriteByte((byte)'C'); }
         await s.Restore(); await Later.Until(async () => await s.StateOf() == "shut, journal-damaged");
+    }
+    [Fact] public async Task BothPutBack()
+    {
+        // database and journal together put back to yesterday: they fit, and only a program that still runs knows that the journal was longer
+        await using var o = await Own.Make(); var s = o.Stack; Say.Yes(await o.C.Ban((await o.C.Enter("kim")).Account)); s.KillAll(); await s.Backup(); var old = await File.ReadAllBytesAsync(s.File.Path);
+        await s.StartAll(); Say.Yes(await o.C.Ban((await o.C.Enter("lee")).Account)); s.KillAll();
+        await using var db = NpgsqlDataSource.Create(await s.AdminLine()); var (work, set) = await Ours(db, s); var gate = new Gate(work, s.File, set, NullLogger<Gate>.Instance); Assert.True(await gate.Push(), gate.Why);
+        await s.Restore(); await File.WriteAllBytesAsync(s.File.Path, old); for (var i = 0; i < 5; i++) Assert.False(await gate.Push()); Assert.Equal("shut, journal-cut", await s.StateOf());
+    }
+    [Fact] public async Task ThousandsWait()
+    {
+        // after a lost journal every act waits for the new file
+        await using var o = await Own.Make(); var s = o.Stack; s.KillAll(); File.Delete(s.File.Path);
+        await s.Sql("insert into shell.journal (id, at, kind, written, body) select gen_random_uuid(), now(), 'ban', true, '{}' from generate_series(1, 5000)"); var (code, said) = await s.Open(journalIsLost: true); Assert.True(code == 0, said);
+        foreach (var x in await s.StartAll()) Assert.StartsWith("READY", x); Say.Yes(await o.C.Ban((await o.C.Enter("kim")).Account)); Assert.Equal(await s.Ask<long>("select count(*) from shell.journal"), s.File.Read().Lines.Where(l => l.Act != null).Select(l => l.Act!.Id).Distinct().Count()); Assert.Equal("open", await s.StateOf());
     }
     [Fact] public async Task OpenedAfterARestore()
     {
