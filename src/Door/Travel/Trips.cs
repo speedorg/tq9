@@ -7,7 +7,7 @@ using Online.Shell;
 namespace Online.Travel;
 
 /// <summary>Leaving, making room, going home (TRIP-1 to 5). Every act holds first the accounts, then the communities in the order of their numbers, then the people.</summary>
-public sealed partial class Trips(Accounts accounts, Places places, Passes passes, Gate gate)
+public sealed partial class Trips(Accounts accounts, Places places, Passes passes, Gate gate, DoorSettings set)
 {
     public const int MostTogether = 16, MostGuests = 1000;
     /// <summary>A permission lasts an hour of the community's clock. That clock may be a third slower than ours, and an hour then lasts 80 minutes; so after two nobody uses it.</summary>
@@ -177,7 +177,8 @@ public sealed partial class Trips(Accounts accounts, Places places, Passes passe
         var back = await Now(t, me, (await t.Many<Place1>(People + " where p.home = @me and not p.told order by p.account limit 200", new { me })).Select(p => (p.Home, p.Account)));
         var gone = await t.Many<Place1>(People + " where p.at = @me and p.at <> p.home and p.recalled order by p.home, p.account limit 200", new { me }); var guests = await passes.As(t, me, gone.Select(p => p.Account).ToArray());
         return new([.. answers], [.. reserve], [.. come], back, gone.Where(p => guests.ContainsKey(p.Account)).Select(p => new Mover(guests[p.Account].ToString(), p.Number, p.Home.ToString())).ToArray(),
-            reserve.Count > 0 || await t.One<bool>("select exists (select from travel.call where by = @me and state = 'open')", new { me }) ? 1 : 5, gate.Life);
+            reserve.Count > 0 || await t.One<bool>("select exists (select from travel.call where by = @me and state = 'open')", new { me }) ? 1 : 5, gate.Life,
+            [.. (await t.Many<Guid>("select id from travel.call where by = @me and not home_done and not old and exists (select from travel.world where community = @me and life = @life) order by id", new { me, life = Id(a.Life) })).Select(c => c.ToString())]);
     }
     /// <summary>The community has it on its own disk. Told twice changes nothing.</summary>
     public async Task<Yes> Done(Tx t, Guid me, DoneAsk a)

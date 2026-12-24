@@ -85,7 +85,7 @@ public sealed class Stack
         await Pg.Drop(s.Database); await Pg.Create(s.Database);        // what a broken first try left behind
         foreach (var k in KeyFolder.Names) System.IO.File.WriteAllText(Path.Combine(s.Keys, k), Convert.ToHexString(RandomNumberGenerator.GetBytes(32)));
         using (var e = ECDsa.Create(ECCurve.NamedCurves.nistP256)) System.IO.File.WriteAllText(Path.Combine(s.Keys, "token.pem"), e.ExportPkcs8PrivateKeyPem());
-        s.MakeRoots(); System.IO.File.Delete(s.ListFile); foreach (var (kind, kid) in new[] { (Kinds.Pass, "k1"), (Kinds.Orders, "o1"), (Kinds.Cities, "c1"), (Kinds.Deletion, "d1"), (Kinds.Seat, "s1") }) s.NewKey(kind, kid);
+        s.MakeRoots(); System.IO.File.Delete(s.ListFile); foreach (var (kind, kid) in new[] { (Kinds.Pass, "k1"), (Kinds.Orders, "o1"), (Kinds.Cities, "c1"), (Kinds.Deletion, "d1"), (Kinds.Seat, "s1"), (Kinds.Looks, "l1") }) s.NewKey(kind, kid);
         Directory.CreateDirectory(s.KeeperKeys); System.IO.File.WriteAllText(Path.Combine(s.KeeperKeys, "keeper.key"), (keeper ? Environment.GetEnvironmentVariable("ONLINE_KEEPER_KEY") : null) ?? Convert.ToHexString(RandomNumberGenerator.GetBytes(32)));
         s.KeeperKey("journal", s.Keys); s.File.Create(); System.IO.File.WriteAllText(s.Made, Pg.Steps);
         await s.Sql("update shell.gate set open = true, why = null");
@@ -139,14 +139,16 @@ public sealed class Stack
         var body = JsonSerializer.SerializeToUtf8Bytes(new EndedBody(World, 1, last.ToUnixTimeSeconds(), last.ToUnixTimeSeconds()), Json.Default.EndedBody);
         if (successor != null) return SignWith($"{Kinds.Ended}-{successor}.pem", Kinds.Ended, successor, body); using var e = Root(root); return Signed.Write(Kinds.Ended, "root" + root, e, body);
     }
+    /// <summary>An order to all cities, signed on the machine where the second key is.</summary>
+    public string SignBulk(string kid, BulkBody body) { using var e = ECDsa.Create(); e.ImportFromPem(System.IO.File.ReadAllText(Path.Combine(RootFolder, $"{Kinds.Bulk}-{kid}.pem"))); return Signed.Write(Kinds.Bulk, kid, e, JsonSerializer.SerializeToUtf8Bytes(body, Json.Default.BulkBody)); }
     public void PutEnded(params string[] texts) { var to = Path.Combine(Keys, "ended.jws"); System.IO.File.WriteAllLines(to + ".new", texts); System.IO.File.Move(to + ".new", to, true); }
     /// <summary>KEY-4: a further key; the running copies take it at their next round, without a restart. The newest stands first.</summary>
     public void NewKey(string kind, string kid)
     {
         if (!System.Text.RegularExpressions.Regex.IsMatch(kid, "^[a-z0-9]{1,20}$") || kid.StartsWith("root")) throw new ArgumentException("a key is called like k2");
-        if (kind is not (Kinds.Pass or Kinds.Orders or Kinds.Cities or Kinds.Deletion or Kinds.Seat or Kinds.Ended)) throw new ArgumentException("kinds: pass orders cities deletion seatpass ended");
+        if (kind is not (Kinds.Pass or Kinds.Orders or Kinds.Cities or Kinds.Deletion or Kinds.Seat or Kinds.Ended or Kinds.Bulk or Kinds.Looks)) throw new ArgumentException("kinds: pass orders cities deletion seatpass statement ended bulk");
         if (Book.Rows.Any(k => k.Kid == kid)) throw new InvalidOperationException($"there is a key {kid} already");
-        using var e = ECDsa.Create(ECCurve.NamedCurves.nistP256); System.IO.File.WriteAllText(Path.Combine(Keys, $"{kind}-{kid}.pem"), Pem(e));
+        using var e = ECDsa.Create(ECCurve.NamedCurves.nistP256); System.IO.File.WriteAllText(Path.Combine(kind == Kinds.Bulk ? RootFolder : Keys, $"{kind}-{kid}.pem"), Pem(e));        // the second key is no more on our machine than a root
         PutList(Book.Rows.Prepend(new(kid, kind, Paper.Text(e.ExportSubjectPublicKeyInfo()))));
     }
     /// <summary>KEY-3: withdrawn for ever.</summary>
@@ -208,7 +210,7 @@ public sealed class Stack
         var set = new Dictionary<string, string> { ["World"] = World, ["Copy"] = copy, ["Traces"] = Traces, ["Real"] = "false", ["Database"] = owner ? Pg.With(a, Database) : Pg.With(a, Database, kind, kind is "shop" or "keeper" ? "" : Pg.Password(kind)) };
         if (kind is "door" or "till") (set["Port"], set["StaffPort"]) = (Ports[i].ToString(), Ports[i + 6].ToString());
         if (kind == "door") (set["Keys"], set["Journal"], set["PerMinute"], set["TripsPerMinute"]) = (Keys, Kept("journal"), "1000000", "1000000");
-        if (kind == "door") (set["Roots"], set["Relays"]) = (string.Join(',', Roots), "relay"); if (kind == "door") set["DeletionDays"] = "0";      // most tests want him gone at once; those about the days say so
+        if (kind == "door") (set["Roots"], set["Relays"]) = (string.Join(',', Roots), "relay"); if (kind == "door") (set["DeletionDays"], set["WordSeconds"]) = ("0", "0");      // most tests want him gone at once; those about the days say so
         if (kind == "till") (set["Keys"], set["Journal"], set["Shop"], set["ReportSeconds"]) = (TillKeysFolder, Kept("till-journal"), Address("shop"), "2");
         if (kind == "door" && Till) set["Till"] = string.Join(',', Tills.Select(Address));
         foreach (var (k, v) in More) set[k] = v;

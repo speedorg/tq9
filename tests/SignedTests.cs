@@ -31,7 +31,7 @@ public sealed class Signs
     }
     [Fact] public void BrokenTexts()
     {
-        var b = Book(); string By(string body) => Signed.Write(Kinds.Orders, "o1", orders, U(body)); foreach (var f in new[] { "\"life\":1,", "\"after\":0,", "\"next\":42,", "\"now\":5000,", "\"kind\":\"banned\",", "\"who\":\"x\"," }) Assert.True(Why(b, By(Good.Replace(f, ""))) == Refusals.BrokenText, f); var good = By(Good); var p = good.Split('.');
+        var b = Book(); string By(string body) => Signed.Write(Kinds.Orders, "o1", orders, U(body)); foreach (var f in new[] { "\"life\":1,", "\"after\":0,", "\"next\":42,", "\"now\":5000,", "\"kind\":\"banned\"," }) Assert.True(Why(b, By(Good.Replace(f, ""))) == Refusals.BrokenText, f); var good = By(Good); var p = good.Split('.');
         foreach (var body in new[] { Good.Replace("\"num\":42,", ""), Good.Replace("\"num\":42", "\"num\":42,\"num\":43"), Good.Replace("\"num\":42", "\"num\":0"), Good.Replace("\"num\":42", "\"num\":4.5"), Good.Replace("\"num\":42", "\"num\":\"42\""), Good.Replace("\"iat\":5,", ""), Good.Replace("\"iss\":\"test\",", ""),
             Good.Replace($"\"aud\":\"{Mine}\",", ""), Good.Replace($"\"{Mine}\"", "7"), Good.Replace("\"on\":5", "\"on\":5,\"on\":6"), "[]", "null", "", "{" }) Assert.True(Why(b, By(body)) == Refusals.BrokenText, body);
         string Head(string h) => Paper.Text(U(h)) + "." + p[1] + "." + p[2];

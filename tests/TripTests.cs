@@ -30,7 +30,7 @@ public sealed class Land(Client c, Random dice)
     {
         var ids = string.Join(",", Doors.Select(d => $"'{d.Id}'")); var by = $"interval '{(long)t.TotalSeconds} seconds'";
         await c.Stack.Sql($"""
-            begin;
+            begin; select 1 from travel.world where community in ({ids}) order by community for update;
             update travel.world set given = given - {by}, older = older - {by} where community in ({ids});
             update travel.person set since = since - {by}, keep_until = keep_until - {by} where home in ({ids}) and at <> home;
             update travel.call set asked = asked - {by} where by in ({ids});
@@ -38,6 +38,8 @@ public sealed class Land(Client c, Random dice)
             """);
         foreach (var w in Towns.Concat(Old)) w.Pass(t);
     }
+    /// <summary>What the towns heard when they asked for a permission, and how often.</summary>
+    public string Heard => string.Join(", ", Towns.SelectMany(w => w.Log).Where(x => x.Contains("permission: ") || x.Contains("may use")).GroupBy(x => x.Contains("may use") ? "yes" : x[(x.IndexOf("permission: ") + 12)..]).OrderBy(g => g.Key).Select(g => $"{g.Key} {g.Count()}"));
     public string Story => string.Join("\n", Towns[0].Log.TakeLast(80));
     /// <summary>A copy that was put back may not know his number in a town he has never travelled to: a trip gives him another one there. Whose it is our own tables say.</summary>
     public async Task Learn()
@@ -69,7 +71,7 @@ public sealed class Land(Client c, Random dice)
             case 17: { var p = Players[dice.Next(Players.Length)]; if ((await c.Me(p)).No != null) break; foreach (var s in (await c.As<StaysAnswer>(p, "/v1/trips/where")).Ok.Stays.Take(1)) _ = await c.As<StaysAnswer>(p, "/v1/trips/home", new CallHomeAsk(s.Home, s.Number)); break; }
             default: await Pass(TimeSpan.FromSeconds(new[] { 5, 5, 20, 30, 70, 70, 300, 600, 1500, 3500, 7300 }[dice.Next(11)])); foreach (var t in Towns) if (dice.Next(2) == 0) await t.Permission(); break;        // a town asks again and again by itself
         }
-        await w.Asks(); await Learn(); OneAwake();
+        await w.Asks(); if (dice.Next(3) == 0) await all.Word(); await Learn(); OneAwake();
     }
     /// <summary>No more trouble: then everybody is somewhere, once, and we and the towns say the same.</summary>
     public async Task Settle()
@@ -103,8 +105,9 @@ public sealed class Trips(Shared s) : Backend(s)
     /// <summary>TRIP-1, 11: lost, doubled and late letters, towns that start again or are put back while the older one runs on, clocks that run badly.</summary>
     [Theory, InlineData(0), InlineData(1), InlineData(2), InlineData(3)] public async Task Storm(int part)
     {
-        var seed = Environment.TickCount * 7 + part; var many = int.Parse(Environment.GetEnvironmentVariable("ONLINE_TRIPS") ?? "3"); var (back, steps, moved, abroad) = (0, 0, 0L, 0);
-        for (var n = 0; n < many; n++)
+        var seed = Environment.TickCount * 7 + part; var many = int.Parse(Environment.GetEnvironmentVariable("ONLINE_TRIPS") ?? "3"); var (back, steps, moved, abroad) = (0, 0, 0L, 0); var each = new List<string>();
+        // in about one storm of ten nobody happens to be abroad with a permission: then more storms, until they show something
+        var n = 0; for (; n < many || n < many * 4 && !(moved > n * 5 && abroad > n * 3); n++)
         {
             var dice = new Random(seed + n * 1000); var l = await Land.Make(C, seed + n * 1000, trouble: true); foreach (var w in l.Towns) w.Rate = 0.8 + dice.NextDouble() * 0.45; if (dice.Next(3) == 0) l.Towns[0].Rate = 0.5;
             var copies = l.Towns.Select(w => w.D.Copy()).ToArray();
@@ -116,11 +119,11 @@ public sealed class Trips(Shared s) : Backend(s)
                     if (dice.Next(80) == 0 && l.Towns[one].D.Know == null) { l.Old.Add(l.Towns[one].PutBack(copies[one])); back++; }
                     await l.Step();
                 }
-                await l.Settle(); moved += l.Towns.Sum(w => w.D.Own.Values.Sum(o => o.Number)); abroad += l.Abroad;
+                await l.Settle(); moved += l.Towns.Sum(w => w.D.Own.Values.Sum(o => o.Number)); abroad += l.Abroad; each.Add($"{l.Abroad}: {l.Heard}");
             }
             catch (Exception e) when (e is not Xunit.Sdk.XunitException) { throw new InvalidOperationException($"seed {seed + n * 1000}: {e.Message}\n{l.Story}", e); }
         }
-        Assert.True(moved > many * 5 && abroad > many * 3, $"{moved} travelled, {abroad} seen awake abroad: this storm shows nothing"); Console.WriteLine($"TRIPS: seed {seed}, {steps} steps, {moved} hand-overs, {abroad} times somebody seen awake abroad, {back} towns put back, nobody twice, nobody lost");
+        Assert.True(moved > n * 5 && abroad > n * 3, $"{moved} travelled, {abroad} seen awake abroad: this storm shows nothing. Seed {seed}; {string.Join("; ", each)}"); Console.WriteLine($"TRIPS: seed {seed}, {steps} steps, {moved} hand-overs, {abroad} times somebody seen awake abroad ({string.Join("; ", each)}), {back} towns put back, nobody twice, nobody lost");
     }
     [Fact] public async Task SameAnswer()
     {

@@ -9,9 +9,12 @@ namespace Online.Contract
     /// <param name="Floor">The latest time it ever knew, moved on by what the program ran.</param>
     /// <param name="Locked">Who asked to be deleted and can still take it back, with the number of the deletion.</param>
     /// <param name="Seats">For each person and key of ours, as "person key": is a key withdrawn, anybody may have written its numbers, and they count no more; those of the other keys do.</param>
+    /// <param name="Back">The signed texts that call files and programs back, also those whose time has not come and those whose key it does not know yet.</param>
+    /// <param name="Unlisted">Until then it does not stand in our list, in seconds.</param>
+    /// <param name="Heard">The latest time that we told it, moved on by what the program ran: so late it is for certain.</param>
     /// <param name="By">The names of our keys that signed what stands here.</param>
     public sealed record GateMemory(string World, string Community, string After, long Life, DateTimeOffset Floor, KeysMemory Keys,
-        Dictionary<string, DateTimeOffset?> Banned, List<string> Gone, string[]? By = null, Dictionary<string, long>? Locked = null, Dictionary<string, SeatUsed>? Seats = null);
+        Dictionary<string, DateTimeOffset?> Banned, List<string> Gone, string[]? By = null, Dictionary<string, long>? Locked = null, Dictionary<string, SeatUsed>? Seats = null, string[]? Back = null, long? Unlisted = null, DateTimeOffset? Heard = null);
 
     /// <summary>The door of a city: decides without a network who comes in (PASS-2 to 10). One thread at a time.</summary>
     public sealed class CityGate
@@ -56,7 +59,9 @@ namespace Online.Contract
             return now;
         }
         DateTimeOffset? Said() => said is { } s ? s + pc.GetElapsedTime(saidAt) : (DateTimeOffset?)null;
-        public GateMemory Memory() { Now(); return m with { Keys = keys.Memory(), Gone = gone.ToList(), Locked = new Dictionary<string, long>(locked), Seats = new Dictionary<string, SeatUsed>(seats), Banned = new Dictionary<string, DateTimeOffset?>(m.Banned) }; }
+        /// <summary>So late it is for certain, as far as we told it: a clock that is a little ahead of ours ends no ban early and calls nothing back early.</summary>
+        DateTimeOffset Sure(DateTimeOffset here) { var sure = Said() ?? (m.Heard > here - Slack ? m.Heard.Value : here - Slack); return sure < here ? sure : here; }
+        public GateMemory Memory() { Now(); return m with { Heard = Said() ?? m.Heard, Keys = keys.Memory(), Gone = gone.ToList(), Locked = new Dictionary<string, long>(locked), Seats = new Dictionary<string, SeatUsed>(seats), Banned = new Dictionary<string, DateTimeOffset?>(m.Banned) }; }
 
         /// <summary>After which number to ask. Was one of the keys withdrawn that signed what we know, somebody else may have written it: then everything is asked anew, and until the whole of it is here the old counts (KEY-6).</summary>
         public string After => Doubt ? anew == null || anew.Doubt ? "0" : anew.m.After : m.After;
@@ -69,6 +74,8 @@ namespace Online.Contract
         }
         /// <summary>The list of our keys, from whoever brings it: a player has it with his pass. So a city that cannot reach us learns of a new key and of a withdrawn one (KEY-6).</summary>
         public string? TakeKeys(string text) => text == keys.Text ? null : keys.Take(text);
+        /// <summary>Rises with each new list and each key that we hear is withdrawn: then a text that was good before is looked at again.</summary>
+        public int KeyChanges => keys.Changes;
 
         /// <summary>Takes over an answer. The same one twice changes nothing, and neither does an older one that arrives late. null = taken over; else why not, and then nothing in it counts but the list of keys.</summary>
         public string? Take(NewsAnswer a)
@@ -98,15 +105,35 @@ namespace Online.Contract
             foreach (var i in o.Orders.Where(i => i.N > read))
                 switch (i.Kind)
                 {
-                    case NewsKinds.Banned: m.Banned[i.Who] = i.Until is { } end && end < Last ? DateTimeOffset.FromUnixTimeSeconds(end) : (DateTimeOffset?)null; break;
-                    case NewsKinds.Unbanned: m.Banned.Remove(i.Who); break;
-                    case NewsKinds.Locked: if (!gone.Contains(i.Who)) locked[i.Who] = i.Deletion ?? 0; break;
-                    case NewsKinds.Stays: Settle(i.Who, false, i.Deletion ?? 0); break;
-                    case NewsKinds.Gone: Settle(i.Who, true, 0); break;
+                    case NewsKinds.Banned: m.Banned[i.Who!] = i.Until is { } end && end < Last ? DateTimeOffset.FromUnixTimeSeconds(end) : (DateTimeOffset?)null; break;
+                    case NewsKinds.Unbanned: m.Banned.Remove(i.Who!); break;
+                    case NewsKinds.Locked: if (!gone.Contains(i.Who!)) locked[i.Who!] = i.Deletion ?? 0; break;
+                    case NewsKinds.Stays: Settle(i.Who!, false, i.Deletion ?? 0); break;
+                    case NewsKinds.Gone: Settle(i.Who!, true, 0); break;
+                    case NewsKinds.FileBack: case NewsKinds.Build: Call(i); break;
+                    case NewsKinds.Place: m = m with { Unlisted = i.Until ?? long.MaxValue }; break;
                 }
             m = m with { After = o.Next.ToString(), Life = o.Life, By = With(by) };
             return null;
         }
+        /// <summary>An order to all cities counts only by its text, signed with the second key; the words beside it are only for reading. The text is kept as it is and looked at whenever our keys change:
+        /// its key may come to us after it, and may be withdrawn later. Without a good text the number is taken and nothing else: it must not stop the orders after it.</summary>
+        void Call(Order i)
+        {
+            var all = m.Back ?? Array.Empty<string>(); if (i.Text == null || i.Text.Length > Paper.MaxLength || all.Contains(i.Text)) return;
+            if (keys.Open(i.Text, Kinds.Bulk, Json.Default.BulkBody, null, out var why) is { } b ? b.Fits() : why == Refusals.WrongKey) m = m with { Back = all.Append(i.Text).ToArray() };
+        }
+        (string[]? Texts, int Keys, BulkBody[] Good) looked = (null, -1, Array.Empty<BulkBody>());
+        /// <summary>All that count, also those whose time has not come: for the owner to see.</summary>
+        public IReadOnlyList<BulkBody> Backs()
+        {
+            if (m.Back != looked.Texts || keys.Changes != looked.Keys) looked = (m.Back, keys.Changes, (m.Back ?? Array.Empty<string>()).Select(t => keys.Open(t, Kinds.Bulk, Json.Default.BulkBody, null, out _)).Where(b => b != null && b.Fits()).Select(b => b!).GroupBy(b => (b.Kind, b.What)).Select(g => g.OrderBy(b => b.From).First()).ToArray());
+            return looked.Good;
+        }
+        /// <summary>Did we call this file (by its SHA-256) or this program (by its version) back, and has its time come? By our own time if we told it, else a little later than its clock says: one that is ahead must not shorten the wait.</summary>
+        public bool IsBack(string kind, string what) { var here = Now(); var now = Sure(here).ToUnixTimeSeconds(); return Backs().Any(c => c.Kind == kind && c.What == what && c.From <= now); }
+        /// <summary>Does it stand in our list, as far as we told it?</summary>
+        public bool Listed => !(m.Unlisted > Now().ToUnixTimeSeconds());
         string[] With(string by) => m.By == null ? new[] { by } : m.By.Contains(by) ? m.By : m.By.Append(by).ToArray();
         bool Settle(string who, bool isGone, long deletion)
         {
@@ -121,12 +148,13 @@ namespace Online.Contract
             if (!(gone.Contains(d.Who) && d.What == NewsKinds.Gone) && !(locked.TryGetValue(d.Who, out var n) && n == d.Deletion)) return Refusals.NoSuchDeletion;
             Settle(d.Who, d.What == NewsKinds.Gone, d.Deletion); m = m with { By = With(Signed.KeyName(text)) }; return null;
         }
+        static readonly string[] OfPersons = { NewsKinds.Banned, NewsKinds.Unbanned, NewsKinds.Gone, NewsKinds.Locked, NewsKinds.Stays };
         /// <summary>The orders rise, lie after what was asked, and the last one is where it ends: so nothing can be passed over without a word.</summary>
         static bool Whole(OrdersBody o)
         {
             if (o.After < 0 || o.Life < 0 || o.Now <= 0 || o.Now / 1000 > Last || o.Orders == null) return false;
             var n = o.After;
-            foreach (var i in o.Orders) { if (i?.Who == null || i.Kind == null || i.Until <= 0 || i.N <= n) return false; n = i.N; }
+            foreach (var i in o.Orders) { if (i?.Kind == null || i.Who == null && OfPersons.Contains(i.Kind) || i.Until <= 0 || i.N <= n) return false; n = i.N; }
             return o.Next == n;
         }
 
@@ -138,6 +166,17 @@ namespace Online.Contract
             if (open.Count >= MostOpenChallenges) open.Remove(open.OrderBy(o => o.Value).First().Key);
             var b = new byte[32]; RandomNumberGenerator.Fill(b);
             var c = Paper.Text(b); open[c] = now + ChallengeLife; return c;
+        }
+
+        /// <summary>What this person may wear here, or null and why not (LOOKS-2). The city keeps the newest text of each and asks again after a start and whenever KeyChanges has risen: one signed with a key that was withdrawn since counts no more.</summary>
+        /// <param name="had">The text it has of him already: an older one does not take its place. One that counts no more is in nobody's way.</param>
+        public LooksBody? Looks(string text, string person, string? had, out string why)
+        {
+            var b = keys.Open(text, Kinds.Looks, Json.Default.LooksBody, m.Community, out why); if (b == null) return null;
+            why = Refusals.BrokenText; if (b.May == null || b.May.Any(r => r?.Id == null || r.What == null) || b.Who == null) return null;
+            why = Refusals.PassNotHolder; if (b.Who != person) return null;
+            why = Refusals.NotNewer; if (had != null && had != text && Looks(had, person, null, out _) is { } h && h.Number > b.Number) return null;
+            why = ""; return b;
         }
 
         /// <summary>null = come in, and <paramref name="person"/> is who he is here.</summary>
@@ -163,7 +202,7 @@ namespace Online.Contract
         }
         string? NotHere(string who, DateTimeOffset now) =>
             gone.Contains(who) ? Refusals.Gone : locked.ContainsKey(who) ? Refusals.BeingSettled
-            : m.Banned.TryGetValue(who, out var end) && (end == null || end > (Said() ?? now - Slack)) ? Refusals.Banned : null;      // a clock a little ahead of ours ends no ban early
+            : m.Banned.TryGetValue(who, out var end) && (end == null || end > Sure(now)) ? Refusals.Banned : null;      // a clock a little ahead of ours ends no ban early
 
         /// <summary>A second player with a seat pass (SEAT-3, 4). null = come in. The city writes its memory down before he plays: the number is used now.</summary>
         /// <param name="pc">The mark of the PC on whose line he speaks.</param>

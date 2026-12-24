@@ -17,6 +17,8 @@ public sealed class DoorSettings : Settings
     public string[] RootKeys => Roots.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
     public int DeletionDays { get; set; } = 7;               // so long he can take it back; 0 = he is gone at once
     public int NextAlive { get; set; } = 30;
+    public int WordSeconds { get; set; } = 10;               // so far apart are two new hourly words of a city at least
+    public int NextPlaying { get; set; } = 300;              // how often the PC of a player says that he is in a city
 }
 
 /// <summary>The keys of this program (SHELL-10).</summary>
@@ -32,6 +34,7 @@ public sealed class KeyFolder
         Folder = folder;
         var all = KeyFile.Read(folder, Names); (Seal, Hash, Challenge, Staff, Store) = (all[0], all[1], all[2], all[3], all[4]);
         Token = Pem("token.pem") ?? throw new InvalidOperationException("key token.pem is missing");
+        if (Directory.GetFiles(folder, "bulk-*.pem").Length > 0) throw new InvalidOperationException("the second key lies in the folder of the keys: it must not be on this machine");
         if (Directory.GetFiles(folder, "root*.pem").Length > 0) throw new InvalidOperationException("a root key lies in the folder of the keys: it must not be on this machine");
     }
     public ECDsa? Pem(string name) => KeyFile.Pem(Folder, name);

@@ -44,7 +44,9 @@ namespace Online.Contract
     /// <param name="Come">They are here now; they sleep until a permission names them.</param>
     /// <param name="Back">Its own people who are home again.</param>
     /// <param name="LetGo">Guests who called home: send return for them.</param>
-    public sealed record WorkAnswer(CallAnswer[] Answers, Arrival[] Reserve, Arrival[] Come, Stands[] Back, Mover[] LetGo, int NextSeconds, long Centre);
+    /// <param name="Calls">All calls of this life that we have and for which it has not said done, also the open ones. It asks one work after the other, and forgets the number of a call only after done got its yes, when it sends the next work. Is there one here that it does not know, its disk was put back:
+    /// it closes at once and names a new life. Left out are those from before a restore of ours.</param>
+    public sealed record WorkAnswer(CallAnswer[] Answers, Arrival[] Reserve, Arrival[] Come, Stands[] Back, Mover[] LetGo, int NextSeconds, long Centre, string[] Calls);
     /// <param name="Took">False: the places had been given back before. Then we send them home.</param>
     public sealed record Came(string From, string Call, bool Took);
     public sealed record DoneAsk(string Life, string[]? Answers = null, Came[]? Come = null, Mover[]? Back = null);
@@ -67,7 +69,8 @@ namespace Online.Contract
     /// <summary>The head of the answer: this life counts from now on, and nothing an older one sends. The rest is fetched in parts and counts only as a whole.</summary>
     /// <param name="Revision">All parts are of this moment. What changed since comes with work and permission.</param>
     /// <param name="Sum">SHA-256 of all bytes, in hex.</param>
-    public sealed record KnowAnswer(string Life, string Revision, int Parts, long Bytes, string Sum, DateTimeOffset? NoPermissionBefore, long Centre)
+    /// <param name="Last">Its last hourly word that we have: from there on its copy knows nothing. The next word has a higher number. Is it of the very life that asks and later than the word on its disk, the city was put back and did not know: it names a new life.</param>
+    public sealed record KnowAnswer(string Life, string Revision, int Parts, long Bytes, string Sum, DateTimeOffset? NoPermissionBefore, long Centre, WordAsk? Last = null)
     {
         /// <summary>What we know, if all parts are there and are the right ones; else null.</summary>
         public KnowBody? Whole(IReadOnlyList<KnowPart> parts)

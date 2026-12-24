@@ -1,7 +1,11 @@
+using System.Buffers.Binary;
 using System.Net;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using Online.Contract;
 using Online.Door;
+using Online.Pass;
 using Online.Shell;
 using static Online.Shell.Web;
 
@@ -36,6 +40,13 @@ public sealed class TillLine : IDisposable
             catch (Exception e) when (e is HttpRequestException or TaskCanceledException or JsonException) { }
         throw new Refuse(Refusals.TryAgain, 503) { RetryAfter = 2 };
     }
+    /// <summary>What he has and still owns. Without a till nobody can say.</summary>
+    public async Task<PurseThing[]> Things(Guid account)
+    {
+        if (!There) throw new Refuse(Refusals.TryAgain, 503) { RetryAfter = 60 };
+        var (status, text, _) = await Ask("/v1/purse", "{}", account, "", 5);
+        return status == 200 && JsonSerializer.Deserialize(text, typeof(PurseAnswer), Json.Default) is PurseAnswer p ? p.Things : throw new Refuse(Refusals.TryAgain, 503) { RetryAfter = 5 };
+    }
     /// <summary>Would he lose something? Coins, free or frozen, or an order that may be paid already although nobody told us.</summary>
     public async Task<bool> Owes(Guid account)
     {
@@ -48,8 +59,29 @@ public sealed class TillLine : IDisposable
 
 static class Purse
 {
+    static readonly TimeSpan LooksLife = TimeSpan.FromDays(30);
+    /// <summary>LOOKS-1: names nothing that somebody paid, nor when, nor a number that another community could compare.</summary>
+    static LooksRow[] Rows(PurseThing[] things, byte[] key, Guid community) =>
+        [.. things.GroupBy(x => x.Thing).Select(g => g.OrderBy(x => x.Since).ThenBy(x => x.Id, StringComparer.Ordinal).First()).Select(x => new LooksRow(Paper.Text(HMACSHA256.HashData(key, Encoding.UTF8.GetBytes($"looks:{community}:{x.Id}"))[..16]), x.Thing)).OrderBy(r => r.Id, StringComparer.Ordinal)];
+
     public static void Map(WebApplication app, Func<HttpContext, Task<Caller>> who)
     {
+        app.MapPost("/v1/looks", async (HttpContext h) =>
+        {
+            var me = await who(h); var ask = await Body<LooksAsk>(h); if (!Guid.TryParse(ask.Community, out var community)) throw new Refuse(Refusals.BadRequest);
+            // the time first: what was taken back before it is in no statement with this number or a higher one
+            var (person, now) = await Act(h, async t =>
+            {
+                await h.Of<Accounts>().Hold(t, me); if (!(await h.Of<Passes>().As(t, community, [me.Account])).TryGetValue(me.Account, out var p)) throw new Refuse(Refusals.NotYours, 403);
+                await TripRequests.Time(h, t); return (p, t.Now);        // one clock for all copies of the door: a later one is never lower
+            });
+            var rows = Rows(await h.Of<TillLine>().Things(me.Account), h.Of<KeyFolder>().Hash, community); var day = new DateTimeOffset(now.UtcDateTime.Date, TimeSpan.Zero); var until = day + LooksLife;
+            // two cities that lay their statements side by side find no moment that is the same, only the day, and a number that starts elsewhere for each
+            var number = now.ToUnixTimeMilliseconds() + (long)(BinaryPrimitives.ReadUInt64BigEndian(HMACSHA256.HashData(h.Of<KeyFolder>().Hash, Encoding.UTF8.GetBytes($"looks-number:{community}:{person}"))) >> 24);
+            var (keys, text) = h.Of<Signers>().Both(Kinds.Looks, JsonSerializer.SerializeToUtf8Bytes(new LooksBody(h.Of<DoorSettings>().World, community.ToString(), number, day.ToUnixTimeSeconds(), until.ToUnixTimeSeconds(), person.ToString(), rows), Json.Default.LooksBody));
+            return Say(new LooksAnswer(keys, text, until));
+        }).WithMetadata(new May(Who.Player, "/v1/looks"));
+
         foreach (var (path, buys) in new[] { ("/v1/purse", false), ("/v1/purse/wares", false), ("/v1/purse/buy", true), ("/v1/purse/finish", false), ("/v1/purse/spend", false), ("/v1/purse/give-back", false) })
             app.MapPost(path, async (HttpContext h) =>
             {

@@ -1,10 +1,12 @@
 #!/bin/bash
-# Everything a change must pass: build, all tests against a real PostgreSQL (Docker), the quick model runs. tools/check.sh [part]: till, trips, rest, models; nothing = all of them.
+# Everything a change must pass: build, all tests against a real PostgreSQL (Docker), the quick model runs. tools/check.sh [part]: till, trips, rest, models, pass; nothing = all of them.
 set -eu; cd "$(dirname "$0")/.."; D=${DOTNET:-dotnet}; P=${1:-all}; mkdir -p run
-if [ $P = models ] || [ $P = all ]; then
+if [ $P = models ] || [ $P = pass ] || [ $P = all ]; then
+  # the largest model is one of pass: on a machine of its own it is done in time
+  case $P in models) M='\(restore\|till\|leave\)';; pass) M=pass;; *) M='\(restore\|till\|pass\|leave\)';; esac
   export E=$PWD/run/models; mkdir -p $E/tools $E/logs $E/quint-home
   (cd $E/tools && [ -d node_modules ] || npm install --silent --no-audit --no-fund @informalsystems/quint@0.35.1)
-  JOBS=4 bash models/run.sh all '\(restore\|till\|pass\|leave\)' || exit 1
+  JOBS=4 bash models/run.sh all "$M" || exit 1
   [ $P = all ] || exit 0
 fi
 $D build Online.slnx -c Release -v q --nologo -tl:off -clp:NoSummary -p:RestoreLockedMode=true

@@ -20,6 +20,28 @@ public sealed class TillDoor(TillShared s) : IClassFixture<TillShared>
         Assert.DoesNotContain("500", await (await h.SendAsync(q, TestContext.Current.CancellationToken)).Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
         Say.Yes(await C.Ban(kim.Account)); Say.Is(Refusals.Banned, await C.As<PurseAnswer>(kim, "/v1/purse"));
     }
+    static async Task Rich(Client c, Shopping t, Person p, params string[] things)
+    {
+        var o = (await c.As<OrderAnswer>(p, "/v1/purse/buy", new BuyAsk(Guid.NewGuid().ToString(), "middle", 999))).Ok.Order; await t.Agree(o); _ = (await c.As<OrderAnswer>(p, "/v1/purse/finish", new OrderAsk(o))).Ok;
+        foreach (var x in things) _ = (await c.As<SpendAnswer>(p, "/v1/purse/spend", new SpendAsk(Guid.NewGuid().ToString(), x, 5000))).Ok;
+    }
+    static Task<Said<LooksAnswer>> Looks(Client c, Person p, City city) => c.As<LooksAnswer>(p, "/v1/looks", new LooksAsk(city.Id));
+    /// <summary>LOOKS: what he wears, for one city, without a word about money.</summary>
+    [Fact] public async Task WhatHeMayWear()
+    {
+        var (kim, lee) = (await C.Enter(Name()), await C.Enter(Name())); var a = await C.NewCity(lee); var b = await C.NewCity(await C.Enter(Name())); Say.Is(Refusals.NotYours, await Looks(C, kim, a)); Say.Is(Refusals.BadRequest, await C.As<LooksAnswer>(kim, "/v1/looks", new LooksAsk("x")));
+        var me = (await C.Pass(kim, a.Id)).Ok.Person; var other = (await C.Pass(kim, b.Id)).Ok.Person; await a.Listen(); await b.Listen(); var none = (await Looks(C, kim, a)).Ok; Assert.Empty(a.Gate.Looks(none.Text, me, null, out _)!.May);
+        await Rich(C, T, kim, "hat", "pin", "pin"); var x = (await Looks(C, kim, a)).Ok; var y = (await Looks(C, kim, b)).Ok; var body = a.Gate.Looks(x.Text, me, none.Text, out var why)!; Assert.Equal("", why);
+        Assert.Equal(["hat", "pin"], body.May.Select(r => r.What).OrderBy(w => w)); Assert.InRange(x.Until - s.Stack.Now, TimeSpan.FromDays(28.9), TimeSpan.FromDays(30.1));
+        // the same row has the same name here each time, and another one in another city; and nothing else is in it
+        Assert.Equal(body.May, a.Gate.Looks((await Looks(C, kim, a)).Ok.Text, me, null, out _)!.May); Assert.Empty(body.May.Select(r => r.Id).Intersect(b.Gate.Looks(y.Text, other, null, out _)!.May.Select(r => r.Id)));
+        var plain = System.Text.Encoding.UTF8.GetString(Paper.Bytes(x.Text.Split('.')[1])!); Assert.DoesNotContain(kim.Account, plain); var whole = System.Text.Json.Nodes.JsonNode.Parse(plain)!; Assert.Equal(["aud", "exp", "iat", "iss", "may", "num", "who"], whole.AsObject().Select(f => f.Key).Order(StringComparer.Ordinal)); foreach (var row in whole["may"]!.AsArray()) Assert.Equal(["id", "what"], row!.AsObject().Select(f => f.Key).Order(StringComparer.Ordinal)); foreach (var t in (await C.As<PurseAnswer>(kim, "/v1/purse")).Ok.Things) Assert.DoesNotContain(t.Id, plain);
+        // for him, for this city, and an older one does not take the place of a newer one
+        Assert.Null(a.Gate.Looks(x.Text, "somebody", null, out why)); Assert.Equal(Refusals.PassNotHolder, why); Assert.Null(b.Gate.Looks(x.Text, other, null, out why)); Assert.Equal(Refusals.OtherCity, why); Assert.Null(a.Gate.Looks(none.Text, me, x.Text, out why)); Assert.Equal(Refusals.NotNewer, why); Assert.NotNull(a.Gate.Looks(x.Text, me, x.Text, out _));
+        // no moment that two cities could compare
+        var (one, two) = (a.Gate.Looks(x.Text, me, null, out _)!, b.Gate.Looks(y.Text, other, null, out _)!); Assert.Equal(0, one.At % 86400); Assert.Equal(0, one.Until % 86400); Assert.True(Math.Abs(one.Number - two.Number) > 60_000);
+        Assert.Null(a.Gate.Looks((await C.Pass(kim, a.Id)).Ok.Pass, me, null, out _)); Assert.NotNull(a.Gate.Looks(x.Text, me, "torn", out _)); Say.Yes(await C.Ban(kim.Account)); Say.Is(Refusals.Banned, await Looks(C, kim, a));
+    }
     /// <summary>Nobody knows how long it is.</summary>
     sealed class Slow(byte[] b) : MemoryStream(b) { public override bool CanSeek => false; }
     [Fact] public async Task CoinsDoNotVanishUnasked()
@@ -39,6 +61,17 @@ public sealed class TillDoor(TillShared s) : IClassFixture<TillShared>
 }
 public sealed class TillDoorAlone
 {
+    /// <summary>LOOKS-2, 3: taken back it is in no newer statement; and a stolen key gives nobody a coat.</summary>
+    [Fact] public async Task TakenBack()
+    {
+        await using var o = await OwnTill.Make(); var (t, s, c) = (o.T, o.Stack, new Client(o.Stack)); var kim = await o.Enter(); var city = await c.NewCity(kim); var me = (await c.Pass(kim, city.Id)).Ok.Person; await city.Listen(); async Task<LooksAnswer> Looks() => (await c.As<LooksAnswer>(kim, "/v1/looks", new LooksAsk(city.Id))).Ok;
+        var order = (await c.As<OrderAnswer>(kim, "/v1/purse/buy", new BuyAsk(Guid.NewGuid().ToString(), "small", 499))).Ok.Order; await t.Agree(order); _ = (await c.As<OrderAnswer>(kim, "/v1/purse/finish", new OrderAsk(order))).Ok; _ = (await c.As<SpendAnswer>(kim, "/v1/purse/spend", new SpendAsk(Guid.NewGuid().ToString(), "hat", 300))).Ok;
+        var had = await Looks(); Assert.Single(city.Gate.Looks(had.Text, me, null, out _)!.May); await s.Sql("update till.spending set ended = now()"); var now = await Looks(); Assert.Empty(city.Gate.Looks(now.Text, me, had.Text, out _)!.May); Assert.Null(city.Gate.Looks(had.Text, me, now.Text, out _));
+        // the thief wrote one with a number far ahead; its key is withdrawn, and a true one counts again
+        var body = System.Text.Json.Nodes.JsonNode.Parse(Paper.Bytes(had.Text.Split('.')[1])!)!.AsObject(); body["num"] = long.MaxValue; s.NewKey(Kinds.Looks, "l2"); var stolen = s.SignWith("statement-l2.pem", Kinds.Looks, "l2", System.Text.Encoding.UTF8.GetBytes(body.ToJsonString()));
+        async Task Heard() => await Later.Until(async () => { await city.Listen(); return city.Gate.Memory().Keys.Text == s.KeysNow; }, 20); await Heard(); Assert.NotNull(city.Gate.Looks(stolen, me, now.Text, out _)); Assert.Null(city.Gate.Looks(now.Text, me, stolen, out _));
+        s.WithdrawKey("l2"); await Heard(); Assert.Null(city.Gate.Looks(stolen, me, null, out var why)); Assert.Equal(Refusals.WrongKey, why); Assert.NotNull(city.Gate.Looks(now.Text, me, stolen, out _));
+    }
     /// <summary>TILL-14: the copy is older than his account. He paid, so he comes back under the same number and finds his coins.</summary>
     [Fact] public async Task PayingKeepsTheNumber()
     {
@@ -55,5 +88,7 @@ public sealed class TillDoorAlone
     {
         await using var o = await OwnTill.Make(); var (s, c) = (o.Stack, new Client(o.Stack) { Patience = 0 }); var kim = await o.Enter(); s.Kill("till-a"); for (var i = 0; i < 6; i++) Say.Yes(await c.As<PurseAnswer>(kim, "/v1/purse"));
         s.Kill("till-b"); Say.Is(Refusals.TryAgain, await c.As<PurseAnswer>(kim, "/v1/purse")); Say.Is(Refusals.TryAgain, await c.Delete(kim)); Say.Yes(await c.Me(kim)); Assert.Equal("open", await s.StateOf());
+        // "we do not know" is never "he has nothing"
+        var city = await c.NewCity(kim); Say.Yes(await c.Pass(kim, city.Id)); Say.Is(Refusals.TryAgain, await c.As<LooksAnswer>(kim, "/v1/looks", new LooksAsk(city.Id)));
     }
 }

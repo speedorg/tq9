@@ -7,7 +7,7 @@ using Online.Shell;
 
 namespace Online.Pass;
 
-public sealed class Passes(Places places, Signers signers, Settings set)
+public sealed class Passes(Places places, Signers signers, DoorSettings set)
 {
     public static readonly TimeSpan Life = TimeSpan.FromHours(72);
 
@@ -34,6 +34,16 @@ public sealed class Passes(Places places, Signers signers, Settings set)
         var until = now + Life;
         var body = new PassBody(set.World, Guid.Parse(a.Community).ToString(), person.ToString(), now.ToUnixTimeSeconds(), until.ToUnixTimeSeconds(), chance.Id().ToString("N"), life, a.PlayerKey);
         var (keys, pass) = signers.Both(Kinds.Pass, JsonSerializer.SerializeToUtf8Bytes(body, Json.Default.PassBody)); return new(pass, person.ToString(), until, city, keys);
+    }
+
+    /// <summary>PLAY-1: is this a pass of ours for him, and does it still count? Nothing is kept: nobody reads it yet.</summary>
+    public async Task<PlayingAnswer> Playing(Tx t, Caller me, PlayingAsk a)
+    {
+        ECDsa? ours = null; var p = Paper.Read(a.Pass ?? "", kid => ours = signers.Open(Kinds.Pass, kid) is { } k ? Paper.PublicKey(k) : null, out var why); ours?.Dispose();
+        if (p == null) throw new Refuse(why); if (p.World != set.World) throw new Refuse(Refusals.PassBad);
+        if (p.Until <= t.Now.ToUnixTimeSeconds()) throw new Refuse(Refusals.PassOld);
+        if (!Guid.TryParse(p.Community, out var community) || !Guid.TryParse(p.Person, out var person) || !(await Who(t, community, [person])).TryGetValue(person, out var account) || account != me.Account) throw new Refuse(Refusals.NotYours, 403);
+        return new(set.NextPlaying);
     }
 
     const string Cards = "(select community, account, person from pass.card union select community, account, person from pass.kept)";

@@ -11,10 +11,10 @@ using Online.Travel;
 namespace Online.Front;
 
 /// <summary>What the acts in the journal of this program do when they are played again (SHELL-5).</summary>
-public sealed class Restore(Accounts accounts, Places places, Cases cases, Forgetting forgetting, Trips trips) : IReplay
+public sealed class Restore(Accounts accounts, Places places, Cases cases, Forgetting forgetting, Trips trips, Bulk bulk) : IReplay
 {
     long life;
-    public string Acts => "bans, deletions, new communities and trips";
+    public string Acts => "bans, deletions, new communities, trips and orders to all cities";
     public async Task NewLife(Tx t, long life) { this.life = life; await places.NewLife(t, life); }
     public async Task<string> Done(Tx t, bool lost) { await accounts.EndEverybody(t); await Codes.Restored(t); await t.OneClock(TimeSpan.Zero); if (lost) await forgetting.JournalLost(t); return "everybody logs in again, " + await Trips.Restored(t, lost); }
     public async Task Again(Tx t, Entry a)
@@ -29,9 +29,11 @@ public sealed class Restore(Accounts accounts, Places places, Cases cases, Forge
             case "forget": await forgetting.Set(t, Of<ForgetEntry>()); break;
             case "key": await places.SetKey(t, Of<KeyEntry>()); break;
             case "close": await places.SetClosed(t, a.Body.GetProperty("community").GetGuid()); break;
+            case "bulk": await bulk.Set(t, Of<BulkEntry>()); break;
+            case "place": await bulk.Set(t, Of<PlaceEntry>()); break;
             case "buyer": await accounts.SetBuyer(t, Of<BuyerEntry>()); break;
             case "community": await places.Set(t, Of<CommunityEntry>(), life); break;
-            case "trip" or "number" or "home" or "recall" or "life" or "end": await trips.Again(t, a, k => a.Body.Deserialize(k, JournalFile.Form)!); break;
+            case "trip" or "number" or "home" or "recall" or "life" or "end" or "word": await trips.Again(t, a, k => a.Body.Deserialize(k, JournalFile.Form)!); break;
             default: throw new InvalidOperationException($"the journal has an act this program does not know: {a.Kind}");
         }
     }

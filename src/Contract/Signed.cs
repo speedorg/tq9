@@ -11,7 +11,7 @@ namespace Online.Contract
 {
     // Everything we sign has one form (KEY-1): head.body.signature as a JWS, ES256 only, and each kind has keys of its own. The pass is in Pass.cs; it is older and has no number.
 
-    public static class Kinds { public const string Pass = "pass", Keys = "keys", Orders = "orders", Cities = "cities", Deletion = "deletion", Seat = "seatpass", Ended = "ended"; }
+    public static class Kinds { public const string Pass = "pass", Keys = "keys", Orders = "orders", Cities = "cities", Deletion = "deletion", Seat = "seatpass", Ended = "ended", Bulk = "bulk", Looks = "statement"; }
 
     /// <param name="Kind">The only kind this key may sign.</param>
     public sealed record KeyRow(string Kid, string Kind, string Public, bool Withdrawn = false);
@@ -20,7 +20,18 @@ namespace Online.Contract
 
     /// <param name="Until">Seconds since 1970; left out = for good.</param>
     /// <param name="Deletion">The number of the deletion, for locked, deletion-cancelled and gone. An order about another number leaves this one alone.</param>
-    public sealed record Order([property: JsonRequired] long N, [property: JsonRequired] string Kind, [property: JsonRequired] string Who, long On, long? Until = null, long? Deletion = null);
+    /// <param name="Who">The person it is about; left out in an order about none.</param>
+    /// <param name="What">Which file or program, for an order about one.</param>
+    /// <param name="Text">The second signature of an order to all cities, kind bulk. Without it such an order counts nothing (BULK-1).</param>
+    public sealed record Order([property: JsonRequired] long N, [property: JsonRequired] string Kind, string? Who, long On, long? Until = null, long? Deletion = null, string? What = null, string? Text = null);
+    /// <summary>An order to all cities at once, signed with a key that is on none of our machines.</summary>
+    /// <param name="What">A file: its SHA-256, 64 small hex signs. A program: its version, at most 40 letters.</param>
+    /// <param name="From">In seconds. It does not count before: time to notice that somebody has stolen a key, and to withdraw it.</param>
+    public sealed record BulkBody(
+        [property: JsonPropertyName("iss")] string World, [property: JsonPropertyName("num")] long Number, [property: JsonPropertyName("iat")] long At, [property: JsonRequired] string Kind, [property: JsonRequired] string What, [property: JsonRequired] long From)
+    {
+        public bool Fits() => From >= At && From < 253402300799 && What != null && (Kind == NewsKinds.FileBack ? What.Length == 64 && What.All(c => c >= '0' && c <= '9' || c >= 'a' && c <= 'f') : Kind == NewsKinds.Build && What.Length > 0 && What.Length <= 40 && !What.Any(char.IsControl));
+    }
     /// <summary>Our last word on one deletion for one community.</summary>
     /// <param name="What">gone or deletion-cancelled.</param>
     public sealed record DeletionBody(
@@ -31,6 +42,15 @@ namespace Online.Contract
     public sealed record SeatBody(
         [property: JsonPropertyName("iss")] string World, [property: JsonPropertyName("aud")] string Community, [property: JsonPropertyName("num")] long Number, [property: JsonPropertyName("iat")] long At,
         [property: JsonPropertyName("exp"), JsonRequired] long Until, [property: JsonRequired] string Who, [property: JsonPropertyName("pk"), JsonRequired] string PlayerKey, [property: JsonRequired] string Pc, [property: JsonRequired] string Life);
+    /// <summary>What a person may wear and use in one community: brought by his own PC, true without us for 30 days (LOOKS).</summary>
+    /// <param name="Number">Rises with our time, taken before we looked; for each city and person it starts somewhere else. A lower one than the city has is older.</param>
+    /// <param name="Until">In seconds. Later the city wants a fresh one; whether it takes the old one while none can be had, the city decides.</param>
+    public sealed record LooksBody(
+        [property: JsonPropertyName("iss")] string World, [property: JsonPropertyName("aud")] string Community, [property: JsonPropertyName("num")] long Number, [property: JsonPropertyName("iat")] long At,
+        [property: JsonPropertyName("exp"), JsonRequired] long Until, [property: JsonRequired] string Who, [property: JsonRequired] LooksRow[] May);
+    /// <param name="Id">A random name of this row for this community alone. It ends when what it stands for was taken back; the same thing got again has another one.</param>
+    /// <param name="Until">In seconds; left out = as long as a statement holds it.</param>
+    public sealed record LooksRow([property: JsonRequired] string Id, [property: JsonRequired] string What, long? Until = null);
     /// <param name="After">What was asked: these are all orders after that number, up to Next. Numbers have holes after a restore of ours, so not the numbers but this says that nothing is missing.</param>
     /// <param name="Now">Our time in milliseconds.</param>
     /// <param name="Ask">The random word of the question. Only so the city knows that this is no answer of yesterday.</param>
@@ -40,7 +60,7 @@ namespace Online.Contract
 
     /// <param name="Key">The open key of the city: who answers under another one is not this city.</param>
     /// <param name="Addresses">Each with its kind in front, as ip:203.0.113.7:7777. A kind a program does not know it leaves alone.</param>
-    public sealed record CityRow(string Community, string Name, string Key, string[] Addresses, int Players, int Places, string Version);
+    public sealed record CityRow(string Community, string Name, string Key, string[] Addresses, int Players, int Places, string Version, string? Set = null, int Network = 0, int Labels = 0, string? By = null, long? Until = null, int State = CityStates.Open);
     public sealed record CitiesBody(
         [property: JsonPropertyName("iss")] string World, [property: JsonPropertyName("num")] long Number, [property: JsonPropertyName("iat")] long At, [property: JsonRequired] CityRow[] Cities);
 
@@ -56,6 +76,8 @@ namespace Online.Contract
         readonly HashSet<string> withdrawn;
         Dictionary<string, KeyRow> rows = new Dictionary<string, KeyRow>();
         public string Text { get; private set; } = "";
+        /// <summary>Rises with each new list and each key that we hear is withdrawn: what was checked before is checked again.</summary>
+        public int Changes { get; private set; }
         public long Number { get; private set; }
         public KeyRow[] Rows { get; private set; } = Array.Empty<KeyRow>();
 
@@ -74,13 +96,14 @@ namespace Online.Contract
             var body = Signed.Open(text, Kinds.Keys, Json.Default.KeysBody, world, null, kid => roots.TryGetValue(kid, out var r) ? r : null, out var why);
             if (body == null) return why;
             if (body.Keys == null || body.Keys.Any(k => k?.Kid == null || k.Kind == null || k.Public == null) || body.Keys.Select(k => k.Kid).Distinct().Count() != body.Keys.Length || body.Keys.Any(k => roots.ContainsKey(k.Kid) || roots.ContainsValue(k.Public) || !IsKey(k.Public)) || body.Keys.Select(k => k.Public).Distinct().Count() != body.Keys.Length) return Refusals.BrokenText;
-            foreach (var k in body.Keys.Where(k => k.Withdrawn)) withdrawn.Add(k.Kid);
+            foreach (var k in body.Keys.Where(k => k.Withdrawn)) Gone(k.Kid);
             if (body.Number <= Number) return Refusals.NotNewer;
-            Text = text; Number = body.Number; Rows = body.Keys; rows = body.Keys.ToDictionary(k => k.Kid); return null;
+            Changes++; Text = text; Number = body.Number; Rows = body.Keys; rows = body.Keys.ToDictionary(k => k.Kid); return null;
         }
+        void Gone(string kid) { if (withdrawn.Add(kid)) Changes++; }
         static bool IsKey(string open) { using var k = Paper.PublicKey(open); return k != null; }
         /// <summary>What another copy of the same program knows: only ever more.</summary>
-        public void Learn(KeysMemory other) { foreach (var k in other.Withdrawn) withdrawn.Add(k); if (other.Text != "") Take(other.Text); }
+        public void Learn(KeysMemory other) { foreach (var k in other.Withdrawn) Gone(k); if (other.Text != "") Take(other.Text); }
         public bool Withdrawn(string kid) => withdrawn.Contains(kid);
         /// <summary>null = no key of this name may sign this kind.</summary>
         public string? Of(string kind, string kid) => !withdrawn.Contains(kid) && rows.TryGetValue(kid, out var k) && k.Kind == kind ? k.Public : null;
@@ -96,7 +119,7 @@ namespace Online.Contract
     public static class Signed
     {
         public const int MaxLength = 1_400_000;
-        static readonly string[] All = { Kinds.Keys, Kinds.Orders, Kinds.Cities, Kinds.Deletion, Kinds.Seat, Kinds.Ended };
+        static readonly string[] All = { Kinds.Keys, Kinds.Orders, Kinds.Cities, Kinds.Deletion, Kinds.Seat, Kinds.Ended, Kinds.Bulk, Kinds.Looks };
 
         /// <summary>The text for a body that is JSON already.</summary>
         public static string Write(string kind, string kid, ECDsa key, byte[] body)

@@ -77,6 +77,7 @@ public static class Requests
             return Say(h.Of<Passes>().Sign(ask, person, city, h.Of<Gate>().Life, now, h.Of<Chance>()));
         }).WithMetadata(new May(Who.Player, "/v1/pass"));
 
+        app.Player<PlayingAsk, PlayingAnswer>("/v1/playing", (h, t, me, a) => h.Of<Passes>().Playing(t, me, a));
         app.Player<SeatCodeAsk, SeatCodeAnswer>("/v1/seat/code", (h, t, me, a) => h.Of<Codes>().Show(t, me, a), alone: true, often: false);
         Seat<SeatLookAnswer>("/v1/seat/look", (c, t, me, a) => c.Look(t, me, a)); Seat<Yes>("/v1/seat/confirm", (c, t, me, a) => c.Confirm(t, me, a));
         void Seat<T>(string path, Func<Codes, Tx, Caller, SeatAsk, Task<(T?, Refuse?)>> act) where T : class => app.MapPost(path, async (HttpContext h) =>
@@ -139,6 +140,8 @@ public static class Requests
         });
 
         app.Staff<BanAsk, Yes>("/staff/ban", (h, t, a) => h.Of<Cases>().Ban(t, a));
+        app.Staff<BulkAsk, Yes>("/staff/bulk", (h, t, a) => h.Of<Bulk>().Send(t, a));
+        app.Staff<PlaceAsk, Yes>("/staff/place", (h, t, a) => h.Of<Bulk>().Place(t, a));
         app.Staff<UnbanAsk, Yes>("/staff/unban", (h, t, a) => h.Of<Cases>().Free(t, a));
         app.Staff<StaffStayAsk, Yes>("/staff/stay", async (h, t, a) =>
         {
