@@ -11,7 +11,7 @@ namespace Online.Communities;
 public sealed record CommunityEntry(Guid Id, Guid Owner, Guid Request, string Name, byte[] Hash, string Open, DateTimeOffset Made);
 public sealed record KeyEntry(Guid Community, byte[] Hash, string? Open);
 
-public sealed class Places(TimeProvider clock, DoorSettings set, Signers signers)
+public sealed class Places(DoorSettings set, Signers signers)
 {
     public const int Most = 3, ListSeconds = 5;
     public static readonly TimeSpan Silent = TimeSpan.FromSeconds(90);
@@ -125,6 +125,8 @@ public sealed class Places(TimeProvider clock, DoorSettings set, Signers signers
         return new(world, community.ToString(), Math.Max(next, 1), t.Now.ToUnixTimeSeconds(), life, from, next, t.Now.ToUnixTimeMilliseconds(), [.. rows.Select(r => new Order(r.N, r.Kind, r.Person.ToString(), r.At.ToUnixTimeSeconds(), r.Until is { } u ? (u.UtcTicks + TimeSpan.TicksPerSecond - 1) / TimeSpan.TicksPerSecond - DateTimeOffset.UnixEpoch.Ticks / TimeSpan.TicksPerSecond : null, r.Deletion))], ask);
     }
     /// <summary>DEL-9: the last word this community was told about a deletion; like the news only when its journal line is written.</summary>
+    /// <summary>Have communities heard of this deletion about anybody but these?</summary>
+    public Task<bool> OfAnother(Tx t, long deletion, Guid[] persons) => t.One<bool>("select exists (select from communities.news where deletion = @deletion and not person = any(@persons))", new { deletion, persons });
     public async Task<DeletionBody> LastWord(Tx t, Guid community, long deletion, string world)
     {
         var r = await t.One<(long N, string Kind, Guid Person, DateTimeOffset At)?>("""
@@ -146,7 +148,7 @@ public sealed class Places(TimeProvider clock, DoorSettings set, Signers signers
             select c.id::text, c.name, c.open_key, array_to_string(a.addresses, ' '), a.players, a.places, a.version from communities.alive a join communities.community c on c.id = a.community
             left join door.account o on o."Id" = c.owner where a.at > @from and not c.closed and coalesce(o."ShutUntil" <= @Now, true)
               and not exists (select from door.buyer b join door.shut_by s on s.hash = b.hash where b.account = c.owner and s.until > @Now) order by a.players desc, c.id limit 1000
-            """, new { from = clock.GetUtcNow() - Silent, t.Now });
+            """, new { from = t.Now - Silent, t.Now });
         var (keys, text) = ("", ""); try { (keys, text) = signers.Both(Kinds.Cities, JsonSerializer.SerializeToUtf8Bytes(new CitiesBody(set.World, t.Now.ToUnixTimeMilliseconds(), t.Now.ToUnixTimeSeconds(), [.. rows.Select(r => new CityRow(r.Id, r.Name, r.Key, r.Addresses.Split(' '), r.Players, r.Places, r.Version))]), Json.Default.CitiesBody)); } catch (Refuse) { list = null; throw; }      // without a key that counts there is no list, also not the last one
         list = new(keys, text);
     }

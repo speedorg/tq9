@@ -63,6 +63,7 @@ public sealed class Accounts(KeyFolder keys)
     /// <param name="settling">Also for one who asked to be deleted: he may look, log out and take it back, nothing else (DEL-7).</param>
     public async Task Hold(Tx t, Caller who, bool alone = false, bool settling = false)
     {
+        if (alone) await Take(t, who.Account);        // everybody takes the number before the row, so two of them never wait for each other
         var r = await t.One<Row>($"""
             select a."SecurityStamp" as stamp, a."ShutUntil" as shutuntil, a."ShutCase" as shutcase,
               (select s."Status" from door."OpenIddictAuthorizations" s where s."Id" = @Session) as session
@@ -77,8 +78,21 @@ public sealed class Accounts(KeyFolder keys)
         new(Refusals.Banned, 403) { Case = c?.ToString(), Until = until == ForGood ? null : until };
 
     /// <summary>Held against deletion while a community acts for them; always in the same order.</summary>
-    public Task Share(Tx t, IEnumerable<Guid> accounts) => t.Do("""select 1 from door.account where "Id" = any(@ids) order by "Id" for share""", new { ids = accounts.ToArray() });
-    public Task<Guid?> Take(Tx t, Guid account) => t.One<Guid?>("""select "Id" from door.account where "Id" = @account for update""", new { account });
+    public async Task Share(Tx t, IEnumerable<Guid> accounts)
+    {
+        var ids = accounts.ToArray(); await t.Do("select pg_advisory_xact_lock_shared(hashtextextended(id::text, 5)) from (select unnest(@ids) as id order by 1) a", new { ids });
+        await t.Do("""select 1 from door.account where "Id" = any(@ids) order by "Id" for share""", new { ids });
+    }
+    /// <summary>Held by his number too: a restore may have forgotten his row, and he still travels.</summary>
+    public async Task<Guid?> Take(Tx t, Guid account)
+    {
+        await t.Do("select pg_advisory_xact_lock(hashtextextended(@account::text, 5))", new { account }); return await t.One<Guid?>("""select "Id" from door.account where "Id" = @account for update""", new { account });
+    }
+    /// <summary>Who of these may not go anywhere now, and why. They are held.</summary>
+    public async Task<Dictionary<Guid, string>> Barred(Tx t, Guid[] accounts) => (await t.Many<(Guid Account, string Why)>($"""
+        select account, '{Refusals.BeingSettled}' from door.deletion where account = any(@accounts) and not exists (select from door.account a where a."Id" = account and a."ShutUntil" > @Now)
+        union all select "Id", '{Refusals.Banned}' from door.account where "Id" = any(@accounts) and "ShutUntil" > @Now
+        """, new { accounts, t.Now })).ToDictionary(r => r.Account, r => r.Why);
 
     public Task EndSession(Tx t, Caller who) => t.Do("""update door."OpenIddictAuthorizations" set "Status" = 'revoked' where "Id" = @Session""", who);
     /// <summary>A new stamp ends every session, also one that is just being made (DOOR-7).</summary>

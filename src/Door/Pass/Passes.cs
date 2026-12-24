@@ -48,11 +48,12 @@ public sealed class Passes(Places places, Signers signers, Settings set)
         (await t.Many<(Guid Account, Guid Person)>($"select account, person from {Cards} c where community = @community and account = any(@accounts)", new { community, accounts })).ToDictionary(r => r.Account, r => r.Person);
     /// <summary>A card and a trip may both make his first number here at the same moment: one waits for the other.</summary>
     static Task OneNumber(Tx t, Guid community, Guid account) => t.Do("select pg_advisory_xact_lock(hashtextextended(@key, 7))", new { key = $"{community} {account}" });
-    /// <summary>He is about to come for the first time, on a trip: his number there is made now, without a key (TRIP-13).</summary>
-    public async Task<Guid> Number(Tx t, Guid community, Guid account)
+    /// <summary>He is about to come on a trip: his number there, made now if he was never there (TRIP-13). Fresh = the journal has not heard it yet: an older copy would give him another one.</summary>
+    public async Task<(Guid Person, bool Fresh)> Number(Tx t, Guid community, Guid account)
     {
-        await OneNumber(t, community, account); if ((await As(t, community, [account])).TryGetValue(account, out var had)) return had;
-        var person = t.Chance.Id(); await Keep(t, community, account, person); return person;
+        await OneNumber(t, community, account); if (await t.One<Guid?>("select person from pass.kept where community = @community and account = @account", new { community, account }) is { } kept) return (kept, false);
+        var person = (await As(t, community, [account])).TryGetValue(account, out var had) ? had : t.Chance.Id();
+        await t.Do("insert into pass.kept (community, account, person) values (@community, @account, @person)", new { community, account, person }); return (person, true);
     }
     /// <summary>From the journal: under this number the community knows him, also if the card is younger than the copy.</summary>
     public Task Keep(Tx t, Guid community, Guid account, Guid person) => person == Guid.Empty ? Task.CompletedTask : t.Do("insert into pass.kept (community, account, person) select @community, @account, @person where not exists (select from pass.card where community = @community and account = @account) on conflict do nothing", new { community, account, person });

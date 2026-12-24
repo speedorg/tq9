@@ -28,8 +28,14 @@ public sealed class Forgetting(Accounts accounts, Places places, Passes passes, 
     /// <summary>He asked already: the same number and day again. This very request also when he has taken it back since: a late letter is no new wish.</summary>
     public async Task<DeleteAnswer?> Asked(Tx t, Guid account, Guid request)
     {
-        if (!await t.Did(request, "lock", "account", account)) return await accounts.Leaving(t, account) is { } d ? new(d.Id.ToString(), d.Due) : null;
-        var (id, due) = await t.One<(long, DateTimeOffset)>("select (body ->> 'deletion')::bigint, (body ->> 'due')::timestamptz from shell.journal where id = @request", new { request }); return new(id.ToString(), due);
+        var d = await accounts.Leaving(t, account);
+        if (!await t.Did(request, "lock", "account", account))
+        {
+            if (d == null) return null;
+            // this request asked for the same wish: written down too, or it would be a new one when it comes once more after he took it back
+            await t.Journal("lock", new LockEntry(account, d.Id, d.Due, d.Hashes, Of(d)), request); return new(d.Id.ToString(), d.Due);
+        }
+        var (id, due) = await t.One<(long, DateTimeOffset)>("select (body ->> 'deletion')::bigint, (body ->> 'due')::timestamptz from shell.journal where id = @request", new { request }); return new(id.ToString(), d?.Id == id ? d.Due : due);
     }
     /// <summary>DEL-7: from now on nothing of him works, and nothing is lost yet. The account must be held alone by the caller.</summary>
     public async Task<DeleteAnswer> Lock(Tx t, Guid account, Guid request)
@@ -43,8 +49,11 @@ public sealed class Forgetting(Accounts accounts, Places places, Passes passes, 
     public async Task Stay(Tx t, Guid account, string number, string? by = null)
     {
         if (!long.TryParse(number, out var n) || n <= 0) throw new Refuse(Refusals.BadRequest);
-        var there = await accounts.Take(t, account) != null; var id = new Guid(SHA256.HashData(Encoding.UTF8.GetBytes($"stay {account} {n}"))[..16]); if (await t.Did(id, "stay", "account", account)) return;
-        var d = await accounts.Leaving(t, account); if (d == null ? !there : d.Id != n) throw new Refuse(Refusals.NoSuchDeletion, 404) { Case = d?.Id.ToString() };
+        var there = await accounts.Take(t, account) != null; var id = new Guid(SHA256.HashData(Encoding.UTF8.GetBytes($"stay {account} {n}"))[..16]);
+        // another one is open: "yes" would sound as if that one were over. And a number that belongs to somebody else is not his to say a word about
+        var d = await accounts.Leaving(t, account); if (d != null && d.Id != n) throw new Refuse(Refusals.NoSuchDeletion, 404) { Case = d.Id.ToString() };
+        if (await t.Did(id, "stay", "account", account)) return;
+        if (d == null && (!there || await places.OfAnother(t, n, [.. (await KnownTo(t, account)).Select(k => k.Person)]))) throw new Refuse(Refusals.NoSuchDeletion, 404);
         var e = new StayEntry(account, n, d == null ? await KnownTo(t, account) : Of(d), by); await t.Journal("stay", e, id); await Set(t, e);
     }
     /// <summary>DEL-8: his days are over. One person each time, any of them, so that one who cannot go stops nobody else; false = nobody is left.</summary>

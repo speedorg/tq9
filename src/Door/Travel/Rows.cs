@@ -7,7 +7,7 @@ namespace Online.Travel;
 /// <param name="AsHome">The number his home knows him by; AsGuest the one of the other community.</param>
 public sealed record Mover1(Guid Home, Guid Account, long Number, Guid AsHome, Guid AsGuest);
 /// <param name="Over">Named in the call, but passed over: he does not stand there under that number any more, or an older life may still use him (TRIP-5).</param>
-public sealed record TripEntry(Guid By, Guid Call, string Kind, Guid Other, bool Yes, string? Why, Mover1[] People, Mover1[]? Over = null, Turned1[]? Turned = null);
+public sealed record TripEntry(Guid By, Guid Call, string Kind, Guid Other, bool Yes, string? Why, Mover1[] People, Mover1[]? Over = null, Turned1[]? Turned = null, DateTimeOffset? Asked = null);
 /// <summary>Whom the target does not let in, and its word for the reason.</summary>
 public sealed record Turned1(Guid Account, string Why);
 /// <summary>His number in a community he has never visited, made for a trip.</summary>
@@ -43,7 +43,7 @@ public sealed partial class Trips
 
     async Task Set(Tx t, TripEntry e)
     {
-        await t.Do("insert into travel.call (by, id, kind, target, size, state, asked) values (@By, @Call, @Kind, @Other, @Size, 'open', @Now) on conflict do nothing", new { e.By, e.Call, e.Kind, e.Other, Size = e.People.Length + (e.Over?.Length ?? 0), t.Now });
+        await t.Do("insert into travel.call (by, id, kind, target, size, state, asked) values (@By, @Call, @Kind, @Other, @Size, 'open', @Asked) on conflict do nothing", new { e.By, e.Call, e.Kind, e.Other, Size = e.People.Length + (e.Over?.Length ?? 0), Asked = e.Asked ?? t.Now });
         await t.Do("update travel.call set state = @state, why = @Why, home_done = kind = 'return', target_done = kind = 'return' or not @Yes where by = @By and id = @Call", new { state = e.Yes ? "yes" : "no", e.Why, e.Yes, e.By, e.Call });
         foreach (var p in e.People.Concat(e.Over ?? []))
         {

@@ -81,7 +81,7 @@ public sealed partial class Trips(Accounts accounts, Places places, Passes passe
         var (mine, theirs) = (await passes.As(t, c.By, all), await passes.As(t, c.Target, all)); var leaves = c.Kind == "leave";
         // a "no" at once may come before he has a number there; an empty one says so
         var named = people.Select(p => new Mover1(p.Home, p.Account, p.Number, (leaves ? mine : theirs).GetValueOrDefault(p.Account), (leaves ? theirs : mine).GetValueOrDefault(p.Account))).ToLookup(p => over?.Contains(p.Account) == true);
-        var e = new TripEntry(c.By, c.Id, c.Kind, c.Target, no == null, no, named[false].ToArray(), over == null ? null : named[true].ToArray(), turned);
+        var e = new TripEntry(c.By, c.Id, c.Kind, c.Target, no == null, no, named[false].ToArray(), over == null ? null : named[true].ToArray(), turned, c.Asked);
         foreach (var a in all) await accounts.Lasts(t, a);
         await t.Journal("trip", e); await Set(t, e); return (await Find(t, c.By, c.Id))!;
     }
@@ -110,10 +110,13 @@ public sealed partial class Trips(Accounts accounts, Places places, Passes passe
             : !await places.Open(t, to) ? TripWhy.NoSuchCommunity
             : !await places.SameOwner(t, me, to) ? TripWhy.OtherOwner : null;
         // TRIP-13: the target must know whom it is asked about, so whoever was never there gets his number now, for good
-        if (no == null) foreach (var a1 in all.Except((await passes.As(t, to, all)).Keys).Order()) { await accounts.Lasts(t, a1); await t.Journal("number", new NumberEntry(to, a1, await passes.Number(t, to, a1))); }
+        // whoever is banned or leaves for good is not even asked about: the target would never hear that he may not come
+        var turned = no == null ? await Barred(t, all) : []; if (turned.Length > 0) no = TripWhy.NotWelcome;
+        if (no == null) foreach (var a1 in all.Order()) if (await passes.Number(t, to, a1) is (var person, true)) { await accounts.Lasts(t, a1); await t.Journal("number", new NumberEntry(to, a1, person)); }
         await Open(t, me, id, "leave", to, known, ids.Length); var c = (await Find(t, me, id))!;
-        return await Say(t, me, no == null ? c : await Decide(t, c, no));
+        return await Say(t, me, no == null ? c : await Decide(t, c, no, turned: turned.Length > 0 ? turned : null));
     }
+    async Task<Turned1[]> Barred(Tx t, Guid[] who) => [.. (await accounts.Barred(t, who)).Select(b => new Turned1(b.Key, b.Value))];
     /// <summary>TRIP-3: the target has written places down for all of them, or has none. This is where a trip is decided.</summary>
     public async Task<CallAnswer> Reserve(Tx t, Guid me, ReserveAsk a)
     {
@@ -125,7 +128,9 @@ public sealed partial class Trips(Accounts accounts, Places places, Passes passe
         if (c.State != "open") return await Say(t, me, c);
         var people = await Of(t, from, id); var rows = (await t.Many<Place1>(People + " where p.home = @from and p.account = any(@all) order by p.account for update", new { from, all = people.Select(p => p.Account).ToArray() })).ToDictionary(p => p.Account);
         var names = await passes.Who(t, me, unwelcome.Select(u => Id(u.Person)).ToArray()); var turned = unwelcome.Where(u => names.TryGetValue(Id(u.Person), out var x) && rows.ContainsKey(x)).Select(u => new Turned1(names[Id(u.Person)], u.Why)).DistinctBy(u => u.Account).ToArray();
-        if (turned.Length < unwelcome.Length) throw new Refuse(Refusals.BadRequest);
+        // whoever is gone since cannot be named any more; the others still are
+        if (turned.Length < unwelcome.Length && people.Count == c.Size) throw new Refuse(Refusals.BadRequest);
+        if (turned.Length == 0) turned = await Barred(t, [.. people.Select(p => p.Account)]);
         var no = c.Asked + Silence < t.Now ? TripWhy.NoAnswer
             : turned.Length > 0 ? TripWhy.NotWelcome
             : !a.Room ? TripWhy.OfTheTarget.Contains(a.Why) ? a.Why : TripWhy.NotAllowed

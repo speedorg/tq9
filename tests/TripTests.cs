@@ -39,6 +39,12 @@ public sealed class Land(Client c, Random dice)
         foreach (var w in Towns.Concat(Old)) w.Pass(t);
     }
     public string Story => string.Join("\n", Towns[0].Log.TakeLast(80));
+    /// <summary>A copy that was put back may not know his number in a town he has never travelled to: a trip gives him another one there. Whose it is our own tables say.</summary>
+    public async Task Learn()
+    {
+        if (Towns.Concat(Old).All(w => w.Awake().All(a => Who.ContainsKey((w.Id, a.Person))) && w.D.Guests.Keys.All(g => Who.ContainsKey((w.Id, g.Person))))) return;
+        foreach (var r in await c.Stack.Rows("select community::text as c, person::text as p, account::text as a from pass.card union select community::text, person::text, account::text from pass.kept")) Who.TryAdd(((string)r["c"]!, (string)r["p"]!), (string)r["a"]!);
+    }
     /// <summary>TRIP-1: whoever could be played in two places at once.</summary>
     public void OneAwake()
     {
@@ -63,15 +69,15 @@ public sealed class Land(Client c, Random dice)
             case 17: { var p = Players[dice.Next(Players.Length)]; if ((await c.Me(p)).No != null) break; foreach (var s in (await c.As<StaysAnswer>(p, "/v1/trips/where")).Ok.Stays.Take(1)) _ = await c.As<StaysAnswer>(p, "/v1/trips/home", new CallHomeAsk(s.Home, s.Number)); break; }
             default: await Pass(TimeSpan.FromSeconds(new[] { 5, 5, 20, 30, 70, 70, 300, 600, 1500, 3500, 7300 }[dice.Next(11)])); foreach (var t in Towns) if (dice.Next(2) == 0) await t.Permission(); break;        // a town asks again and again by itself
         }
-        await w.Asks(); OneAwake();
+        await w.Asks(); await Learn(); OneAwake();
     }
     /// <summary>No more trouble: then everybody is somewhere, once, and we and the towns say the same.</summary>
     public async Task Settle()
     {
         Trouble = false; await Pass(TimeSpan.FromHours(2.2));
-        for (var i = 0; i < 6; i++) { foreach (var w in Towns) { await w.Asks(); await w.Repeat(); await w.Work(); await w.Permission(); } await Pass(TimeSpan.FromSeconds(i == 3 ? 7900 : 70)); OneAwake(); }
+        for (var i = 0; i < 6; i++) { foreach (var w in Towns) { await w.Asks(); await w.Repeat(); await w.Work(); await w.Permission(); } await Pass(TimeSpan.FromSeconds(i == 3 ? 7900 : 70)); await Learn(); OneAwake(); }
         foreach (var w in Towns) { await w.Work(); await w.Permission(); await w.Work(); }
-        OneAwake(); var guests = Towns.SelectMany(w => w.D.Guests.Keys.Select(g => (g.Home, Account: Who[(w.Id, g.Person)]))).ToHashSet();
+        await Learn(); OneAwake(); var guests = Towns.SelectMany(w => w.D.Guests.Keys.Select(g => (g.Home, Account: Who[(w.Id, g.Person)]))).ToHashSet();
         foreach (var w in Towns) foreach (var (p, o) in w.D.Own) Assert.True(o.State == Town.At.Here != guests.Contains((w.Id, Who[(w.Id, p)])) && o.State != Town.At.Leaving, $"lost: {p[..4]} of {w.Id[..4]} is {o.State} {o.Number}\n{Story}");
         Assert.Equal(Players.Length, Towns.Sum(w => w.D.Own.Count));
         foreach (var p in Players) foreach (var s in (await c.As<StaysAnswer>(p, "/v1/trips/where")).Ok.Stays) Assert.True(Towns.Single(w => w.Id == s.At).D.Guests.Any(g => g.Key.Home == s.Home && Who[(s.At, g.Key.Person)] == p.Account && g.Value.Number == s.Number), $"we and the town differ about {p.Account[..4]}\n{Story}");
@@ -262,6 +268,15 @@ public sealed class Trips(Shared s) : Backend(s)
             Assert.Equal(("no", TripWhy.NotWelcome), (a.State, a.Why)); Assert.Equal(l.Person(2, 0), Assert.Single(a.NotWelcome!)); Assert.True(a.People.All(p => p.Here)); Assert.DoesNotContain("sealed-city", System.Text.Json.JsonSerializer.Serialize(a));
         }
         var why = Assert.Single((await C.As<StaysAnswer>(l.Players[2], "/v1/trips/where")).Ok.Turned); Assert.Equal((l.Doors[0].Id, call, l.Doors[1].Id, "sealed-city"), (why.Home, why.Call, why.By, why.Why)); Assert.Empty((await C.As<StaysAnswer>(l.Players[0], "/v1/trips/where")).Ok.Turned);
+    }
+    /// <summary>Whoever is banned or about to be deleted goes nowhere: the target is not even asked, and gets no number of him.</summary>
+    [Fact] public async Task BannedGoesNowhere()
+    {
+        var l = await Land.Make(C, 8, 1, 2); var there = await C.NewCity(l.Owner, "There"); LeaveAsk Ask(long number) => new(New, there.Id, L1, [new(l.Person(0, 0), number), new(l.Person(1, 0), number)]); Say.Yes(await C.Ban(l.Players[1].Account));
+        var a = (await Say1<CallAnswer>(l, 0, "leave", Ask(1))).Ok; Assert.Equal(TripWhy.NotWelcome, a.Why); Assert.Equal(l.Person(1, 0), Assert.Single(a.NotWelcome!)); Assert.Equal(0, await Stack.Ask<long>($"select count(*) from pass.kept where community = '{there.Id}'"));
+        // banned after the target was asked: no yes any more, and the target hears of the ban
+        Say.Yes(await C.Unban(l.Players[1].Account)); var ask = Ask(2); Assert.Equal("open", (await Say1<CallAnswer>(l, 0, "leave", ask)).Ok.State); Say.Yes(await C.Ban(l.Players[1].Account));
+        Assert.Equal(TripWhy.NotWelcome, (await C.Post<CallAnswer>("/v1/trips/reserve", new ReserveAsk(l.Doors[0].Id, ask.Call, L1, true), there.Auth)).Ok.Why); Assert.Contains((await there.Read("0")).Orders, x => x.Kind == NewsKinds.Banned);
     }
     /// <summary>Two lives of one city say their first word in the same moment: whichever wins, the older one never comes back.</summary>
     [Fact] public async Task TwoFirstWords()

@@ -46,16 +46,16 @@ public sealed class TripsAlone
     {
         await using var o = await Own.Make(); var (s, c) = (o.Stack, new Client(o.Stack) { Patience = 20 }); s.KillAll(); await s.Backup(); foreach (var x in await s.StartAll()) Assert.StartsWith("READY", x);
         var l = await Land.Make(c, 1, 2, 4); await l.Towns[0].Leave(l.Towns[1], [l.Person(0, 0)]); await l.Towns[1].Work(); await PutBack(s);
+        // the first life of a city is in the journal too: no other one can take its place unasked
+        Say.Is(Refusals.OldLife, await c.Post<WorkAnswer>("/v1/trips/work", new WorkAsk(L2), l.Doors[1].Auth));
         Assert.Equal("open", (await c.Post<CallAnswer>("/v1/trips/leave", new LeaveAsk(Guid.NewGuid().ToString(), l.Doors[1].Id, L1, [new(l.Person(0, 0), 2)]), l.Doors[0].Auth)).Ok is { Why: TripWhy.NotHere } ? "open" : "it forgot where he is");
         var call = Guid.NewGuid().ToString(); Assert.Equal("yes", (await c.Post<CallAnswer>("/v1/trips/return", new ReturnAsk(call, L1, [new(l.Person(0, 1), 2, l.Doors[0].Id)]), l.Doors[1].Auth)).Ok.State);
         call = Guid.NewGuid().ToString(); Assert.Equal("open", (await c.Post<CallAnswer>("/v1/trips/leave", new LeaveAsk(call, l.Doors[1].Id, L1, [new(l.Person(0, 0), 3)]), l.Doors[0].Auth)).Ok.State); await l.Pass(TimeSpan.FromSeconds(61)); await Later.Until(async () => (await c.Post<WorkAnswer>("/v1/trips/work", new WorkAsk(L1), l.Doors[0].Auth)).Ok.Answers.Any(a => a.Call == call && a.Why == TripWhy.NoAnswer));
-        // the first life of a city is in the journal too: no other one can take its place unasked
-        Say.Is(Refusals.OldLife, await c.Post<WorkAnswer>("/v1/trips/work", new WorkAsk(L2), l.Doors[1].Auth));
         // the number a trip gave him in a community he has never visited, and who was not welcome there, are kept too
         Say.Yes(await c.TryEnter(l.Owner)); var third = await c.NewCity(l.Owner, "Third"); var asks = new LeaveAsk(Guid.NewGuid().ToString(), third.Id, L1, [new(l.Person(0, 0), 4)]); _ = (await c.Post<CallAnswer>("/v1/trips/leave", asks, l.Doors[0].Auth)).Ok; var there = Assert.Single(Assert.Single((await c.Post<WorkAnswer>("/v1/trips/work", new WorkAsk(L1), third.Auth)).Ok.Reserve).People).Person;
         await PutBack(s); Say.Yes(await c.TryEnter(l.Players[0])); Assert.Equal(there, (await c.Pass(l.Players[0], third.Id)).Ok.Person);
         asks = asks with { Call = Guid.NewGuid().ToString() }; Assert.Equal("open", (await c.Post<CallAnswer>("/v1/trips/leave", asks, l.Doors[0].Auth)).Ok.State); Assert.Equal(TripWhy.NotWelcome, (await c.Post<CallAnswer>("/v1/trips/reserve", new ReserveAsk(l.Doors[0].Id, asks.Call, L1, false, null, [new(there, "banned")]), third.Auth)).Ok.Why);
-        await PutBack(s); Say.Yes(await c.TryEnter(l.Players[0])); Assert.Equal(l.Person(0, 0), Assert.Single((await c.Post<CallAnswer>("/v1/trips/leave", asks, l.Doors[0].Auth)).Ok.NotWelcome!)); Assert.Equal("banned", Assert.Single((await c.As<StaysAnswer>(l.Players[0], "/v1/trips/where")).Ok.Turned).Why);
+        await PutBack(s); Say.Yes(await c.TryEnter(l.Players[0])); Assert.Equal(l.Person(0, 0), Assert.Single((await c.Post<CallAnswer>("/v1/trips/leave", asks, l.Doors[0].Auth)).Ok.NotWelcome!)); var turned = Assert.Single((await c.As<StaysAnswer>(l.Players[0], "/v1/trips/where")).Ok.Turned); Assert.Equal("banned", turned.Why); Assert.True(turned.At < o.Stack.Now - TimeSpan.FromSeconds(1.5), "asked " + turned.At);
         // one who has never travelled is not in the journal: the no does not name him, and he has never left
         await l.Towns[0].Leave(l.Towns[1], [l.Person(2, 0)]); Assert.Equal(new(1, Town.At.Here), l.Towns[0].D.Own[l.Person(2, 0)]);
         Say.Yes(await c.Ban(l.Players[0].Account)); for (var i = 0; i < 2; i++) Assert.Contains((await l.Doors[i].Read("0")).Orders, n => n.Kind == NewsKinds.Banned && n.Who == l.Person(0, i));

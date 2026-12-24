@@ -24,13 +24,15 @@ public sealed class Leaving : RestoreBase
         await city.Listen(); Assert.Equal(Refusals.BeingSettled, city.Join(p, paper)); city.Restart(); Assert.Equal(Refusals.BeingSettled, city.Join(p, paper)); Say.Is(Refusals.BeingSettled, await Word(c, said.Number!, city.Id));
         Say.Yes(await c.As<Yes>(p, "/v1/logout")); Say.Yes(await c.TryEnter(p)); Say.Yes(await c.Stay(p, said.Number!)); Say.Yes(await c.Stay(p, said.Number!)); Say.Yes(await c.Pass(p, city.Id));
         // a second wish has another number, and the word about the first does nothing for it
-        var ask = Guid.NewGuid(); var second = (await c.Delete(p, request: ask)).Ok; Say.Yes(await c.Stay(p, said.Number!)); Say.Is(Refusals.BeingSettled, await c.Pass(p, city.Id)); Assert.NotEqual(said.Number, second.Number); var first = (await Word(c, said.Number!, city.Id)).Ok; await city.Listen(); Assert.Equal(Refusals.BeingSettled, city.Join(p, paper));
+        var ask = Guid.NewGuid(); var second = (await c.Delete(p, request: ask)).Ok; var same = Guid.NewGuid(); Assert.Equal(second.Number, (await c.Delete(p, request: same)).Ok.Number); var old = await c.Stay(p, said.Number!); Say.Is(Refusals.NoSuchDeletion, old); Assert.Equal(second.Number, old.No!.Case); Say.Is(Refusals.BeingSettled, await c.Pass(p, city.Id)); Assert.NotEqual(said.Number, second.Number); var first = (await Word(c, said.Number!, city.Id)).Ok; await city.Listen(); Assert.Equal(Refusals.BeingSettled, city.Join(p, paper));
         Assert.Equal(Refusals.NoSuchDeletion, Bring(city, first)); Assert.Equal(Refusals.BeingSettled, city.Join(p, paper));
         // staff can do it for him; the city that hears nothing any more gets the word as a file
         Task<Said<Yes>> Staff(string number) => c.Post<Yes>("/staff/stay", new StaffStayAsk(p.Account, number, "tester")); var other = await Staff("12345"); Say.Is(Refusals.NoSuchDeletion, other); Assert.Equal(second.Number, other.No!.Case); Say.Yes(await Staff(second.Number!));
         // the letter of his second wish arrives once more: it is no third one
-        Assert.Equal(second.Number, (await c.Delete(p, request: ask)).Ok.Number); Say.Yes(await c.Pass(p, city.Id));
+        foreach (var late in new[] { ask, same }) Assert.Equal(second.Number, (await c.Delete(p, request: late)).Ok.Number); Say.Yes(await c.Pass(p, city.Id));
         Assert.Null(Bring(city, (await Word(c, second.Number!, city.Id)).Ok)); Assert.Null(city.Join(p, paper)); city.Restart(); Assert.Null(city.Join(p, paper)); await city.Listen(); Assert.Null(city.Join(p, paper));
+        // nobody says a word about somebody else's deletion
+        var eve = await c.Enter(N("eve")); _ = (await c.Pass(eve, city.Id)).Ok; Say.Is(Refusals.NoSuchDeletion, await c.Stay(eve, second.Number!));
         await c.MoveClock(TimeSpan.FromDays(8)); await Task.Delay(8000); Say.Yes(await c.TryEnter(p)); Assert.Equal(p.Account, (await c.Me(p)).Ok.Account);
     }
 
@@ -77,7 +79,7 @@ public sealed class Leaving : RestoreBase
     /// <summary>The journal is lost with everything since the copy. Nobody goes before he had his days again, and his city lets him in when he says that he stays.</summary>
     [Fact] public async Task AWishAndALostJournal()
     {
-        await using var o = await Own.Make(Seven); var (c, s) = (o.C, o.Stack); var (kim, city, paper) = await Guest(c, "kim"); var lee = await c.Enter(N("lee")); var leesPaper = (await c.Pass(lee, city.Id)).Ok.Pass; var first = (await Leave(c, kim)).Ok; s.KillAll(); await s.Backup(); await s.StartAgain();
+        await using var o = await Own.Make(Seven); var (c, s) = (o.C, o.Stack); var (kim, city, paper) = await Guest(c, "kim"); var lee = await c.Enter(N("lee")); var leesPaper = (await c.Pass(lee, city.Id)).Ok.Pass; var first = (await Leave(c, kim)).Ok; await s.Sql("update door.deletion set due = due - interval '3 days'"); s.KillAll(); await s.Backup(); await s.StartAgain();
         Say.Yes(await c.Stay(kim, first.Number!)); var his = (await Leave(c, lee)).Ok; await city.Listen(); Assert.Equal(Refusals.BeingSettled, city.Join(lee, leesPaper));
         s.KillAll(); await s.Restore(); File.Delete(s.File.Path); var (code, said) = await s.Open(journalIsLost: true); Assert.True(code == 0, said); foreach (var x in await s.StartAll()) Assert.StartsWith("READY", x);
         await c.MoveClock(TimeSpan.FromDays(6.9)); await Task.Delay(7000); foreach (var p in new[] { kim, lee }) { Say.Yes(await c.TryEnter(p)); Assert.Equal(p.Account, (await c.Me(p)).Ok.Account); }
