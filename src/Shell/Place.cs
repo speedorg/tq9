@@ -12,6 +12,7 @@ public interface IPlace
     void Create(byte[] first);
     /// <summary>Whole lines at the end, on the disk when this returns. Returns the new length.</summary>
     long Append(byte[] lines);
+    long Length { get; }
     /// <summary>Everything from there on, or so many bytes of it; null = it is shorter than that.</summary>
     byte[]? Read(long from, int most = int.MaxValue);
 }
@@ -69,6 +70,7 @@ public sealed class KeeperPlace : IPlace, IDisposable
     }
     static long Number((HttpStatusCode Status, byte[] Body) a) => a.Status == HttpStatusCode.OK && long.TryParse(System.Text.Encoding.ASCII.GetString(a.Body), out var n) ? n : throw new IOException($"the keeper says {(int)a.Status}");
     public bool There { get { var a = Send(HttpMethod.Get, "length"); if (a.Status == HttpStatusCode.NotFound) return false; Number(a); return true; } }
+    public long Length => Number(Send(HttpMethod.Get, "length"));
     public bool Gone => !There;
     public void Create(byte[] first) => Number(Send(HttpMethod.Post, "create", first));
     public long Append(byte[] lines) => Number(Send(HttpMethod.Post, "append", lines));

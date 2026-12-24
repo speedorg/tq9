@@ -15,7 +15,7 @@ public sealed class Large
     /// <summary>A place that gives as little as it likes, as a slow line does.</summary>
     sealed class Crumbs(byte[] all, Random dice) : IPlace
     {
-        public bool There => true; public bool Gone => false; public void Create(byte[] first) => throw new NotSupportedException(); public long Append(byte[] lines) => throw new NotSupportedException();
+        public bool There => true; public bool Gone => false; public long Length => all.Length; public void Create(byte[] first) => throw new NotSupportedException(); public long Append(byte[] lines) => throw new NotSupportedException();
         public byte[]? Read(long from, int most) => from > all.Length ? null : all[(int)from..(int)Math.Min(all.Length, from + Math.Min(most, dice.Next(1, 90)))];
     }
     [Fact] public void PiecesEndAnywhere()
@@ -38,7 +38,7 @@ public sealed class Large
     /// <summary>The real file in small pieces; the third, sixth and ninth reading fail, or the file is cut after the first piece.</summary>
     sealed class Bad(string folder, bool cut) : IPlace
     {
-        readonly FolderPlace real = new(folder); int asked;
+        readonly FolderPlace real = new(folder); int asked; public long Length => real.Length;
         public bool There => real.There; public bool Gone => real.Gone; public void Create(byte[] first) => real.Create(first); public long Append(byte[] lines) => real.Append(lines);
         public byte[]? Read(long from, int most) => ++asked > 1 && cut ? null : asked is 3 or 6 or 9 ? throw new IOException("the line broke") : real.Read(from, Math.Min(most, 700));
     }
@@ -62,6 +62,17 @@ public sealed class Large
         await using var o = await Own.Make(new() { ["BeatSeconds"] = "600" }); var s = o.Stack; var p = await o.C.Enter("kim"); Say.Yes(await o.C.Ban(p.Account)); await Task.Delay(1500); await s.Backup();
         var path = s.File.Path; byte[] all; await using (var f = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite)) { all = new byte[f.Length]; await f.ReadExactlyAsync(all); f.Seek(all.AsSpan().IndexOf("cheating"u8), SeekOrigin.Begin); f.WriteByte((byte)'C'); }
         await s.Restore(); await Later.Until(async () => await s.StateOf() == "shut, journal-damaged");
+        // a person has seen it and opens: the programs that still run must not shut again because of what they remember
+        var (code, said) = await s.Open(journalIsLost: true); Assert.True(code == 0, said); await Task.Delay(3000); Assert.Equal("open", await s.StateOf()); Say.Yes(await o.C.Ban((await o.C.Enter("lee")).Account));
+    }
+    [Fact] public async Task OpenedBehindATornLine()
+    {
+        // killed while it wrote, then put back and opened: the line of the new life ends the torn one, and that is no new damage
+        await using var o = await Own.Make(); var s = o.Stack; Say.Yes(await o.C.Ban((await o.C.Enter("kim")).Account)); await s.Backup(); s.KillAll(); var other = new Line(new Entry(99, Guid.NewGuid(), DateTimeOffset.UnixEpoch, "ban", JsonSerializer.SerializeToElement(new { a = 1 })));
+        var f = s.File; f.Append([other]); var all = await File.ReadAllBytesAsync(f.Path); await File.WriteAllBytesAsync(f.Path, all[..^30]); await s.Restore(); var (code, said) = await s.Open(); Assert.True(code == 0 && said.Contains("cut off in the middle"), said);
+        foreach (var x in await s.StartAll()) Assert.StartsWith("READY", x); Assert.Equal("open", await s.StateOf()); Assert.Equal((1, 0), f.Damaged());
+        // and if it is written whole later on, it does not make room for another bad line
+        f.Append([other]); await File.AppendAllTextAsync(f.Path, "abc\n"); Assert.Equal((1, 1), f.Damaged());
     }
     [Fact] public async Task BothPutBack()
     {
@@ -69,7 +80,8 @@ public sealed class Large
         await using var o = await Own.Make(); var s = o.Stack; Say.Yes(await o.C.Ban((await o.C.Enter("kim")).Account)); s.KillAll(); await s.Backup(); var old = await File.ReadAllBytesAsync(s.File.Path);
         await s.StartAll(); Say.Yes(await o.C.Ban((await o.C.Enter("lee")).Account)); s.KillAll();
         await using var db = NpgsqlDataSource.Create(await s.AdminLine()); var (work, set) = await Ours(db, s); var gate = new Gate(work, s.File, set, NullLogger<Gate>.Instance); Assert.True(await gate.Push(), gate.Why);
-        await s.Restore(); await File.WriteAllBytesAsync(s.File.Path, old); for (var i = 0; i < 5; i++) Assert.False(await gate.Push()); Assert.Equal("shut, journal-cut", await s.StateOf());
+        await s.Restore(); await File.WriteAllBytesAsync(s.File.Path, old); s.File.Append(Enumerable.Repeat(new Line(Beat: 0), 60));        // and it has grown since, so its length tells nothing
+        for (var i = 0; i < 5; i++) Assert.False(await gate.Push()); Assert.Equal("shut, journal-cut", await s.StateOf());
     }
     [Fact] public async Task ThousandsWait()
     {
