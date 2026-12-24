@@ -52,8 +52,10 @@ public static class Traces
     public static string Where(string folder, string path, DateTime since)
     {
         var all = All(folder).Where(s => s.At >= since).ToList();
-        var tops = all.Where(s => s.Tags.GetValueOrDefault("url.path") == path).ToDictionary(s => s.Trace); if (tops.Count == 0) return "no trace of " + path;
-        var mine = all.Where(s => tops.ContainsKey(s.Trace)).ToList(); var inside = mine.GroupBy(s => (s.Trace, s.Parent)).ToDictionary(g => g.Key, g => g.Sum(s => s.Ms));
+        var tops = all.Where(s => s.Tags.GetValueOrDefault("url.path") == path).OrderBy(s => s.At).DistinctBy(s => s.Trace).ToDictionary(s => s.Trace);
+        if (tops.Count == 0) return "no trace of " + path;
+        // the door asks the till: that request hangs on a step nobody writes down, so it is hung on the door's own
+        var mine = all.Where(s => tops.ContainsKey(s.Trace)).Select(s => s.Tags.ContainsKey("url.path") && s.Id != tops[s.Trace].Id ? s with { Parent = tops[s.Trace].Id } : s).ToList(); var inside = mine.GroupBy(s => (s.Trace, s.Parent)).ToDictionary(g => g.Key, g => g.Sum(s => s.Ms));
         var parts = mine.Select(s => (What: s.Tags.ContainsKey("url.path") ? "program itself (and waiting for a connection)" : Text(s) is { Length: > 0 } q ? Short(q, 90) : s.Name, Own: Math.Max(0, s.Ms - inside.GetValueOrDefault((s.Trace, s.Id)))));
         var b = new StringBuilder($"{path}: {tops.Count} requests, {tops.Values.Average(s => s.Ms):0.00} ms on average\n");
         foreach (var g in parts.GroupBy(p => p.What).OrderByDescending(g => g.Sum(p => p.Own)).Take(18)) b.Append($"{g.Sum(p => p.Own) / tops.Count,8:0.000} ms  {(double)g.Count() / tops.Count,5:0.0} x  {g.Key}\n");

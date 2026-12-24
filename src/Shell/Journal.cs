@@ -45,7 +45,7 @@ public sealed class JournalFile(IPlace place)
     }
 
     /// <summary>Every line from there on, in pieces: the journal of a few years is larger than one text can be. A line that nobody can read is a null. Returns where the next reading starts, -1 = the file is shorter than that: somebody cut it.</summary>
-    /// <param name="till">Told after each piece: if the next one fails, go on from there, else a line would be seen twice.</param>
+    /// <param name="till">Told after each piece: if the next one fails, go on from there and not from the start: over a bad line a large file would never be done.</param>
     public long Each(long from, Action<Line?, string> see, Action<long>? till = null)
     {
         // only so far as it goes now: with another copy that always writes we would never be done
@@ -104,8 +104,8 @@ public sealed class Gate(Work work, JournalFile file, Settings s, ILogger<Gate> 
     const string Here = "(select oid::text from pg_database where datname = current_database()) || ' ' || extract(epoch from pg_postmaster_start_time())::text";
     HashSet<Guid> inFile = [], before = []; Damage damage = new();
     readonly SemaphoreSlim one = new(1);
-    long read, lifeFor, beat = -1, beatBefore = -1, lives, life, nextBeat, seenBeat, seenWritten;
-    bool compared, more;
+    long read, lifeFor, beat = -1, beatBefore = -1, lives, life, nextBeat, seenBeat, seenWritten, started, done;
+    bool compared, more, good;
     /// <summary>The database (<see cref="Here"/>) for which the file was read, <see cref="lifeFor"/> its life. <see cref="before"/>: what stood in the file when we looked at another one, and how far the beat was: between two acts somebody may have logged out.</summary>
     string readFor = "";
     /// <summary>Seconds, for the one question that reads the whole table: with the short limit of a request a program with a large journal would never open.</summary>
@@ -122,8 +122,14 @@ public sealed class Gate(Work work, JournalFile file, Settings s, ILogger<Gate> 
     /// <param name="mine">The act that waits: if an old copy took the database's place meanwhile, it is in no file.</param>
     public async Task<bool> Push(Guid? mine = null)
     {
-        await one.WaitAsync();
-        try { do await Look(); while (more); return open && (mine is not { } m || inFile.Contains(m)); }
+        // many wait at once, and one look writes for all of them: whoever came before it started has nothing left to do
+        var came = Interlocked.Read(ref started); await one.WaitAsync();
+        try
+        {
+            // also when it failed: with the journal away the last of fifty would else hear so after fifty times the wait
+            if (done <= came) { good = false; done = Interlocked.Increment(ref started); do await Look(); while (more); good = open; }
+            return good && (mine is not { } m || inFile.Contains(m));
+        }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or NpgsqlException or TimeoutException) { log.LogWarning("journal: {Why}", e.Message); return false; }
         finally { one.Release(); }
     }

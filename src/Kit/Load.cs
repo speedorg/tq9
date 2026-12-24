@@ -60,7 +60,7 @@ public static class Load
             }
             case "purse" or "spend" when t != null:
             {
-                var p = await People(c, run, 500); await Parallel.ForEachAsync(p, new ParallelOptions { MaxDegreeOfParallelism = 16 }, async (x, stop) => _ = (await t.Send<OrderAnswer>("/staff/till/gift", new GiftAsk(Guid.NewGuid().ToString(), x.Account, 40_000, "load", "load"))).Ok);
+                var p = await People(c, run, 500); await Parallel.ForEachAsync(p, new ParallelOptions { MaxDegreeOfParallelism = 16 }, async (x, stop) => _ = (await t.Send<OrderAnswer>("/staff/till/gift", new GiftAsk(Guid.NewGuid().ToString(), (await c.Me(x)).Ok.Account, 40_000, "load", "load"))).Ok);
                 return await Run(what, rate, seconds, async n => what == "purse" ? (await c.As<PurseAnswer>(p[n % 500], "/v1/purse")).Refusal : (await c.As<SpendAnswer>(p[n % 500], "/v1/purse/spend", new SpendAsk(Guid.NewGuid().ToString(), "pin", 1))).Refusal);
             }
             case "buy" when t != null:
