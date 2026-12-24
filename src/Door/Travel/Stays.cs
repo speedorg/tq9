@@ -67,7 +67,7 @@ public sealed partial class Trips
         var revision = t.Chance.Id(); var parts = whole.Chunk(PartBytes).ToArray();
         await t.Do("delete from travel.known where community = @me or made < @old", new { me, old = t.Now - TimeSpan.FromDays(1) });
         for (var n = 0; n < parts.Length; n++) await t.Do("insert into travel.known (community, revision, part, body, made) values (@me, @revision, @n, @body, @Now)", new { me, revision, n, body = parts[n], t.Now });
-        return new(life.ToString(), revision.ToString(), parts.Length, whole.Length, KnowAnswer.SumOf(whole), w.OlderUntil(t.Now), gate.Life);
+        return new(life.ToString(), revision.ToString(), parts.Length, whole.Length, KnowAnswer.SumOf(whole), w.OlderUntil(t.Now), gate.Life, await Last(t, me) is { } l ? new(l.Life.ToString(), l.N, l.Change, l.Sum) : null);
     }
     /// <summary>In the letter it is a third longer: at most 1 MB.</summary>
     const int PartBytes = 750_000;
@@ -110,5 +110,25 @@ public sealed partial class Trips
         var (seen, shut) = await t.One<(DateTimeOffset? Seen, DateTimeOffset? Shut)>("select seen, shut from travel.centre for update"); if (Doubt(t, seen)) throw new Refuse(Refusals.TryAgain, 503) { RetryAfter = 2 };
         if (shut is { } since && since + Stay > t.Now) throw new Refuse(Refusals.TooEarly, 409) { Until = since + Stay };
         await t.Do("update travel.centre set shut = null"); return new();
+    }
+
+    // ---------------------------------------------------------------- the hourly word (WORD)
+
+    static Task<WordEntry?> Last(Tx t, Guid me) => t.One<WordEntry?>("select community, life, n, change, sum from travel.word where community = @me", new { me });
+    static Task SetWord(Tx t, WordEntry e) => t.Do("""
+        insert into travel.word (community, n, life, change, sum, at) values (@Community, @N, @Life, @Change, @Sum, @Now)
+        on conflict (community) do update set n = @N, life = @Life, change = @Change, sum = @Sum, at = @Now where word.n < @N
+        """, new { e.Community, e.N, e.Life, e.Change, e.Sum, t.Now });
+    /// <summary>The same word again is the same yes. Another word under a number we have, a lower number, or an earlier change of the same life: its disk was put back.</summary>
+    public async Task<Yes> Word(Tx t, Guid me, WordAsk a)
+    {
+        if (a.Number < 1 || a.Change < 0 || a.Sum is not { Length: > 0 and <= 64 } || !a.Sum.All(x => char.IsAsciiLetterOrDigit(x) || x is '-' or '_')) throw new Refuse(Refusals.BadRequest);
+        await Begin(t, me, a.Life); var e = new WordEntry(me, Id(a.Life), a.Number, a.Change, a.Sum);
+        if (await Last(t, me) is { } had)
+        {
+            if (had == e) return new();
+            if (e.N <= had.N || e.Life == had.Life && e.Change < had.Change) throw new Refuse(Refusals.SetBack, 409);
+        }
+        await t.Journal("word", e); await SetWord(t, e); return new();
     }
 }

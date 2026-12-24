@@ -56,11 +56,12 @@ Class normal.
 | COMM-3 | Only the owner changes the key or closes it. The old key is dead at once, also for a question that is on its way. A change carries a request number: asked twice, it makes one key, and only the first answer shows it | `rights.als` | `Rights.CellByCell`, `Communities.NewKey*` |
 | COMM-4 | A server reports every 30 seconds or as we tell it; 90 seconds silent and it leaves the list. Signs of life lie in one table without log that both copies of the program read; the lasting tables are never written. The answer says for passes, for trips and for orders, each for itself, whether they work: one part that is down is no sign that all of us are | | `Later.SilentServerLeavesTheList`, `Leaving.EachPartForItself` |
 | COMM-5 | Addresses in the list have their kind in front: `ip:203.0.113.7:7777`, `ip:[2001:db8::1]:7777`. The network address is the one the report came from, only the port is told, so nobody can point players at a stranger's machine that way. An address at a relay (kinds in the setting `Relays`) is what the server says; there KEY-5 protects. A kind a program does not know it leaves alone | | `Communities.AddressIsTheirs`, `Pass.AddressesHaveAKind` |
-| COMM-6 | The list is made ready every 5 seconds; asking for it costs the database nothing. It is one signed text, for everybody the same, with the 1,000 fullest cities (a signed text has at most 1.4 MB; parts come later); until the first one is made: `try-again` | | `Crash.DatabaseAway` |
+| COMM-6 | The list is made ready every 5 seconds; asking for it costs the database nothing. It is one signed text, for everybody the same, with the 1,000 fullest cities, fewer if they do not fit into 1 MB (a signed text has at most 1.4 MB; parts come later); until the first one is made: `try-again` | | `Crash.DatabaseAway` |
 | COMM-7 | **News** for a community (banned, ban over, gone) carry a number that only rises. "Everything after N" never skips one, also when two are written at once: the community's row is held from taking the number to the commit. Numbers jump after a restore (COMM-8), so the signed text itself says after which number it begins, and a server that has not read so far does not take it (`orders-missing`); the numbers in it rise, and it ends where its last one stands | `pass.qnt` NothingSkipped, faults `sequence`, `skipsAHole`, `holesWithinAnAnswer` | `News.*`, `Pass.LateNews`, `Pass.NothingMissing` |
 | COMM-10 | News leave us only when their journal line is written, and never past one that is not. Else a restore gives the same number to other news, and the server never asks for it again (found by the model) | `restore.qnt` NewsGoOn, fault `newsBeforeJournal` | `Journal.AwaySaysSoAndNewsWait` |
 | COMM-8 | After a restore the next news number is higher than any ever given | `restore.qnt`, faults `sameLife`, `lifeFromCopy` | `Restore.WholeStory` |
 | COMM-11 | A new community is in the journal with its owner. A restore from an older copy brings it back under the same number and key, and its owner gets his number back when he logs in | | `TripsAlone.StormWithRestore` |
+| COMM-12 | In its sign of life a city also says which content it runs, its network number, what it is like (bits: mods, a private PC, its owner sees addresses, no word of ours, on trial, newcomers by a platform, asks the platform, has goods for its players), who runs it, until when, and its state (open, full, closing, on trial). All of it stands in the list as the city says it: we vouch for none of it. Bits are only added, and a program leaves alone what it does not know | | `Words.SaysOfItself` |
 | COMM-9 | A community of a banned owner leaves the list, but it still gets its news | | `Bans.Owner` |
 
 ### PASS: into a city, also while we are away
@@ -168,6 +169,21 @@ Class dangerous. Part of the door (`src/Door/Travel`). We are the *centre*: we a
 **Paper:** two models of the whole contract between the cities and us (home, target, centre), with 17 and 11 planted faults, are kept with the contract, not here.
 **What a city must do:** it writes down first and speaks then; a call goes out again until it is decided; it believes about a character only what has a higher number than it has, or the answer to its own call. `tests/Towns.cs` is such a city.
 
+### WORD: the hourly word of a city
+Class usual. `src/Door/Travel/Stays.cs`.
+**For the player:** a city whose whole machine was put back from a copy of yesterday does not go on as if nothing had happened: it stays closed until it knows who has left it since.
+
+| Line | What must be true | Paper | Test |
+|---|---|---|---|
+| WORD-1 | A city says every hour how far it is: its life, the number of its last change, a sum, and a number of the word that is one higher each time, over all its lives. It writes the word down before it sends it and sends the same one until it hears yes; the same word is always the same yes. Another word under a number we have, a lower number, or an earlier change of the same life is `set-back`, and changes nothing here | faults `anotherWordIsFine`, `earlierChangeIsFine` | `Words.OnlyForward` |
+| WORD-2 | Whoever hears `set-back` stays closed, gives itself a new life and asks `trips/know`. The answer also holds its last word: what is later than that change we do not know either. The older life is `old-life` from then on | fault `oldLifeSpeaks` | `Words.AfterItWasPutBack` |
+| WORD-3 | The word stands in the journal before the yes: else after a restore of ours the older disk would be believed | faults `wordNotLogged`, `replayGoesBack` | `WordsAlone.WeWerePutBack` |
+
+### PLAY: who plays where
+| Line | What must be true | Paper | Test |
+|---|---|---|---|
+| PLAY-1 | That somebody is in a city says his own PC, with the pass it went in with, in the rhythm we name (300 seconds): a city could make visits up. Only his own pass counts, only one of ours, and not after its end. Nothing of it is kept yet, because nobody reads it | faults `anybodysPass`, `oldPassPlays` | `Words.HisOwnPcSaysIt` |
+
 ### SEAT: a second player at one PC, with his own account
 Class usual, but its paper opens a door: the lines SEAT-3 and 4 as the pass. `src/Door/Seats`.
 **For the player:** the screen shows a code; he types it where he is logged in himself, sees which city it is and says yes; he sits. He never logs in at the PC of somebody else. **Not here:** who sits at the PC and until when (the city), the key of his card (a seat pass never changes it).
@@ -216,7 +232,8 @@ Everything is `POST` with JSON under `/v1/`. Two exceptions: what only reads is 
 | `alive` | server | `bad-key` |
 | `news?after=N&ask=<random word>` | server | `bad-key` |
 | `trips/permission` after our end | server | `service-ended` |
-| `trips/leave`, `trips/reserve`, `trips/return`, `trips/work`, `trips/done`, `trips/permission`, `trips/know`, `trips/know-part` | server | `bad-key`, `old-life`, `trips-shut`, `no-such-call`, `older-life-runs`, `no-such-revision`, `journal-away` |
+| `playing` | player | `session-over`, `pass-bad`, `pass-old`, `pass-key-unknown`, `not-yours` |
+| `trips/leave`, `trips/reserve`, `trips/return`, `trips/work`, `trips/done`, `trips/permission`, `trips/know`, `trips/know-part`, `word` | server | `bad-key`, `old-life`, `set-back` (word), `trips-shut`, `no-such-call`, `older-life-runs`, `no-such-revision`, `journal-away` |
 | `trips/home`, `trips/where` | player | `session-over`, `banned`, `trips-shut`, `journal-away` |
 | `staff/trips/open` | staff port with staff key | `too-early`, `journal-away` |
 | `staff/end` | staff port with staff key | `journal-away` |

@@ -17,7 +17,7 @@ namespace Online.Contract
         public const string SalesShut = "sales-shut", ShopAway = "shop-away", PriceChanged = "price-changed", NoSuchWare = "no-such-ware", PurseFull = "purse-full", NotEnough = "not-enough",
             NoSuchOrder = "no-such-order", NotPaid = "not-paid", Frozen = "frozen", TooLate = "too-late", HasCoins = "has-coins", AmountChanged = "amount-changed";
         // about trips
-        public const string TripsShut = "trips-shut", OldLife = "old-life", OlderLifeRuns = "older-life-runs", NoSuchCall = "no-such-call", NoSuchRevision = "no-such-revision", TooEarly = "too-early";
+        public const string TripsShut = "trips-shut", OldLife = "old-life", OlderLifeRuns = "older-life-runs", NoSuchCall = "no-such-call", NoSuchRevision = "no-such-revision", SetBack = "set-back", TooEarly = "too-early";
         // said by a city, without us
         public const string PassBad = "pass-bad", PassOld = "pass-old", PassEarly = "pass-early", PassOtherServer = "pass-other-server",
             PassKeyUnknown = "pass-key-unknown", PassKeyWithdrawn = "pass-key-withdrawn", PassNotHolder = "pass-not-holder", PassRenew = "pass-renew", Gone = "gone";
@@ -35,7 +35,7 @@ namespace Online.Contract
             BadRequest, SlowDown, TryAgain, Shut, TooOld, OtherWords, TicketBad, TicketOld, TicketUsed, WrongGame, Banned, SessionOver, OwnsCommunity, JournalAway,
             TooMany, BadName, NotYours, NoSuchCommunity, KeyUsedElsewhere, BadKey, NoSuchAccount,
             SalesShut, ShopAway, PriceChanged, NoSuchWare, PurseFull, NotEnough, NoSuchOrder, NotPaid, Frozen, TooLate, HasCoins, AmountChanged,
-            TripsShut, OldLife, OlderLifeRuns, NoSuchCall, NoSuchRevision, TooEarly,
+            TripsShut, OldLife, OlderLifeRuns, NoSuchCall, NoSuchRevision, SetBack, TooEarly,
             PassBad, PassOld, PassEarly, PassOtherServer, PassKeyUnknown, PassKeyWithdrawn, PassNotHolder, PassRenew, Gone, BeingSettled, NoSuchDeletion,
             NoSuchCode, SeatPassOver, TwoKeysNeeded, NotYet, ServiceEnded,
             TooLarge, BrokenText, UnknownKind, WrongKey, OtherCity, NotNewer, OrdersMissing,
@@ -69,9 +69,28 @@ namespace Online.Contract
     /// <param name="City">The open key of the city he goes to: he shows the pass to nobody who has another one.</param>
     /// <param name="Keys">The signed list of our keys. He gives it to the city together with the pass.</param>
     public sealed record PassAnswer(string Pass, string Person, DateTimeOffset Until, string City, string Keys);
+    /// <summary>What a city says of itself every 30 seconds. All of it but the port goes into the list as it is: we vouch for none of it.</summary>
     /// <param name="Port">0 = not to be reached by its network address, only by the relay.</param>
     /// <param name="Relay">A further address of a kind we know, as name:number.</param>
-    public sealed record AliveAsk(int Port, int Players, int Places, string Version, string? Relay = null);
+    /// <param name="Set">Which content it runs.</param>
+    /// <param name="Network">Only a program with the same number can go in.</param>
+    /// <param name="Labels">One bit each, see Labels. Bits are only added; a program leaves alone what it does not know.</param>
+    /// <param name="By">Who runs it, in the owner's own words.</param>
+    /// <param name="Until">When it closes, in seconds since 1970, if it knows.</param>
+    /// <param name="State">See CityStates.</param>
+    public sealed record AliveAsk(int Port, int Players, int Places, string Version, string? Relay = null, string? Set = null, int Network = 0, int Labels = 0, string? By = null, long? Until = null, int State = CityStates.Open);
+    public static class Labels { public const int Mods = 1, PrivatePc = 2, OwnerSeesAddress = 4, NoWordOfOurs = 8, Trial = 16, NewWithPlatform = 32, AsksPlatform = 64, HasGoods = 128, All = 65535; }
+    public static class CityStates { public const int Open = 1, Full = 2, Closing = 3, Trial = 4; }
+    /// <summary>Once an hour: how far the city is. It writes the word down before it sends it, and sends the same one until we say yes. So we notice a city that was put back from a copy although it does not know it itself (WORD).</summary>
+    /// <param name="Life">The name of its life, as for the trips.</param>
+    /// <param name="Number">One higher for each new word, over all lives.</param>
+    /// <param name="Change">The number of its last change.</param>
+    /// <param name="Sum">Over its world at that change; at most 64 letters, digits, - and _.</param>
+    public sealed record WordAsk(string Life, long Number, long Change, string Sum);
+    /// <summary>A player's own PC says that it is in a city. Not the city says that: it could make visits up (PLAY-1).</summary>
+    /// <param name="Pass">The pass it went in with.</param>
+    public sealed record PlayingAsk(string Pass);
+    public sealed record PlayingAnswer(int NextSeconds);
     /// <param name="Passes">These three say which part of us works, each for itself. A player who is refused a pass is never a sign that passes do not work.</param>
     public sealed record AliveAnswer(int NextSeconds, string News, DateTimeOffset Now, bool Passes = true, bool Trips = true, bool Orders = true, bool Ended = false);
     // a second player sits down at a PC with his own account and without logging in there (SEAT)
@@ -154,6 +173,7 @@ namespace Online.Contract
     [JsonSerializable(typeof(PurseAnswer)), JsonSerializable(typeof(GiftAsk)), JsonSerializable(typeof(StaffOrderAsk)), JsonSerializable(typeof(SalesAsk)), JsonSerializable(typeof(LetAsk)), JsonSerializable(typeof(ReleaseAsk)), JsonSerializable(typeof(TillAnswer))]
     [JsonSerializable(typeof(PassHead)), JsonSerializable(typeof(PassBody)), JsonSerializable(typeof(GateMemory)), JsonSerializable(typeof(KeysMemory)), JsonSerializable(typeof(KeysBody)), JsonSerializable(typeof(OrdersBody)), JsonSerializable(typeof(CitiesBody))]
     [JsonSerializable(typeof(SeatCodeAsk)), JsonSerializable(typeof(SeatCodeAnswer)), JsonSerializable(typeof(SeatAsk)), JsonSerializable(typeof(SeatLookAnswer)), JsonSerializable(typeof(SeatPassAsk)), JsonSerializable(typeof(SeatPassAnswer)), JsonSerializable(typeof(SeatBody))]
+    [JsonSerializable(typeof(WordAsk)), JsonSerializable(typeof(PlayingAsk)), JsonSerializable(typeof(PlayingAnswer))]
     [JsonSerializable(typeof(EndedBody)), JsonSerializable(typeof(EndedMemory)), JsonSerializable(typeof(EndAnswer)), JsonSerializable(typeof(EndAsk))]
     [JsonSerializable(typeof(LeaveAsk)), JsonSerializable(typeof(ReturnAsk)), JsonSerializable(typeof(CallAnswer)), JsonSerializable(typeof(ReserveAsk)), JsonSerializable(typeof(WorkAsk)), JsonSerializable(typeof(WorkAnswer))]
     [JsonSerializable(typeof(DoneAsk)), JsonSerializable(typeof(PermissionAsk)), JsonSerializable(typeof(PermissionAnswer)), JsonSerializable(typeof(KnowAsk)), JsonSerializable(typeof(KnowAnswer)), JsonSerializable(typeof(KnowBody)), JsonSerializable(typeof(KnowPartAsk)), JsonSerializable(typeof(KnowPart)), JsonSerializable(typeof(CallHomeAsk)), JsonSerializable(typeof(StaysAnswer))]

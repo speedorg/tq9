@@ -94,11 +94,12 @@ public sealed class Places(DoorSettings set, Signers signers)
     /// <summary>COMM-4, 5: into the table without log; the network address is the caller's own, an address at a relay is what it says: whoever answers there under another key is not this city.</summary>
     public async Task<AliveAnswer> Alive(Tx t, Guid id, AliveAsk a, IPAddress from)
     {
-        if (a.Port is < 0 or > 65534 || a.Port == 0 && a.Relay == null || a.Relay != null && !Relay(a.Relay) || a.Players < 0 || a.Places is < 1 or > 1000 || a.Version is not { Length: > 0 and <= 40 }) throw new Refuse(Refusals.BadRequest);
+        if (a.Port is < 0 or > 65534 || a.Port == 0 && a.Relay == null || a.Relay != null && !Relay(a.Relay) || a.Players < 0 || a.Places is < 1 or > 1000 || a.Version is not { Length: > 0 and <= 40 }
+            || a.Set?.Length > 40 || a.By?.Length > 40 || $"{a.Version}{a.Set}{a.By}".Any(x => char.IsControl(x) || char.IsSurrogate(x)) || a.Network < 0 || a.Labels is < 0 or > Labels.All || a.Until is <= 0 or > 253402300799 || a.State is < CityStates.Open or > CityStates.Trial) throw new Refuse(Refusals.BadRequest);
         await t.Do("""
-            insert into communities.alive (community, addresses, players, places, version, at) values (@id, @addresses, @Players, @Places, @Version, @Now)
-            on conflict (community) do update set addresses = @addresses, players = @Players, places = @Places, version = @Version, at = @Now
-            """, new { id, addresses = new[] { a.Port == 0 ? null : Ip(from, a.Port), a.Relay }.OfType<string>().ToArray(), Players = Math.Min(a.Players, a.Places), a.Places, a.Version, t.Now });
+            insert into communities.alive (community, addresses, players, places, version, set, network, labels, by, until, state, at) values (@id, @addresses, @Players, @Places, @Version, @Set, @Network, @Labels, @By, @Until, @State, @Now)
+            on conflict (community) do update set addresses = @addresses, players = @Players, places = @Places, version = @Version, set = @Set, network = @Network, labels = @Labels, by = @By, until = @Until, state = @State, at = @Now
+            """, new { id, addresses = new[] { a.Port == 0 ? null : Ip(from, a.Port), a.Relay }.OfType<string>().ToArray(), Players = Math.Min(a.Players, a.Places), a.Places, a.Version, a.Set, a.Network, a.Labels, a.By, a.Until, a.State, t.Now });
         return new(set.NextAlive, (await t.One<long>("select news from communities.community where id = @id", new { id })).ToString(), t.Now);
     }
 
@@ -143,14 +144,17 @@ public sealed class Places(DoorSettings set, Signers signers)
     // ---- the list: made ready every few seconds, asked for from memory (COMM-6)
     volatile ServersAnswer? list;
     public ServersAnswer List => list ?? throw new Refuse(Refusals.TryAgain, 503) { RetryAfter = 2 };
+    public static CityRow[] Fitting(IEnumerable<CityRow> rows) { var size = 0; return [.. rows.TakeWhile(c => (size += JsonSerializer.SerializeToUtf8Bytes(c, Json.Default.CityRow).Length + 1) < 1_000_000)]; }
     public async Task MakeList(Tx t)
     {
-        var rows = await t.Many<(string Id, string Name, string Key, string Addresses, int Players, int Places, string Version)>("""
-            select c.id::text, c.name, c.open_key, array_to_string(a.addresses, ' '), a.players, a.places, a.version from communities.alive a join communities.community c on c.id = a.community
+        var rows = await t.Many<(string Id, string Name, string Key, string Addresses, int Players, int Places, string Version, string? Set, int Network, int Labels, string? By, long? Until, int State)>("""
+            select c.id::text, c.name, c.open_key, array_to_string(a.addresses, ' '), a.players, a.places, a.version, a.set, a.network, a.labels, a.by, a.until, a.state from communities.alive a join communities.community c on c.id = a.community
             left join door.account o on o."Id" = c.owner where a.at > @from and not c.closed and coalesce(o."ShutUntil" <= @Now, true)
               and not exists (select from door.buyer b join door.shut_by s on s.hash = b.hash where b.account = c.owner and s.until > @Now) order by a.players desc, c.id limit 1000
             """, new { from = t.Now - Silent, t.Now });
-        var (keys, text) = ("", ""); try { (keys, text) = signers.Both(Kinds.Cities, JsonSerializer.SerializeToUtf8Bytes(new CitiesBody(set.World, t.Now.ToUnixTimeMilliseconds(), t.Now.ToUnixTimeSeconds(), [.. rows.Select(r => new CityRow(r.Id, r.Name, r.Key, r.Addresses.Split(' '), r.Players, r.Places, r.Version))]), Json.Default.CitiesBody)); } catch (Refuse) { list = null; throw; }      // without a key that counts there is no list, also not the last one
+        // a signed text has at most 1.4 MB, with a third on top for its form: the emptiest cities go first
+        var cities = Fitting(rows.Select(r => new CityRow(r.Id, r.Name, r.Key, r.Addresses.Split(' '), r.Players, r.Places, r.Version, r.Set, r.Network, r.Labels, r.By, r.Until, r.State)));
+        var (keys, text) = ("", ""); try { (keys, text) = signers.Both(Kinds.Cities, JsonSerializer.SerializeToUtf8Bytes(new CitiesBody(set.World, t.Now.ToUnixTimeMilliseconds(), t.Now.ToUnixTimeSeconds(), cities), Json.Default.CitiesBody)); } catch (Refuse) { list = null; throw; }      // without a key that counts there is no list, also not the last one
         list = new(keys, text);
     }
 }

@@ -31,7 +31,7 @@ public sealed class Restore(Accounts accounts, Places places, Cases cases, Forge
             case "close": await places.SetClosed(t, a.Body.GetProperty("community").GetGuid()); break;
             case "buyer": await accounts.SetBuyer(t, Of<BuyerEntry>()); break;
             case "community": await places.Set(t, Of<CommunityEntry>(), life); break;
-            case "trip" or "number" or "home" or "recall" or "life" or "end": await trips.Again(t, a, k => a.Body.Deserialize(k, JournalFile.Form)!); break;
+            case "trip" or "number" or "home" or "recall" or "life" or "end" or "word": await trips.Again(t, a, k => a.Body.Deserialize(k, JournalFile.Form)!); break;
             default: throw new InvalidOperationException($"the journal has an act this program does not know: {a.Kind}");
         }
     }

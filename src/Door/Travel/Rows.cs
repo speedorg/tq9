@@ -20,6 +20,8 @@ public sealed record RecallEntry(Guid Home, Guid Account, long Number);
 public sealed record EndEntry(DateTimeOffset Last, string By);
 public sealed record LifeEntry(Guid Community, Guid Life, Guid? Before);
 
+public sealed record WordEntry(Guid Community, Guid Life, long N, long Change, string Sum);
+
 public sealed record World(Guid Community, Guid? Life, int Lives, DateTimeOffset? Given, DateTimeOffset? Older)
 {
     /// <summary>TRIP-9: until then an older life of it may still use its guests.</summary>
@@ -96,6 +98,7 @@ public sealed partial class Trips
             case "number": { var n = (NumberEntry)of(typeof(NumberEntry)); await passes.Keep(t, n.Community, n.Account, n.Person); break; }
             case "recall": await Recall(t, (RecallEntry)of(typeof(RecallEntry))); break;
             case "end": await SetEnd(t, (EndEntry)of(typeof(EndEntry))); break;
+            case "word": await SetWord(t, (WordEntry)of(typeof(WordEntry))); break;
             case "life": await SetLife(t, (LifeEntry)of(typeof(LifeEntry))); break;
         }
     }

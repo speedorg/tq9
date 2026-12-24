@@ -17,6 +17,7 @@ public sealed class DoorSettings : Settings
     public string[] RootKeys => Roots.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
     public int DeletionDays { get; set; } = 7;               // so long he can take it back; 0 = he is gone at once
     public int NextAlive { get; set; } = 30;
+    public int NextPlaying { get; set; } = 300;              // how often the PC of a player says that he is in a city
 }
 
 /// <summary>The keys of this program (SHELL-10).</summary>

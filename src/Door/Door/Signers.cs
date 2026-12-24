@@ -13,7 +13,7 @@ public sealed class Signers(KeyFolder folder, DoorSettings set, ILogger<Signers>
     static readonly string[] Needed = [Kinds.Pass, Kinds.Orders, Kinds.Cities, Kinds.Deletion, Kinds.Seat];
     sealed record Ring(string Kid, string Public, ECDsa Key);
     /// <summary>The list and the keys that go with it, always changed together.</summary>
-    sealed record Now(string Text, Dictionary<string, Ring> Rings);
+    sealed record Now(string Text, Dictionary<string, Ring> Rings, KeyRow[] Good);
     readonly KeyBook book = new(set.World, set.RootKeys, KeysMemory.None);
     volatile Now? now; string? told; int unsaved;
 
@@ -42,6 +42,8 @@ public sealed class Signers(KeyFolder folder, DoorSettings set, ILogger<Signers>
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentOutOfRangeException) { wrong.Add($"{EndFile} cannot be read: {e.Message}"); }
         word = found; looked = read;       // in this order: whoever sees "looked" sees the word too
     }
+    /// <summary>The open half of a key of ours that counts, for a text that comes back to us.</summary>
+    public string? Open(string kind, string kid) => now?.Good.FirstOrDefault(k => k.Kind == kind && k.Kid == kid)?.Public;
     public bool Ready => now is { } n && Needed.All(n.Rings.ContainsKey);
     public bool Can(string kind) => now is { } n && n.Rings.ContainsKey(kind);
 
@@ -67,7 +69,7 @@ public sealed class Signers(KeyFolder folder, DoorSettings set, ILogger<Signers>
                 if (Find(k, wrong) is { } ring) { rings[kind] = ring; break; }
             if (!rings.ContainsKey(kind)) wrong.Add("no key for " + kind);
         }
-        if (book.Text != "") now = new(book.Text, rings); End(wrong);
+        if (book.Text != "") now = new(book.Text, rings, [.. book.Rows.Where(k => !book.Withdrawn(k.Kid))]); End(wrong);
         var said = string.Join("; ", wrong); if (told != said && said != "") log.LogWarning("signing keys: {What}", said); told = said;
     }
     /// <summary>What the last start or another copy knew. The first line is the sum of the rest. False = it is there and damaged, and we have nothing better: which keys are dead we do not know, and only a person may say "none".</summary>

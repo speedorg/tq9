@@ -40,7 +40,7 @@ namespace Online.Contract
 
     /// <param name="Key">The open key of the city: who answers under another one is not this city.</param>
     /// <param name="Addresses">Each with its kind in front, as ip:203.0.113.7:7777. A kind a program does not know it leaves alone.</param>
-    public sealed record CityRow(string Community, string Name, string Key, string[] Addresses, int Players, int Places, string Version);
+    public sealed record CityRow(string Community, string Name, string Key, string[] Addresses, int Players, int Places, string Version, string? Set = null, int Network = 0, int Labels = 0, string? By = null, long? Until = null, int State = CityStates.Open);
     public sealed record CitiesBody(
         [property: JsonPropertyName("iss")] string World, [property: JsonPropertyName("num")] long Number, [property: JsonPropertyName("iat")] long At, [property: JsonRequired] CityRow[] Cities);
 
