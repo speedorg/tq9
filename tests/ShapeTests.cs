@@ -39,7 +39,7 @@ public sealed class Shape(Shared s) : Backend(s)
     [Fact] public async Task ProgramCannotTouchJournalOrForm()
     {
         var line = Pg.With(await Pg.Admin(), Stack.Database, "door", Pg.Password("door"));
-        foreach (var sql in new[] { "delete from shell.journal", "update shell.journal set body = '{}'", "truncate shell.journal", "update shell.journal set no = 1", "create table shell.x (i int)", "alter table door.account add x int", "drop table bans.ban_case", "delete from pass.key", "create table public.x (i int)" })
+        foreach (var sql in new[] { "delete from shell.journal", "update shell.journal set body = '{}'", "truncate shell.journal", "update shell.journal set no = 1", "create table shell.x (i int)", "alter table door.account add x int", "drop table bans.ban_case", "create table pass.x (i int)", "create table public.x (i int)" })
         { var e = await Assert.ThrowsAsync<PostgresException>(() => Pg.Sql(line, sql)); Assert.Equal("42501", e.SqlState); }
     }
     [Fact] public void EveryRefusalIsListed()

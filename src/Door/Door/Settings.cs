@@ -12,6 +12,9 @@ public sealed class DoorSettings : Settings
     public int PerMinute { get; set; } = 60;                 // logins and registrations per address
     public int TripsPerMinute { get; set; } = 600;           // requests about trips for each community and address it calls from
     public string Till { get; set; } = "";                   // addresses of the copies of the till, with commas; empty = nothing is on sale
+    public string Roots { get; set; } = "";                  // our two open root keys, with a comma: only a list of keys that one of them has signed counts
+    public string Relays { get; set; } = "";                 // kinds of address besides ip that a city may name, with commas
+    public string[] RootKeys => Roots.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
     public int NextAlive { get; set; } = 30;
 }
 
@@ -28,6 +31,7 @@ public sealed class KeyFolder
         Folder = folder;
         var all = KeyFile.Read(folder, Names); (Seal, Hash, Challenge, Staff, Store) = (all[0], all[1], all[2], all[3], all[4]);
         Token = Pem("token.pem") ?? throw new InvalidOperationException("key token.pem is missing");
+        if (Directory.GetFiles(folder, "root*.pem").Length > 0) throw new InvalidOperationException("a root key lies in the folder of the keys: it must not be on this machine");
     }
     public ECDsa? Pem(string name) => KeyFile.Pem(Folder, name);
 }

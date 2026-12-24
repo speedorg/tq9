@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using Online.Bans;
 using Online.Communities;
+using Online.Contract;
 using Online.Deletion;
 using Online.Door;
 using Online.Front;
@@ -21,12 +22,12 @@ if (args is ["tables"])
 }
 
 KeyFolder keys = null!;
-if (Web.Begin<DoorSettings>((_, x) => { keys = new KeyFolder(x.Keys); if (x.Till != "") KeyFile.Read(x.Keys, "till.key"); if (x.Till.Split(',', StringSplitOptions.RemoveEmptyEntries).Any(a => !Uri.TryCreate(a, UriKind.Absolute, out var u) || u.Scheme is not ("http" or "https"))) throw new InvalidOperationException("Till is not a list of http addresses"); }) is not var (b, set)) return 3;
+if (Web.Begin<DoorSettings>((_, x) => { keys = new KeyFolder(x.Keys); if (x.RootKeys is not [var r1, var r2] || r1 == r2 || Paper.PublicKey(r1) == null || Paper.PublicKey(r2) == null) throw new InvalidOperationException("Roots are not two open keys on P-256"); if (x.Till != "") KeyFile.Read(x.Keys, "till.key"); if (x.Till.Split(',', StringSplitOptions.RemoveEmptyEntries).Any(a => !Uri.TryCreate(a, UriKind.Absolute, out var u) || u.Scheme is not ("http" or "https"))) throw new InvalidOperationException("Till is not a list of http addresses"); }) is not var (b, set)) return 3;
 b.Common(set, "door", opening: args is ["open", ..]);
 var s = b.Services;
 s.AddSingleton(set).AddSingleton(keys).AddSingleton(new TillLine(set, keys));
 s.AddDbContextPool<Tables>((p, o) => o.UseNpgsql(p.GetRequiredService<NpgsqlDataSource>()));
-s.AddSingleton<Accounts>().AddSingleton<Challenges>().AddSingleton<Places>().AddSingleton<Passes>().AddSingleton<Cases>().AddSingleton<Trips>().AddSingleton<Forgetting>().AddSingleton<Opening>().AddSingleton<IReplay, Restore>();
+s.AddSingleton<Accounts>().AddSingleton<Signers>().AddSingleton<Challenges>().AddSingleton<Places>().AddSingleton<Passes>().AddSingleton<Cases>().AddSingleton<Trips>().AddSingleton<Forgetting>().AddSingleton<Opening>().AddSingleton<IReplay, Restore>();
 s.AddSingleton<ITicketOpener>(set.Real ? new NoTickets() : new StandInTickets(keys.Store));
 s.AddHostedService<Rounds>().AddHostedService<TripRounds>().AddAuthentication();
 Sessions.Add(s, set, keys); Requests.Limits(s, set);
@@ -49,7 +50,7 @@ await Web.Serve(app, set);
 return 0;
 
 /// <summary>What every copy does again and again: list, keys, sweeping. All of it can be thrown away and done anew.</summary>
-sealed class Rounds(Work work, Places places, Passes passes, Accounts accounts, Gate gate, ILogger<Rounds> log) : BackgroundService
+sealed class Rounds(Work work, Places places, Signers signers, Accounts accounts, Gate gate, ILogger<Rounds> log) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stop)
     {
@@ -57,10 +58,10 @@ sealed class Rounds(Work work, Places places, Passes passes, Accounts accounts, 
         {
             try
             {
-                if (gate.Open) await work.In(async t => { await passes.LoadKeys(t); await places.MakeList(t); if (n % 600 == 60) await accounts.Sweep(t); return 0; }, stop: stop);
+                if (gate.Open) { signers.Load(); if (n % 600 == 60) await work.In(async t => { await accounts.Sweep(t); return 0; }, stop: stop); await work.In(async t => { await places.MakeList(t); return 0; }, stop: stop); }
             }
-            catch (Exception e) when (e is NpgsqlException or TimeoutException or IOException or UnauthorizedAccessException or InvalidOperationException) { log.LogWarning("round: {Why}", e.Message); }
-            try { await Task.Delay(gate.Open && passes.Ready ? Places.ListSeconds * 1000 : 200, stop); } catch (OperationCanceledException) { return; }
+            catch (Exception e) when (e is NpgsqlException or TimeoutException or IOException or UnauthorizedAccessException or InvalidOperationException or Refuse) { log.LogWarning("round: {Why}", e.Message); }
+            try { await Task.Delay(gate.Open && signers.Ready ? Places.ListSeconds * 1000 : 200, stop); } catch (OperationCanceledException) { return; }
         }
     }
 }

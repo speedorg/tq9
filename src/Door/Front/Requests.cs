@@ -56,8 +56,8 @@ public static class Requests
         const string limited = "login";
         app.MapPost("/v1/challenge", (Challenges c, TimeProvider clock) => Say(c.Make(clock.GetUtcNow()))).RequireRateLimiting(limited).WithMetadata(new May(Who.Anybody, "/v1/challenge"));
         app.MapPost(Sessions.Path, Sessions.Token).RequireRateLimiting(limited).WithMetadata(new May(Who.Anybody, Sessions.Path));
-        app.MapGet("/v1/servers", (Places p) => Results.Bytes(p.List, "application/json")).WithMetadata(new May(Who.Anybody, "/v1/servers"));
-        app.MapGet("/v1/keys", (Passes p) => Say(new KeysAnswer(set.World, p.Keys))).WithMetadata(new May(Who.Anybody, "/v1/keys"));
+        app.MapGet("/v1/servers", (Places p) => Say(p.List)).WithMetadata(new May(Who.Anybody, "/v1/servers"));
+        app.MapGet("/v1/keys", (Signers s) => Say(new KeysAnswer(set.World, s.Keys))).WithMetadata(new May(Who.Anybody, "/v1/keys"));
         app.MapGet("/v1/well", (Gate g) => Say(new WellAnswer(g.Open, g.Life, set.Copy))).WithMetadata(new May(Who.Anybody, "/v1/well"));
 
         app.Player<Yes, MeAnswer>("/v1/me", (_, _, me, _) => Task.FromResult(new MeAnswer(me.Account.ToString())));
@@ -70,8 +70,8 @@ public static class Requests
         app.MapPost("/v1/pass", async (HttpContext h) =>
         {
             var me = await Token(h); var ask = await Body<PassAsk>(h);
-            var (person, now) = await Act(h, async t => { await h.Of<Accounts>().Hold(t, me); return (await h.Of<Passes>().Card(t, me, ask), t.Now); });
-            return Say(h.Of<Passes>().Sign(ask, person, h.Of<Gate>().Life, now, h.Of<Chance>()));
+            var (person, city, now) = await Act(h, async t => { await h.Of<Accounts>().Hold(t, me); var c = await h.Of<Passes>().Card(t, me, ask); return (c.Person, c.City, t.Now); });
+            return Say(h.Of<Passes>().Sign(ask, person, city, h.Of<Gate>().Life, now, h.Of<Chance>()));
         }).WithMetadata(new May(Who.Player, "/v1/pass"));
 
         // the one request a person without an account may send: whoever is gone already hears yes again (DEL-4)
@@ -102,13 +102,12 @@ public static class Requests
         app.MapPost("/v1/alive", async (HttpContext h) =>
         {
             var ask = await Body<AliveAsk>(h); var from = h.Connection.RemoteIpAddress ?? IPAddress.None;
-            if (from.IsIPv4MappedToIPv6) from = from.MapToIPv4();
-            return Say(await Act(h, t => Known(h, t, id => h.Of<Places>().Alive(t, id, ask, from.ToString()))));
+            return Say(await Act(h, t => Known(h, t, id => h.Of<Places>().Alive(t, id, ask, from))));
         }).WithMetadata(new May(Who.Server, "/v1/alive"));
         app.Server("GET", "/v1/news", async (h, t, id) =>
         {
-            var (items, next) = await h.Of<Places>().News(t, id, h.Request.Query["after"].FirstOrDefault());
-            return new NewsAnswer(items, next, h.Of<Gate>().Life, t.Now, h.Of<Passes>().Keys);
+            var news = await h.Of<Places>().News(t, id, h.Request.Query["after"].FirstOrDefault(), h.Request.Query["ask"].FirstOrDefault(), set.World, h.Of<Gate>().Life); var signers = h.Of<Signers>();
+            var (keys, orders) = signers.Both(Kinds.Orders, JsonSerializer.SerializeToUtf8Bytes(news, Json.Default.OrdersBody)); return new NewsAnswer(keys, orders);
         });
 
         app.Staff<BanAsk, Yes>("/staff/ban", (h, t, a) => h.Of<Cases>().Ban(t, a));
@@ -121,7 +120,6 @@ public static class Requests
             if (!await h.Of<Forgetting>().Forget(t, id, close: true, by: a.By) && !await h.Of<Forgetting>().Rest(t, id, a.By) && !await h.Of<Accounts>().Deleted(t, id)) throw new Refuse(Refusals.NoSuchAccount, 404);
             return new();
         });
-        app.Staff<WithdrawAsk, Yes>("/staff/withdraw-key", (h, t, a) => Signed(a.By) ? h.Of<Passes>().Withdraw(t, a.Kid, a.By) : throw new Refuse(Refusals.BadRequest));
         if (!set.Real)
             app.MapPost("/staff/clock", (HttpContext h, int seconds) => { CheckStaff(h); ((Clock)h.Of<TimeProvider>()).Move(TimeSpan.FromSeconds(seconds)); return Say(new Yes()); }).WithMetadata(new May(Who.Staff, "/staff/clock"));
         app.MapGet("/staff/requests", (HttpContext h, EndpointDataSource all) => { CheckStaff(h); return all.Endpoints.Select(e => e.Metadata.GetMetadata<May>()).Select(m => m!.Who + " " + m.Path).Distinct().Order(); })

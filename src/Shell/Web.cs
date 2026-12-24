@@ -111,7 +111,7 @@ public static class Web
         {
             var g = h.Of<Gate>();
             if (!g.Open && h.Request.Path != "/v1/well" && h.Request.Path != "/staff/requests") throw new Refuse(Refusals.Shut, 503) { RetryAfter = 10 };
-            if (h.Request.Headers[Heads.Words] is { Count: > 0 } w && int.TryParse(w, out var n) && n < h.Of<Settings>().OldestWords) throw new Refuse(Refusals.TooOld, 426);
+            if (h.Request.Headers[Heads.Words] is { Count: > 0 } w && int.TryParse(w, out var n) && n < h.Of<Settings>().OldestWords) throw new Refuse(Refusals.OtherWords, 426);
             await next(h);
             if (h.Response is { HasStarted: false, StatusCode: 404 or 405 or 415, ContentLength: null, ContentType: null }) throw new Refuse(Refusals.BadRequest, h.Response.StatusCode);
         }

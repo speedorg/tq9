@@ -29,16 +29,16 @@ create table door.used_challenge (hash bytea primary key, until timestamptz not 
 
 create table communities.community (
     id uuid primary key, owner uuid references door.account on delete set null, request uuid not null, name text not null,
-    key_hash bytea not null, key_no int not null, closed bool not null default false, news bigint not null, made timestamptz not null,
+    key_hash bytea not null, key_no int not null, closed bool not null default false, open_key text not null, news bigint not null, made timestamptz not null,
     unique (owner, request)
 );
 -- signs of life: no log, so 900 a second cost the disk nothing; empty after a crash of the database, full again 30 seconds later (COMM-4)
 create unlogged table communities.alive (
-    community uuid primary key, address text not null, port int not null, players int not null, places int not null, version text not null, at timestamptz not null
+    community uuid primary key, addresses text[] not null, players int not null, places int not null, version text not null, at timestamptz not null
 ) with (fillfactor = 50);
 create table communities.news (
     community uuid not null references communities.community, n bigint not null, kind text not null, person uuid not null,
-    until timestamptz, entry uuid not null references shell.journal, primary key (community, n)
+    until timestamptz, entry uuid not null references shell.journal, at timestamptz not null, primary key (community, n)
 );
 
 create table pass.card (
@@ -49,7 +49,6 @@ create table pass.card (
 create table pass.player_key (hash bytea primary key, person uuid not null);
 create index player_key_person on pass.player_key (person);
 create index card_account on pass.card (account);
-create table pass.key (kid text primary key, public bytea not null, made timestamptz not null, withdrawn_at timestamptz);
 
 create table bans.ban_case (
     id uuid primary key, account uuid not null, reason text not null, by_whom text not null, until timestamptz not null, made timestamptz not null,

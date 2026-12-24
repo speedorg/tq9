@@ -4,6 +4,7 @@ using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Npgsql;
+using Online.Contract;
 using Online.Door;
 using Online.Shell;
 using Online.Till;
@@ -84,7 +85,7 @@ public sealed class Stack
         await Pg.Drop(s.Database); await Pg.Create(s.Database);        // what a broken first try left behind
         foreach (var k in KeyFolder.Names) System.IO.File.WriteAllText(Path.Combine(s.Keys, k), Convert.ToHexString(RandomNumberGenerator.GetBytes(32)));
         using (var e = ECDsa.Create(ECCurve.NamedCurves.nistP256)) System.IO.File.WriteAllText(Path.Combine(s.Keys, "token.pem"), e.ExportPkcs8PrivateKeyPem());
-        System.IO.File.Delete(Path.Combine(s.Keys, "pass-k1.pem")); await s.NewPassKey("k1");
+        s.MakeRoots(); System.IO.File.Delete(s.ListFile); foreach (var (kind, kid) in new[] { (Kinds.Pass, "k1"), (Kinds.Orders, "o1"), (Kinds.Cities, "c1") }) s.NewKey(kind, kid);
         Directory.CreateDirectory(s.KeeperKeys); System.IO.File.WriteAllText(Path.Combine(s.KeeperKeys, "keeper.key"), (keeper ? Environment.GetEnvironmentVariable("ONLINE_KEEPER_KEY") : null) ?? Convert.ToHexString(RandomNumberGenerator.GetBytes(32)));
         s.KeeperKey("journal", s.Keys); s.File.Create(); System.IO.File.WriteAllText(s.Made, Pg.Steps);
         await s.Sql("update shell.gate set open = true, why = null");
@@ -114,14 +115,37 @@ public sealed class Stack
             }
         return [.. ports];
     }
-    /// <summary>PASS-9: a further key; the running copies take it at their next round, without a restart.</summary>
-    public async Task NewPassKey(string kid)
+    // ---- signing keys. The roots lie beside the folder of the keys, never in it: the program must not see them
+    string RootFolder => Path.Combine(Folder, "roots");
+    static string Pem(ECDsa e) => e.ExportPkcs8PrivateKeyPem();
+    ECDsa Root(int n) { var e = ECDsa.Create(); e.ImportFromPem(System.IO.File.ReadAllText(Path.Combine(RootFolder, $"root{n}.pem"))); return e; }
+    string[]? roots;
+    public string[] Roots => roots ??= [.. new[] { 1, 2 }.Select(n => { using var e = Root(n); return Paper.Text(e.ExportSubjectPublicKeyInfo()); })];
+    void MakeRoots() { Directory.CreateDirectory(RootFolder); foreach (var n in new[] { 1, 2 }) using (var e = ECDsa.Create(ECCurve.NamedCurves.nistP256)) System.IO.File.WriteAllText(Path.Combine(RootFolder, $"root{n}.pem"), Pem(e)); }
+    string ListFile => Path.Combine(Keys, Signers.File);
+    /// <summary>The keys as our own list says it now.</summary>
+    public KeyBook Book { get { var b = new KeyBook(World, Roots, KeysMemory.None); if (System.IO.File.Exists(ListFile)) _ = b.Take(System.IO.File.ReadAllText(ListFile)); return b; } }
+    public OrdersBody Read(NewsAnswer a) { var b = Book; _ = b.Take(a.Keys); return b.Open(a.Orders, Kinds.Orders, Json.Default.OrdersBody, Audience(a.Orders), out var why) ?? throw new InvalidOperationException("news: " + why); }
+    static string Audience(string text) => JsonDocument.Parse(Paper.Bytes(text.Split('.')[1])!).RootElement.GetProperty("aud").GetString()!;
+    /// <summary>A list signed by a root, as a person makes it who has one.</summary>
+    public string KeyList(long number, IEnumerable<KeyRow> rows, int root = 1) { using var e = Root(root); return Signed.Write(Kinds.Keys, "root" + root, e, JsonSerializer.SerializeToUtf8Bytes(new KeysBody(World, number, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), [.. rows]), Json.Default.KeysBody)); }
+    /// <summary>Signs with one of our own keys, as only our program should: for tests of what a city does with it.</summary>
+    public string SignWith(string file, string kind, string kid, byte[] body) { using var e = ECDsa.Create(); e.ImportFromPem(System.IO.File.ReadAllText(Path.Combine(Keys, file))); return Signed.Write(kind, kid, e, body); }
+    void PutList(IEnumerable<KeyRow> rows) { var b = Book; var next = ListFile + ".new"; System.IO.File.WriteAllText(next, KeyList(b.Number + 1, rows)); System.IO.File.Move(next, ListFile, true); }
+    /// <summary>KEY-4: a further key; the running copies take it at their next round, without a restart. The newest stands first.</summary>
+    public void NewKey(string kind, string kid)
     {
-        if (!System.Text.RegularExpressions.Regex.IsMatch(kid, "^[a-z0-9]{1,20}$")) throw new ArgumentException("a key is called like k2");
-        using var e = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-        try { using var f = new StreamWriter(new FileStream(Path.Combine(Keys, "pass-" + kid + ".pem"), FileMode.CreateNew)); f.Write(e.ExportPkcs8PrivateKeyPem()); }
-        catch (IOException) { throw new InvalidOperationException($"there is a key {kid} already"); }
-        await Sql($"insert into pass.key (kid, public, made) values ('{kid}', '\\x{Convert.ToHexString(e.ExportSubjectPublicKeyInfo())}', now())");
+        if (!System.Text.RegularExpressions.Regex.IsMatch(kid, "^[a-z0-9]{1,20}$") || kid.StartsWith("root")) throw new ArgumentException("a key is called like k2");
+        if (kind is not (Kinds.Pass or Kinds.Orders or Kinds.Cities)) throw new ArgumentException("kinds: pass orders cities");
+        if (Book.Rows.Any(k => k.Kid == kid)) throw new InvalidOperationException($"there is a key {kid} already");
+        using var e = ECDsa.Create(ECCurve.NamedCurves.nistP256); System.IO.File.WriteAllText(Path.Combine(Keys, $"{kind}-{kid}.pem"), Pem(e));
+        PutList(Book.Rows.Prepend(new(kid, kind, Paper.Text(e.ExportSubjectPublicKeyInfo()))));
+    }
+    /// <summary>KEY-3: withdrawn for ever.</summary>
+    public void WithdrawKey(string kid)
+    {
+        var rows = Book.Rows; if (rows.All(k => k.Kid != kid)) throw new InvalidOperationException($"there is no key {kid}");
+        PutList(rows.Select(k => k.Kid == kid ? k with { Withdrawn = true } : k));
     }
 
     public async Task<string> AdminLine() => Pg.With(await Pg.Admin(), Database);
@@ -176,6 +200,7 @@ public sealed class Stack
         var set = new Dictionary<string, string> { ["World"] = World, ["Copy"] = copy, ["Traces"] = Traces, ["Real"] = "false", ["Database"] = owner ? Pg.With(a, Database) : Pg.With(a, Database, kind, kind is "shop" or "keeper" ? "" : Pg.Password(kind)) };
         if (kind is "door" or "till") (set["Port"], set["StaffPort"]) = (Ports[i].ToString(), Ports[i + 6].ToString());
         if (kind == "door") (set["Keys"], set["Journal"], set["PerMinute"], set["TripsPerMinute"]) = (Keys, Kept("journal"), "1000000", "1000000");
+        if (kind == "door") (set["Roots"], set["Relays"]) = (string.Join(',', Roots), "relay");
         if (kind == "till") (set["Keys"], set["Journal"], set["Shop"], set["ReportSeconds"]) = (TillKeysFolder, Kept("till-journal"), Address("shop"), "2");
         if (kind == "door" && Till) set["Till"] = string.Join(',', Tills.Select(Address));
         foreach (var (k, v) in More) set[k] = v;

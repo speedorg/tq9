@@ -20,7 +20,7 @@ public sealed class Cases(Accounts accounts, Passes passes)
         // a second sending of the same ban changes nothing, also when it was lifted or he was deleted since; but it waits for the file like the first
         if (await t.Did(c, "ban", "account", account)) return new();
         if (hashes.Count == 0) throw new Refuse(Refusals.NoSuchAccount, 404);
-        var e = new BanEntry(c, account, a.Reason, a.By, a.Until ?? Accounts.ForGood, hashes.ToArray(), t.Now);
+        var e = new BanEntry(c, account, a.Reason, a.By, a.Until is { } u && u < Accounts.ForGood ? u : Accounts.ForGood, hashes.ToArray(), t.Now);
         await t.Journal("ban", e, c); await Set(t, e);
         // the note is not in the file, which nobody can delete from: it may hold words about a person (DEL-2)
         if (a.Note != null) await t.Do("update bans.ban_case set note = @Note where id = @c", new { a.Note, c });

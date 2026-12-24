@@ -152,7 +152,7 @@ public abstract class ReplayBase
                     {
                         var (of, start) = (key[..1], int.Parse(key[1..])); var t = Math.Max(I(now.GetProperty("floor"), n), I(now.GetProperty("clock"), n)); var heard = now.GetProperty("got").EnumerateArray().Any(g => S(g, "city") == n && S(g, "what") == "kim");
                         // a city that never heard from us knows no key yet; the model leaves that out
-                        if (city.Gate.Memory().Keys.Length == 0) continue;
+                        if (city.Gate.Memory().Keys.Text == "") continue;
                         var may = of == n && t < start + 3 && !heard; var no = city.Join(kim, paper); joins++; if (may) yes++; Assert.True(may == (no == null), $"{told}: paper {key} at {n}: model {(may ? "yes" : "no")}, we {no ?? "yes"}"); Assert.NotNull(city.Join(new Person("thief"), paper));
                     }
             }

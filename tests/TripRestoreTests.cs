@@ -50,7 +50,7 @@ public sealed class TripsAlone
         call = Guid.NewGuid().ToString(); Assert.Equal("open", (await c.Post<CallAnswer>("/v1/trips/leave", new LeaveAsk(call, l.Doors[1].Id, 1, [new(l.Person(0, 0), 3)]), l.Doors[0].Auth)).Ok.State); await l.Pass(TimeSpan.FromSeconds(61)); await Later.Until(async () => (await c.Post<WorkAnswer>("/v1/trips/work", new WorkAsk(1), l.Doors[0].Auth)).Ok.Answers.Any(a => a.Call == call && a.Why == TripWhy.NoAnswer));
         // one who has never travelled is not in the journal: the no does not name him, and he has never left
         await l.Towns[0].Leave(l.Towns[1], [l.Person(2, 0)]); Assert.Equal(new(1, Town.At.Here), l.Towns[0].D.Own[l.Person(2, 0)]);
-        Say.Yes(await c.Ban(l.Players[0].Account)); for (var i = 0; i < 2; i++) Assert.Contains((await c.Get<NewsAnswer>("/v1/news?after=0", l.Doors[i].Auth)).Ok.Items, n => n.Kind == NewsKinds.Banned && n.Person == l.Person(0, i));
+        Say.Yes(await c.Ban(l.Players[0].Account)); for (var i = 0; i < 2; i++) Assert.Contains((await l.Doors[i].Read("0")).Orders, n => n.Kind == NewsKinds.Banned && n.Who == l.Person(0, i));
         Say.Yes(await c.Post<Yes>("/v1/alive", new AliveAsk(7000, 1, 10, "1"), l.Doors[0].Auth)); Task<bool> Listed() => Shows(c, l.Doors[0].Id); await Later.Until(Listed); Say.Yes(await c.Ban(l.Owner.Account)); await Later.Until(async () => !await Listed());
         Say.Yes(await c.Post<Yes>("/staff/delete", new StaffAsk(l.Owner.Account, "tester"))); Say.Is(Refusals.BadKey, await c.Post<Yes>("/v1/alive", new AliveAsk(7000, 1, 10, "1"), l.Doors[0].Auth));
     }
@@ -64,7 +64,7 @@ public sealed class TripsAlone
         _ = await Go(Guid.NewGuid().ToString(), (0, 2)); var both = Guid.NewGuid().ToString(); (int, long)[] ask = [(0, 7), (2, 2)]; var was = (await Go(both, ask)).People; Assert.Equal(2, was.Length); Assert.All(was, p => Assert.Equal((2L, false), (p.Number, p.Here)));
         await PutBack(s); Assert.Equal(was, (await Go(both, ask)).People);
     }
-    static async Task<bool> Shows(Client c, string community) => (await c.Get<ServersAnswer>("/v1/servers")).Ok.Servers.Any(x => x.Community == community);
+    static async Task<bool> Shows(Client c, string community) => (await c.Cities()).Any(x => x.Community == community);
     /// <summary>With a lost journal nobody knows who went where: trips stay shut until a person opens them, and every town has to ask anew.</summary>
     [Fact] public async Task JournalLost()
     {

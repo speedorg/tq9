@@ -78,7 +78,8 @@ module pass {
     val t = if (Fault == "believesClock" or floor.get(c) < clock.get(c)) clock.get(c) else floor.get(c)
     all {
       p.city == c or Fault == "anyServer",
-      who == "kim" or Fault == "noProof",                 // only he can sign the server's fresh number
+      // only he can sign the server's fresh number; "between" is a false city that hands his proof on, and the key he signed with it is the false one
+      who == "kim" or Fault == "noProof" or who == "between" and Fault == "noCityKey",
       t < p.start + Life,
       p.life >= lifeAt.get(c) or Fault == "oldLife",
       not(got.exists(g => g.city == c and g.what == "kim")),
@@ -90,7 +91,7 @@ module pass {
     }
   }
   action step = any {
-    { nondet c = Cities.oneOf() any { ask(c), give(c), fetch(c), { nondet p = passes.oneOf() nondet w = Set("kim", "thief").oneOf() join(c, p, w) } } },
+    { nondet c = Cities.oneOf() any { ask(c), give(c), fetch(c), { nondet p = passes.oneOf() nondet w = Set("kim", "thief", "between").oneOf() join(c, p, w) } } },
     ban, banBob, { nondet w = Set("kim", "bob").oneOf() commit(w) }, day, clockBack, restore,
   }
   // whoever has read all there is knows that he is banned, wherever a pass of his is around
@@ -109,6 +110,7 @@ module none          { import pass(Fault = "none").* }
 module noLock        { import pass(Fault = "noLock").* }
 module sequence      { import pass(Fault = "sequence").* }
 module noProof       { import pass(Fault = "noProof").* }
+module noCityKey     { import pass(Fault = "noCityKey").* }
 module anyServer     { import pass(Fault = "anyServer").* }
 module oldLife       { import pass(Fault = "oldLife").* }
 module believesClock { import pass(Fault = "believesClock").* }

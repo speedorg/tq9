@@ -30,23 +30,19 @@ namespace Online.Contract
             catch (FormatException) { return null; }
         }
 
-        public static string Write(PassBody body, string kid, ECDsa key)
-        {
-            var open = Text(JsonSerializer.SerializeToUtf8Bytes(new PassHead(Method, kid, Kind), Json.Default.PassHead)) + "." +
-                       Text(JsonSerializer.SerializeToUtf8Bytes(body, Json.Default.PassBody));
-            return open + "." + Text(key.SignData(Encoding.ASCII.GetBytes(open), HashAlgorithmName.SHA256));
-        }
+        public static string Write(PassBody body, string kid, ECDsa key) => Signed.Write(Kinds.Pass, kid, key, JsonSerializer.SerializeToUtf8Bytes(body, Json.Default.PassBody));
 
         /// <summary>null = not from us. The method is fixed here and never taken from the paper; the head only names the key.</summary>
         public static PassBody? Read(string pass, Func<string, ECDsa?> keyOf, out string refusal)
         {
             refusal = Refusals.PassBad;
-            var p = pass.Length > MaxLength ? Array.Empty<string>() : pass.Split('.');
+            var p = pass == null || pass.Length > MaxLength ? Array.Empty<string>() : pass.Split('.');
             if (p.Length != 3) return null;
             byte[]? h = Bytes(p[0]), b = Bytes(p[1]), s = Bytes(p[2]);
             if (h == null || b == null || s == null || s.Length != 64) return null;
             try
             {
+                if (!Signed.Once(h) || !Signed.Once(b)) return null;
                 var head = JsonSerializer.Deserialize(h, Json.Default.PassHead);
                 if (head == null || head.Alg != Method || head.Typ != Kind || head.Kid == null) return null;
                 var key = keyOf(head.Kid);
@@ -54,11 +50,11 @@ namespace Online.Contract
                 if (!key.VerifyData(Encoding.ASCII.GetBytes(p[0] + "." + p[1]), s, HashAlgorithmName.SHA256)) return null;
                 return JsonSerializer.Deserialize(b, Json.Default.PassBody);
             }
-            catch (JsonException) { return null; }
+            catch (Exception e) when (e is JsonException || e is InvalidOperationException) { return null; }
         }
 
-        /// <summary>What a player signs to show that the key in the pass is his.</summary>
-        public static byte[] Proof(string community, string challenge) => Encoding.UTF8.GetBytes("join\n" + community + "\n" + challenge);
+        /// <summary>What a player signs to show that the key in the pass is his. In it is the key of the city he sees: whoever stands in between cannot use it with the real city (PASS-4). It must be the key the encrypted line was opened with, never one that somebody only names: the open key of a city is known to all.</summary>
+        public static byte[] Proof(string community, string challenge, string cityKey) => Encoding.UTF8.GetBytes("join\n" + community + "\n" + challenge + "\n" + cityKey);
 
         public static ECDsa? PublicKey(string text)
         {

@@ -8,9 +8,10 @@ if [ "$1" = all ]; then
   echo "$want" | xargs -P ${JOBS:-3} -L 1 bash "$PWD/run.sh" | sort | tee $E/logs/last.txt
   ok=$(grep -c '^OK' $E/logs/last.txt); echo "$ok of $n checks OK"; [ $ok = $n ]; exit      # what did not run is not OK
 fi
+W=(); [ -n "$WORKERS" ] && { echo "{\"workers\": $WORKERS}" > $E/logs/tlc-$WORKERS.json; W=(--tlc-config $E/logs/tlc-$WORKERS.json); }
 F=$(cygpath -m "$PWD/$1.qnt" 2>/dev/null || echo "$PWD/$1.qnt"); N=$1-$2-${3/:/}; L=$E/logs/$N.log; T=$(mktemp -d); s=$SECONDS
 case $3 in all) X=--search-observations;; T:*) X="--no-invariant --temporal ${3#T:}";; *) X="--invariants $3";; esac
-(cd $T; node $E/tools/node_modules/@informalsystems/quint/dist/src/cli.js verify --backend tlc --server-endpoint localhost:$((10000 + $$ % 9000)) --main $2 "$F" $X) > $L 2>&1; r=$?; rm -rf $T
+(cd $T; node $E/tools/node_modules/@informalsystems/quint/dist/src/cli.js verify --backend tlc --server-endpoint localhost:$((10000 + $$ % 9000)) --main $2 "$F" $X "${W[@]}") > $L 2>&1; r=$?; rm -rf $T
 if grep -aq '^\[ok\]' $L && [ $r = 0 ]; then got=holds; elif grep -aq '^\[violation\]' $L; then got=breaks; else got=FAILED; fi
 [ $got = $4 ] && k=OK || k=WRONG
 [ "$3" = all ] && grep -aq 'was not observed' $L && k=WRONG-unseen

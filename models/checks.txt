@@ -10,6 +10,7 @@ pass none all holds
 pass noLock EverybodyHears breaks
 pass sequence NothingSkipped breaks
 pass noProof OnlyTheHolder breaks
+pass noCityKey OnlyTheHolder breaks
 pass anyServer OnlyThisCity breaks
 pass believesClock AtMost72 breaks
 pass oldLife EverybodyHears breaks

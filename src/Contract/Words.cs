@@ -6,7 +6,9 @@ namespace Online.Contract
     /// <summary>Every "no" the backend or a city can say. Words are only added, never changed (SHELL-12).</summary>
     public static class Refusals
     {
-        public const string BadRequest = "bad-request", SlowDown = "slow-down", TryAgain = "try-again", Shut = "shut", TooOld = "too-old";
+        public const string BadRequest = "bad-request", SlowDown = "slow-down", TryAgain = "try-again", Shut = "shut";
+        // too-old: this very call is older than we keep answers, final. other-words: the program that asks must be updated, nothing is decided
+        public const string TooOld = "too-old", OtherWords = "other-words";
         public const string TicketBad = "ticket-bad", TicketOld = "ticket-old", TicketUsed = "ticket-used", WrongGame = "wrong-game";
         public const string Banned = "banned", SessionOver = "session-over", OwnsCommunity = "owns-community", JournalAway = "journal-away";
         public const string TooMany = "too-many", BadName = "bad-name", NotYours = "not-yours", NoSuchCommunity = "no-such-community";
@@ -19,14 +21,17 @@ namespace Online.Contract
         // said by a city, without us
         public const string PassBad = "pass-bad", PassOld = "pass-old", PassEarly = "pass-early", PassOtherServer = "pass-other-server",
             PassKeyUnknown = "pass-key-unknown", PassKeyWithdrawn = "pass-key-withdrawn", PassNotHolder = "pass-not-holder", PassRenew = "pass-renew", Gone = "gone";
+        // said by whoever opens a signed text
+        public const string TooLarge = "too-large", BrokenText = "broken-text", UnknownKind = "unknown-kind", WrongKey = "wrong-key", OtherCity = "other-city", NotNewer = "not-newer", OrdersMissing = "orders-missing";
 
         public static readonly string[] All =
         {
-            BadRequest, SlowDown, TryAgain, Shut, TooOld, TicketBad, TicketOld, TicketUsed, WrongGame, Banned, SessionOver, OwnsCommunity, JournalAway,
+            BadRequest, SlowDown, TryAgain, Shut, TooOld, OtherWords, TicketBad, TicketOld, TicketUsed, WrongGame, Banned, SessionOver, OwnsCommunity, JournalAway,
             TooMany, BadName, NotYours, NoSuchCommunity, KeyUsedElsewhere, BadKey, NoSuchAccount,
             SalesShut, ShopAway, PriceChanged, NoSuchWare, PurseFull, NotEnough, NoSuchOrder, NotPaid, Frozen, TooLate, HasCoins, AmountChanged,
             TripsShut, OldLife, OlderLifeRuns, NoSuchCall, TooEarly,
             PassBad, PassOld, PassEarly, PassOtherServer, PassKeyUnknown, PassKeyWithdrawn, PassNotHolder, PassRenew, Gone,
+            TooLarge, BrokenText, UnknownKind, WrongKey, OtherCity, NotNewer, OrdersMissing,
         };
     }
 
@@ -46,26 +51,29 @@ namespace Online.Contract
         [property: JsonPropertyName("access_token")] string AccessToken, [property: JsonPropertyName("refresh_token")] string RefreshToken,
         [property: JsonPropertyName("expires_in")] int ExpiresIn);
     public sealed record MeAnswer(string Account);
-    public sealed record RegisterAsk(string Request, string Name);
+    /// <param name="Open">The open key of the city. Its other half never leaves the city's machine.</param>
+    public sealed record RegisterAsk(string Request, string Name, string Open);
     public sealed record RegisterAnswer(string Community, string? Key, bool Again);
     public sealed record CommunityAsk(string Community);
-    public sealed record NewKeyAsk(string Request, string Community);
+    /// <param name="Open">A new open key as well, when the old machine is lost or was broken into.</param>
+    public sealed record NewKeyAsk(string Request, string Community, string? Open = null);
     public sealed record NewKeyAnswer(string? Key, bool Again);
     public sealed record PassAsk(string Community, string PlayerKey);
-    public sealed record PassAnswer(string Pass, string Person, DateTimeOffset Until);
-    public sealed record AliveAsk(int Port, int Players, int Places, string Version);
+    /// <param name="City">The open key of the city he goes to: he shows the pass to nobody who has another one.</param>
+    /// <param name="Keys">The signed list of our keys. He gives it to the city together with the pass.</param>
+    public sealed record PassAnswer(string Pass, string Person, DateTimeOffset Until, string City, string Keys);
+    /// <param name="Port">0 = not to be reached by its network address, only by the relay.</param>
+    /// <param name="Relay">A further address of a kind we know, as name:number.</param>
+    public sealed record AliveAsk(int Port, int Players, int Places, string Version, string? Relay = null);
     public sealed record AliveAnswer(int NextSeconds, string News, DateTimeOffset Now);
-    public sealed record NewsItem(string N, string Kind, string Person, DateTimeOffset? Until);
-    public sealed record PassKey(string Kid, string Public, bool Withdrawn);
-    public sealed record NewsAnswer(NewsItem[] Items, string Next, long Life, DateTimeOffset Now, PassKey[] Keys);
-    public sealed record KeysAnswer(string World, PassKey[] Keys);
-    public sealed record ServerRow(string Community, string Name, string Address, int Port, int Players, int Places, string Version);
-    public sealed record ServersAnswer(DateTimeOffset Made, ServerRow[] Servers);
+    // signed texts, see Signed.cs: what they say counts only with a key that a root has signed
+    public sealed record NewsAnswer(string Keys, string Orders);
+    public sealed record KeysAnswer(string World, string Keys);
+    public sealed record ServersAnswer(string Keys, string Cities);
     public sealed record WellAnswer(bool Open, long Life, string Copy);
     public sealed record BanAsk(string Request, string Account, string Reason, DateTimeOffset? Until, string By, string? Note);
     public sealed record StaffAsk(string Account, string By);
     public sealed record UnbanAsk(string Request, string Account, string By);
-    public sealed record WithdrawAsk(string Kid, string By);
 
     /// <param name="EvenCoins">He knows that his coins and things go with him.</param>
     public sealed record DeleteAsk(bool EvenCoins = false);
@@ -107,10 +115,10 @@ namespace Online.Contract
     [JsonSerializable(typeof(MeAnswer)), JsonSerializable(typeof(RegisterAsk)), JsonSerializable(typeof(RegisterAnswer)), JsonSerializable(typeof(CommunityAsk))]
     [JsonSerializable(typeof(NewKeyAsk)), JsonSerializable(typeof(NewKeyAnswer)), JsonSerializable(typeof(PassAsk)), JsonSerializable(typeof(PassAnswer)), JsonSerializable(typeof(AliveAsk))]
     [JsonSerializable(typeof(AliveAnswer)), JsonSerializable(typeof(NewsAnswer)), JsonSerializable(typeof(KeysAnswer)), JsonSerializable(typeof(ServersAnswer))]
-    [JsonSerializable(typeof(WellAnswer)), JsonSerializable(typeof(BanAsk)), JsonSerializable(typeof(StaffAsk)), JsonSerializable(typeof(UnbanAsk)), JsonSerializable(typeof(WithdrawAsk))]
+    [JsonSerializable(typeof(WellAnswer)), JsonSerializable(typeof(BanAsk)), JsonSerializable(typeof(StaffAsk)), JsonSerializable(typeof(UnbanAsk))]
     [JsonSerializable(typeof(DeleteAsk)), JsonSerializable(typeof(WaresAnswer)), JsonSerializable(typeof(BuyAsk)), JsonSerializable(typeof(OrderAsk)), JsonSerializable(typeof(OrderAnswer)), JsonSerializable(typeof(SpendAsk)), JsonSerializable(typeof(SpendAnswer))]
     [JsonSerializable(typeof(PurseAnswer)), JsonSerializable(typeof(GiftAsk)), JsonSerializable(typeof(StaffOrderAsk)), JsonSerializable(typeof(SalesAsk)), JsonSerializable(typeof(LetAsk)), JsonSerializable(typeof(ReleaseAsk)), JsonSerializable(typeof(TillAnswer))]
-    [JsonSerializable(typeof(PassHead)), JsonSerializable(typeof(PassBody)), JsonSerializable(typeof(GateMemory))]
+    [JsonSerializable(typeof(PassHead)), JsonSerializable(typeof(PassBody)), JsonSerializable(typeof(GateMemory)), JsonSerializable(typeof(KeysMemory)), JsonSerializable(typeof(KeysBody)), JsonSerializable(typeof(OrdersBody)), JsonSerializable(typeof(CitiesBody))]
     [JsonSerializable(typeof(LeaveAsk)), JsonSerializable(typeof(ReturnAsk)), JsonSerializable(typeof(CallAnswer)), JsonSerializable(typeof(ReserveAsk)), JsonSerializable(typeof(WorkAsk)), JsonSerializable(typeof(WorkAnswer))]
     [JsonSerializable(typeof(DoneAsk)), JsonSerializable(typeof(PermissionAsk)), JsonSerializable(typeof(PermissionAnswer)), JsonSerializable(typeof(KnowAsk)), JsonSerializable(typeof(KnowAnswer)), JsonSerializable(typeof(CallHomeAsk)), JsonSerializable(typeof(StaysAnswer))]
     public sealed partial class Json : JsonSerializerContext { }
