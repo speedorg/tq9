@@ -27,8 +27,12 @@ public sealed class Signers(KeyFolder folder, DoorSettings set, ILogger<Signers>
         var wrong = new List<string>(); string path = Path.Combine(folder.Folder, File), seen = Path.Combine(folder.Folder, Seen); 
         if (Learn(seen, wrong))
         {
-            if (!System.IO.File.Exists(path)) wrong.Add(File + " is missing");
-            else if (System.IO.File.ReadAllText(path).Trim() is var text && text != book.Text && book.Take(text) is { } no) wrong.Add($"{File} is not taken: {no}");
+            try
+            {
+                if (!System.IO.File.Exists(path)) wrong.Add(File + " is missing");
+                else if (System.IO.File.ReadAllText(path).Trim() is var text && text != book.Text && book.Take(text) is { } no) wrong.Add($"{File} is not taken: {no}");
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { wrong.Add($"{File} cannot be read: {e.Message}"); }      // what another copy has learned counts all the same
             try { if (book.Text != "") Save(seen); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { if (++unsaved == 3) log.LogWarning("signing keys: {What} cannot be written: {Why}", Seen, e.Message); }
         }
         // a withdrawn key is out at once, also when the disk is full
@@ -42,19 +46,24 @@ public sealed class Signers(KeyFolder folder, DoorSettings set, ILogger<Signers>
         if (book.Text != "") now = new(book.Text, rings);
         var said = string.Join("; ", wrong); if (told != said && said != "") log.LogWarning("signing keys: {What}", said); told = said;
     }
-    /// <summary>What the last start or another copy knew. False = it is there and damaged, and we have nothing better: which keys are dead we do not know, and only a person may say "none".</summary>
+    /// <summary>What the last start or another copy knew. The first line is the sum of the rest. False = it is there and damaged, and we have nothing better: which keys are dead we do not know, and only a person may say "none".</summary>
     bool Learn(string seen, List<string> wrong)
     {
-        if (!System.IO.File.Exists(seen)) return true;
-        KeysMemory? m; try { m = JsonSerializer.Deserialize(System.IO.File.ReadAllText(seen), Json.Default.KeysMemory); } catch (JsonException) { m = null; }
-        if (m is { Text: not null, Withdrawn: not null } && m.Withdrawn.All(k => k != null)) book.Learn(m);
-        if (book.Text != "") return true;
-        wrong.Add($"{Seen} is broken: put it back from a copy, or delete it if no key was ever withdrawn"); return false;
+        try
+        {
+            if (!System.IO.File.Exists(seen)) return true;
+            // a list by a root that was replaced since is no longer taken, but its dead keys stay dead
+            if (System.IO.File.ReadAllText(seen).Split('\n') is [var sum, var rest] && sum == Sum(rest)) { book.Learn(JsonSerializer.Deserialize(rest, Json.Default.KeysMemory)!); return true; }
+            wrong.Add($"{Seen} is broken: put it back from a copy, or delete it if no key was ever withdrawn");
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { wrong.Add($"{Seen} cannot be read: {e.Message}"); }
+        return book.Text != "";
     }
+    static string Sum(string text) => Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(text)));
     /// <summary>All copies may share the folder: one writes at a time, and first reads again what another one has learned meanwhile.</summary>
     void Save(string seen)
     {
-        byte[] Mine() { var m = book.Memory(); Array.Sort(m.Withdrawn, StringComparer.Ordinal); return JsonSerializer.SerializeToUtf8Bytes(m, Json.Default.KeysMemory); }
+        byte[] Mine() { var m = book.Memory(); Array.Sort(m.Withdrawn, StringComparer.Ordinal); var rest = JsonSerializer.Serialize(m, Json.Default.KeysMemory); return System.Text.Encoding.UTF8.GetBytes(Sum(rest) + "\n" + rest); }
         if (System.IO.File.Exists(seen) && System.IO.File.ReadAllBytes(seen).AsSpan().SequenceEqual(Mine())) { unsaved = 0; return; }
         using var alone = new FileStream(seen + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
         Learn(seen, []); using (var f = System.IO.File.Create(seen + ".new")) { f.Write(Mine()); f.Flush(true); }

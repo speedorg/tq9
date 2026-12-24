@@ -275,8 +275,14 @@ public sealed class Keys(Shared s) : Backend(s)
         // an older list, or one that no root has signed, changes nothing; a copy that starts now takes the one that lies there
         var file = Path.Combine(o.Stack.Keys, "keys.jws"); var good = File.ReadAllText(file); File.WriteAllText(file, "eyJ.x.y"); await Task.Delay(6000); Say.Yes(await c.Pass(p, city.Id)); Assert.Equal(good, (await c.Get<KeysAnswer>("/v1/keys")).Ok.Keys); File.WriteAllText(file, before);
         // what we know of dead keys is damaged: signing goes on while we run, but no start believes the old list
-        var seen = Path.Combine(o.Stack.Keys, "keys-seen.json"); var mind = File.ReadAllText(seen); o.Stack.KillAll(); foreach (var bad in new[] { "{}", "{\"text\":\"x\",\"withdrawn\":[]}" }) { File.WriteAllText(seen, bad); await o.Stack.StartAgain(); await Task.Delay(3000); Say.Is(Refusals.TryAgain, await c.Pass(p, city.Id)); o.Stack.KillAll(); }
+        var seen = Path.Combine(o.Stack.Keys, "keys-seen.json"); var mind = File.ReadAllText(seen); o.Stack.KillAll(); foreach (var bad in new[] { "{}", mind.Replace("\"k1\"", "\"k7\"") }) { File.WriteAllText(seen, bad); await o.Stack.StartAgain(); await Task.Delay(3000); Say.Is(Refusals.TryAgain, await c.Pass(p, city.Id)); o.Stack.KillAll(); }
+        // a list by a root that is no longer ours: what it says of dead keys counts, and the list that lies there is taken
+        File.WriteAllText(file, good); var rest = "{\"text\":\"x\",\"withdrawn\":[\"k2\"]}"; File.WriteAllText(seen, Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(rest))) + "\n" + rest);
+        await o.Stack.StartAgain(); await Later.Until(async () => (await c.Get<KeysAnswer>("/v1/keys")).Value?.Keys == good); Say.Is(Refusals.TryAgain, await c.Pass(p, city.Id)); o.Stack.KillAll(); File.WriteAllText(file, before);
         File.WriteAllText(seen, mind);
         await o.Stack.StartAgain(); await Later.Until(async () => (await c.Pass(p, city.Id)).No == null); Assert.Equal("k2", Kid((await c.Pass(p, city.Id)).Ok.Pass)); Assert.Equal(good, (await c.Get<KeysAnswer>("/v1/keys")).Ok.Keys);
+        // the answer that brings the news also takes the key away that signed all before it: the city asks from the start by itself
+        File.WriteAllText(file, good); Say.Yes(await c.Ban(p.Account)); await city.Listen(); Assert.Equal(Refusals.Banned, city.Join(p, fresh)); o.Stack.NewKey(Kinds.Orders, "o2"); o.Stack.WithdrawKey("o1");
+        await Later.Until(async () => { var a = await city.News("0"); return a.Value != null && Kid(a.Ok.Orders) == "o2"; }); for (var i = 0; i < 4; i++) await city.Listen(); Assert.NotEqual("0", city.Gate.After); Assert.Equal(Refusals.Banned, city.Join(p, fresh));
     }
 }

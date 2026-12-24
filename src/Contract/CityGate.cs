@@ -87,7 +87,7 @@ namespace Online.Contract
             if (o.Next < read || o.Life < m.Life) return Refusals.NotNewer;
             if (o.After > read) return Refusals.OrdersMissing;
             // it also puts right a clock that had run ahead; any other answer can only say that it is not earlier than this
-            if (fresh) { said = Said() is { } ran && ran > now ? ran : now; saidAt = pc.GetTimestamp(); }
+            if (fresh || Said() is { } t && now > t) { said = Said() is { } ran && ran > now ? ran : now; saidAt = pc.GetTimestamp(); }
             if (fresh || now > m.Floor) { m = m with { Floor = fresh ? said!.Value : now }; floorAt = pc.GetTimestamp(); }
             foreach (var i in o.Orders.Where(i => i.N > read))
                 switch (i.Kind)
