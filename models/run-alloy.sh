@@ -7,4 +7,5 @@ one() { s=$SECONDS; d=$O/$1; rm -rf "$d"
   case $1 in s_*|i_*) w=none;; *) w=found;; esac
   printf '%-6s rights %-10s example %-6s %3s s\n' $([ $got = $w ] && echo OK || echo WRONG) $1 $got $((SECONDS-s)); }
 export -f one; export E O LIMIT
-printf '%s\n' ${@:-$(grep -oE '^(s|i|f)_[a-z]+|^seen' rights.als)} | xargs -P 3 -I{} bash -c 'one {}' | tee $O/last.txt; ! grep -q WRONG $O/last.txt
+want=${@:-$(grep -oE '^(s|i|f)_[a-z]+|^seen' rights.als)}; n=$(echo $want | wc -w)
+printf '%s\n' $want | xargs -P 3 -I{} bash -c 'one {}' | tee $O/last.txt; ok=$(grep -c '^OK' $O/last.txt); echo "$ok of $n checks OK"; [ $n -gt 0 ] && [ $ok = $n ]
