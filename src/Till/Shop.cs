@@ -56,7 +56,11 @@ public sealed class PretendShop(TillSettings set, byte[] key) : IShop, IDisposab
     }
     public async Task<ShopOrder[]> Report(DateTimeOffset since, int most) => [.. (await Send<JsonElement[]>(HttpMethod.Get, $"/shop/report?since={Uri.EscapeDataString(since.UtcDateTime.ToString("O"))}&most={most}")).Select(One)];
     /// <summary>Line by line: one that is not whole goes to staff and hides none after it.</summary>
-    static ShopOrder One(JsonElement e) { try { return e.Deserialize<ShopOrder>(All)!; } catch (JsonException) { return new("?", e.GetRawText() is var s && s.Length > 200 ? s[..200] : s, 0, 0, default); } }
+    static ShopOrder One(JsonElement e)
+    {
+        try { if (e.Deserialize<ShopOrder>(All) is { } o) return o; } catch (JsonException) { }
+        return new("?", e.GetRawText() is var s && s.Length > 200 ? s[..200] : s, 0, 0, default);
+    }
     public void Dispose() => http.Dispose();
 }
 

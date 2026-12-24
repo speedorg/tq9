@@ -29,7 +29,7 @@ app.MapGet("/shop/order", (HttpContext h, string order) => Day(h, "order", () =>
 app.MapGet("/shop/report", (HttpContext h, string since, int most) => Day(h, "report", () =>
 {
     var from = DateTimeOffset.Parse(since, CultureInfo.InvariantCulture); var hidden = DateTimeOffset.UtcNow.AddMilliseconds(-mood.ReportLate);
-    lock (gate) return all.Values.Where(s => s.State != "begun" && s.At >= from && (mood.ReportLate == 0 || s.At <= hidden)).OrderBy(s => s.At).Take(most).Select(s => s.Pack == "torn" ? (object)new { s.Order, s.State, s.At } : s).ToArray();
+    lock (gate) return all.Values.Where(s => s.State != "begun" && s.At >= from && (mood.ReportLate == 0 || s.At <= hidden)).OrderBy(s => s.At).Take(most).Select(s => s.Pack switch { "torn" => (object?)new { s.Order, s.State, s.At }, "nothing" => null, _ => s }).ToArray();
 }));
 
 // ---- what buyers, banks and tests do

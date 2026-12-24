@@ -130,6 +130,12 @@ public sealed class TillBack(TillShared s) : IClassFixture<TillShared>
         Assert.Equal("part-refund", (await T.State()).Held.Single(h => h.Order == o).Why); Assert.Equal(100, (await T.State()).Held.Single(h => h.Order == o).BackCents); var once = new ReleaseAsk(Guid.NewGuid().ToString(), o, 100, "tester"); await T.Bank(o, 101); Say.Is(Refusals.AmountChanged, await T.Send<Yes>("/staff/till/release", once)); once = once with { Back = 101 }; Say.Yes(await T.Send<Yes>("/staff/till/release", once)); await Task.Delay(5000, TestContext.Current.CancellationToken);
         Assert.Equal(500, (await T.Purse(kim)).Coins); await T.Bank(o, 200); await TillShared.Until(async () => (await T.Purse(kim)).Frozen == 500, "a further part freezes again"); Say.Yes(await T.Send<Yes>("/staff/till/release", once)); Assert.Equal(500, (await T.Purse(kim)).Frozen); await TillShared.Sound(T);
     }
+    /// <summary>TILL-10: a word of the shop that does not fit our order frees nothing.</summary>
+    [Fact] public async Task WordThatDoesNotFitFreesNothing()
+    {
+        var kim = Guid.NewGuid(); var o = await T.Bought(kim); await T.Bank(o, 100); await TillShared.Until(async () => (await T.Purse(kim)).Frozen == 500, "the lot is frozen"); var was = (await T.Sales()).Single(x => x.Order == o);
+        await T.Lie(was with { Cents = 999, BackCents = 200 }); Say.Is(Refusals.Frozen, await T.Send<Yes>("/staff/till/release", new ReleaseAsk(Guid.NewGuid().ToString(), o, 100, "tester"))); Assert.Equal(500, (await T.Purse(kim)).Frozen); await T.Lie(was); await TillShared.Sound(T);
+    }
     [Fact] public async Task TwentyAskAtOnce()
     {
         var kim = Guid.NewGuid(); var o = await T.Bought(kim); Say.Yes(await T.Spend(kim)); await Task.WhenAll(Enumerable.Range(0, 20).Select(_ => T.GiveBack(kim, o)));
@@ -210,7 +216,7 @@ public sealed class TillTrouble
     /// <summary>TILL-4: a line of the report that cannot be booked, or one that is dated next year, hides none after it.</summary>
     [Fact] public async Task BrokenLineHidesNothing()
     {
-        await using var o = await OwnTill.Make(); var t = o.T; var kim = Guid.NewGuid(); var id = await t.Bought(kim); await t.Lie(new("a\0b", "", "small", "charged", 499, 0, 0, true, default)); await t.Lie(new("4712", "", "torn", "charged", 499, 0, 0, true, default)); await t.Lie(new("4711", "", "small", "charged", 499, 0, 0, true, DateTimeOffset.UtcNow.AddYears(1)));
+        await using var o = await OwnTill.Make(); var t = o.T; var kim = Guid.NewGuid(); var id = await t.Bought(kim); await t.Lie(new("a\0b", "", "small", "charged", 499, 0, 0, true, default)); await t.Lie(new("4712", "", "torn", "charged", 499, 0, 0, true, default)); await t.Lie(new("4713", "", "nothing", "charged", 499, 0, 0, true, default)); await t.Lie(new("4711", "", "small", "charged", 499, 0, 0, true, DateTimeOffset.UtcNow.AddYears(1)));
         await TillShared.Until(async () => (await t.State()).Strange.Any(x => x.Order == "4711"), "the line from next year is read"); await Task.Delay(3000, Stop); await t.Bank(id);
         await TillShared.Until(async () => (await t.Purse(kim)).Orders.Single().State == "back", "the line after it is heard");
     }

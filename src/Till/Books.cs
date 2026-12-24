@@ -70,19 +70,20 @@ public sealed class Books(TillSettings set)
     }
 
     /// <summary>TILL-3 to 5, 9: what the shop says now becomes true here, once. Every road ends here: its answer, our question, its report.</summary>
-    public async Task Hear(Tx t, ShopOrder said)
+    /// <returns>True when it is a word about money that fits our order. Nothing may be freed after any other word.</returns>
+    public async Task<bool> Hear(Tx t, ShopOrder said)
     {
-        if (!long.TryParse(said.Order, out var id) || await Held(t, id) is not { } o) { await Strange(t, said.Order, $"{said.State} {said.Cents}: an order we do not know"); return; }
-        if (said.State is not ("none" or "begun" or "failed") && said.Cents != o.Cents) { await Strange(t, said.Order, $"{said.State} {said.Cents} cents instead of {o.Cents}"); await t.Do("update till.orders set state = 'failed' where id = @id and state = 'asked'", new { id }); await Quiet(t, id); return; }      // not his coins, and no order that blocks his limit for ever
+        if (!long.TryParse(said.Order, out var id) || await Held(t, id) is not { } o) { await Strange(t, said.Order, $"{said.State} {said.Cents}: an order we do not know"); return false; }
+        if (said.State is not ("none" or "begun" or "failed") && said.Cents != o.Cents) { await Strange(t, said.Order, $"{said.State} {said.Cents} cents instead of {o.Cents}"); await t.Do("update till.orders set state = 'failed' where id = @id and state = 'asked'", new { id }); await Quiet(t, id); return false; }      // not his coins, and no order that blocks his limit for ever
         switch (said.State)
         {
             case "none" when o.State == "asked" && o.Made < t.Now.AddHours(-1):
             case "begun" when o.State == "asked" && o.Made < t.Now.AddDays(-1):
             case "failed" when o.State == "asked":
-                await t.Do("update till.orders set state = 'failed', ask_at = null where id = @id", new { id }); return;      // charged later all the same? then it still counts
-            case "none" or "begun" or "failed": return;
+                await t.Do("update till.orders set state = 'failed', ask_at = null where id = @id", new { id }); return false;      // charged later all the same? then it still counts
+            case "none" or "begun" or "failed": return false;
             case "charged": await Paid(t, o); break;
-            case "part" when said.BackCents < 1: await Strange(t, said.Order, "a part went back, but not how much"); return;
+            case "part" when said.BackCents < 1: await Strange(t, said.Order, "a part went back, but not how much"); return false;
             case "part":
                 await Paid(t, o);
                 if (said.BackCents > o.PartCents && await LotOf(t, id) is { Gone: false } l)
@@ -92,10 +93,10 @@ public sealed class Books(TillSettings set)
                     var h = new HoldEntry(said.Order, stays ? l.Hold! : "staff", stays ? l.HoldWhy : "part-refund", said.BackCents, null); await t.Journal("hold", h); await SetHold(t, h);
                 }
                 break;
-            case "back": await Back(t, o); return;
-            default: await Strange(t, said.Order, "a word we do not know: " + said.State); return;
+            case "back": await Back(t, o); return true;
+            default: await Strange(t, said.Order, "a word we do not know: " + said.State); return false;
         }
-        await Quiet(t, id);
+        await Quiet(t, id); return true;
     }
     /// <summary>Nothing more to ask the shop, unless a wish still waits.</summary>
     static Task Quiet(Tx t, long id) => t.Do("update till.orders set ask_at = null where id = @id and not exists (select from till.lot l where l.id = orders.id and l.hold = 'wish')", new { id });
@@ -228,7 +229,7 @@ public sealed class Books(TillSettings set)
         if (await Held(t, id) is not { } o || await LotOf(t, id) is not { } l) throw new Refuse(Refusals.NoSuchOrder, 404);
         if (await t.Did(request, "free", "order", id.ToString())) return;          // sent late once more: it frees no later hold
         if (l.Hold == "wish" || l.HoldWhy == "many-backs") throw new Refuse(Refusals.Frozen, 409);       // the shop was asked already: its answer decides
-        if (o.PartCents != back) throw new Refuse(Refusals.AmountChanged, 409);
+        if (o.PartCents != back || o.State == "back" || l.Gone) throw new Refuse(Refusals.AmountChanged, 409);
         var e = new FreeEntry(id.ToString(), false, by); await t.Journal("free", e, request); await SetFree(t, e);
     }
     /// <summary>Staff shut the sales, or open them (then the next check decides). In the journal: a restore must not open what a person shut.</summary>
