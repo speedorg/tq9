@@ -21,6 +21,8 @@ public class Settings
     public int BeatSeconds { get; set; } = 60;
     /// <summary>The schema in which this program keeps its gate and its journal.</summary>
     public virtual string Books => "shell";
+    /// <summary>The number under which its copies queue for the journal; never changed, else an old and a new copy would write at once.</summary>
+    public virtual long GateLock => 7_101;
 }
 
 /// <summary>Reads keys from a folder and refuses to go on with a missing, short or example one (SHELL-10).</summary>

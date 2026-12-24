@@ -72,8 +72,6 @@ public sealed class JournalFile(string folder)
 /// <summary>Is the backend open, and do database and journal fit? (SHELL-4, 5, 13). Runs in every copy, each second.</summary>
 public sealed class Gate(Work work, JournalFile file, Settings s, ILogger<Gate> log) : BackgroundService
 {
-    /// <summary>One writer of the file at a time, over all copies of this program.</summary>
-    public string Lock => $"hashtext('{s.Books}.gate')";
     sealed record Row(long Life, bool Open, long Beat, long Written, string? Why, string Home);
     /// <summary>Which database this is: one that was put back has another number, or its PostgreSQL was started anew.</summary>
     const string Here = "(select oid::text from pg_database where datname = current_database()) || ' ' || extract(epoch from pg_postmaster_start_time())::text";
@@ -108,8 +106,8 @@ public sealed class Gate(Work work, JournalFile file, Settings s, ILogger<Gate> 
     {
         await using var c = await work.Db.OpenConnectionAsync();
         // held over the commit, until the beat is in the file too; if we die, the database lets go of it
-        await c.ExecuteAsync($"select pg_advisory_lock({Lock})");
-        try { await Look(c); } finally { if (c.State == System.Data.ConnectionState.Open) await c.ExecuteAsync($"select pg_advisory_unlock({Lock})"); }
+        await c.ExecuteAsync($"select pg_advisory_lock({s.GateLock})");
+        try { await Look(c); } finally { if (c.State == System.Data.ConnectionState.Open) await c.ExecuteAsync($"select pg_advisory_unlock({s.GateLock})"); }
     }
     async Task Look(NpgsqlConnection c)
     {

@@ -11,6 +11,7 @@ namespace Online.Front;
 /// <summary>What the acts in the journal of this program do when they are played again (SHELL-5).</summary>
 public sealed class Restore(Accounts accounts, Places places, Passes passes, Cases cases, Forgetting forgetting) : IReplay
 {
+    public string Acts => "bans and deletions";
     public async Task NewLife(Tx t, long life) { await places.NewLife(t, life); await passes.Find(t); }
     public async Task<string> Done(Tx t) { await accounts.EndEverybody(t); return "everybody logs in again"; }
     public async Task Again(Tx t, Entry a)
