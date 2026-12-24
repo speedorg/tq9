@@ -24,6 +24,7 @@ create table till.orders (
     coins bigint not null check (coins between 1 and 1000000), cents bigint not null check (cents between 1 and 50000),
     state text not null check (state in ('asked', 'paid', 'back', 'failed')), made timestamptz not null, ask_at timestamptz, asks int not null default 0,
     part_cents bigint not null default 0, -- paid back in part, and a person has seen it or will
+    doubt text, judged text,              -- a word of the shop about money that went back which cannot be true: nobody has judged it yet; and the last one a person has judged
     back_at timestamptz, back_how text, unique (account, request)
 );
 create index orders_due on till.orders (ask_at) where ask_at is not null;

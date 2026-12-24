@@ -135,10 +135,18 @@ public sealed class TillBack(TillShared s) : IClassFixture<TillShared>
     {
         var kim = Guid.NewGuid(); var o = await T.Bought(kim); await T.Bank(o, 100); await TillShared.Until(async () => (await T.Purse(kim)).Frozen == 500, "the lot is frozen"); var was = (await T.Sales()).Single(x => x.Order == o);
         await T.Lie(was with { Cents = 999, BackCents = 200 }); Say.Is(Refusals.Frozen, await T.Send<Yes>("/staff/till/release", new ReleaseAsk(Guid.NewGuid().ToString(), o, 100, "tester"))); Assert.Equal(500, (await T.Purse(kim)).Frozen);
-        // the same with coins that were free: they are frozen, and the wrong sum is not kept: a real part later is still noticed
-        var lee = Guid.NewGuid(); var p = await T.Bought(lee); var good = (await T.Sales()).Single(x => x.Order == p); await T.Lie(good with { State = "back", BackCents = 0 }); await TillShared.Until(async () => (await T.Purse(lee)).Frozen == 500, "money may be back: frozen"); await T.Lie(good with { State = "part", BackCents = 900 });
-        await T.Lie(good); Say.Yes(await T.Send<Yes>("/staff/till/release", new ReleaseAsk(Guid.NewGuid().ToString(), p, 0, "tester"))); Assert.Equal(500, (await T.Purse(lee)).Coins); await T.Bank(p, 200); await TillShared.Until(async () => (await T.Purse(lee)).Frozen == 500, "the real part is noticed");
         await T.Lie(was with { State = "back", BackCents = 0 }); await TillShared.Until(async () => (await T.State()).Strange.Count(x => x.Order == o) > 1, "a person reads it"); Assert.Equal(500, (await T.Purse(kim)).Frozen); await T.Lie(was); await TillShared.Sound(T);
+    }
+    /// <summary>TILL-4: a word about money that went back, and that cannot be true, stays a doubt of this order until a person has judged it: through a wish and a no, before the first credit, and through a restore.</summary>
+    [Fact] public async Task DoubtStaysUntilJudged()
+    {
+        await using var o = await OwnTill.Make(new() { ["ShopSeconds"] = "0.5" }); var t = o.T; var kim = Guid.NewGuid(); var id = await t.Bought(kim); var good = (await t.Sales()).Single(); Task<Said<Yes>> Free(string which) => t.Send<Yes>("/staff/till/release", new ReleaseAsk(Guid.NewGuid().ToString(), which, 0, "tester"));
+        var odd = good with { State = "part", BackCents = 900 }; await t.Lie(odd); await TillShared.Until(async () => (await t.Purse(kim)).Frozen == 500, "money may be back: frozen"); Assert.Equal((0, "odd-word"), ((await t.State()).Held.Single().BackCents, (await t.State()).Held.Single().Why)); Say.Is(Refusals.Frozen, await Free(id));
+        await t.Lie(good); await t.Mood(new { denies = true }); Say.Yes(await t.Send<Yes>("/staff/till/give-back", new StaffOrderAsk(Guid.NewGuid().ToString(), id, "tester"))); await TillShared.Until(async () => (await t.State()).Held.Single() is { Hold: "staff", Why: "odd-word" }, "the no frees nothing"); await t.Mood(new { });
+        Say.Yes(await Free(id)); await t.Lie(odd); await Task.Delay(3000, TestContext.Current.CancellationToken); Assert.Equal(500, (await t.Purse(kim)).Coins);       // this very word was judged
+        await t.Lie(good with { State = "failed", BackCents = 499 }); await TillShared.Until(async () => (await t.Purse(kim)).Frozen == 500, "another word"); await t.Lie(good); Say.Yes(await Free(id)); await t.Bank(id, 200); await TillShared.Until(async () => (await t.Purse(kim)).Frozen == 500, "a real part is noticed");
+        var lee = Guid.NewGuid(); var p = (await t.Buy(lee)).Ok.Order; await t.Agree(p); var was = (await t.Sales()).Single(x => x.Order == p); await t.Lie(was with { State = "back", BackCents = 7 }); Assert.Equal("failed", (await t.Finish(lee, p)).Ok.State);
+        await t.Lie(was with { State = "charged", BackCents = 0 }); await TillShared.Until(async () => (await t.Finish(lee, p)).Value?.State == "paid", "paid all the same"); Assert.Equal((0, 500), ((await t.Purse(lee)).Coins, (await t.Purse(lee)).Frozen)); await TillShared.Sound(t);
     }
     [Fact] public async Task TwentyAskAtOnce()
     {

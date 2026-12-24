@@ -90,7 +90,7 @@ static class Requests
         app.Staff<GiftAsk, OrderAnswer>("/staff/till/gift", async (h, t, a) => new(await h.Of<Books>().Gift(t, Id(a.Account), Id(a.Request), a.Coins, Short(a.By), Short(a.Reason, 200), h.Of<Gate>().Life), "given"));
         app.Staff<StaffOrderAsk, Yes>("/staff/till/give-back", async (h, t, a) => { await h.Of<Books>().Wish(t, Order(a.Order), null, Short(a.By), Id(a.Request)); return new(); });
         // what he saw may be old: the shop is asked first, then the sums are compared
-        app.Staff<ReleaseAsk, Yes>("/staff/till/release", first: async (h, a) => { try { await h.Of<Counter>().BeforeRelease(Order(a.Order), Id(a.Request)); } catch (ShopAway) { throw Away; } }, act: async (h, t, a) => { await h.Of<Books>().Release(t, Order(a.Order), a.Back, Short(a.By), Id(a.Request)); return new(); });
+        app.Staff<ReleaseAsk, Yes>("/staff/till/release", first: async (h, a) => { try { h.Items["doubt"] = await h.Of<Counter>().BeforeRelease(Order(a.Order), Id(a.Request)); } catch (ShopAway) { throw Away; } }, act: async (h, t, a) => { await h.Of<Books>().Release(t, Order(a.Order), a.Back, (string?)h.Items["doubt"], Short(a.By), Id(a.Request)); return new(); });
         app.Staff<LetAsk, Yes>("/staff/till/let", async (h, t, a) => { await Books.Let(t, Short(a.By), Id(a.Request)); return new(); });
         app.Staff<SalesAsk, Yes>("/staff/till/sales", async (h, t, a) => { await Books.Sales(t, a.Open, Short(a.By), Id(a.Request)); return new(); });
         app.Staff<Yes, TillAnswer>("/staff/till", (h, t, _) => Books.State(t));
@@ -105,10 +105,12 @@ public sealed class Counter(Work work, Gate gate, IShop shop, Books books, TillS
     public async Task<bool> Look(long id) => await Hear(await shop.Ask(id));
     public Task<bool> Hear(ShopOrder said) => In(t => books.Hear(t, said));
     /// <summary>TILL-10: nothing is freed unless the shop's word fits. An order we do not know is no question for the shop, and a release that is done needs none.</summary>
-    public async Task BeforeRelease(long id, Guid request)
+    /// <returns>The odd word he judges, if there is one.</returns>
+    public async Task<string?> BeforeRelease(long id, Guid request)
     {
         if (!await In(t => t.One<bool>("select exists (select from till.lot where id = @id and bought)", new { id }))) throw new Refuse(Refusals.NoSuchOrder, 404);
-        if (!await In(t => t.Did(request, "free", "order", id.ToString())) && !await Look(id)) throw new Refuse(Refusals.Frozen, 409);
+        var doubt = await In(t => Books.Doubt(t, id));
+        return await In(t => t.Did(request, "free", "order", id.ToString())) || await Look(id) ? doubt : throw new Refuse(Refusals.Frozen, 409);
     }
 
     /// <summary>TILL-7: carries out a wish. The call goes out only when the wish is in the journal; silence means the same call again, later.</summary>
