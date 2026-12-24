@@ -28,9 +28,10 @@ public sealed class KeyFolder
 
     public KeyFolder(string folder)
     {
-        Folder = folder; if (Directory.GetFiles(folder, "root*.pem").Length > 0) throw new InvalidOperationException("a root key lies in the folder of the keys: it must not be on this machine");
+        Folder = folder;
         var all = KeyFile.Read(folder, Names); (Seal, Hash, Challenge, Staff, Store) = (all[0], all[1], all[2], all[3], all[4]);
         Token = Pem("token.pem") ?? throw new InvalidOperationException("key token.pem is missing");
+        if (Directory.GetFiles(folder, "root*.pem").Length > 0) throw new InvalidOperationException("a root key lies in the folder of the keys: it must not be on this machine");
     }
     public ECDsa? Pem(string name) => KeyFile.Pem(Folder, name);
 }

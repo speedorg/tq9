@@ -140,7 +140,7 @@ public sealed class City(Client c, string id, string key, string secret, GateMem
     /// <summary>The program of the city ends and starts again from what it kept.</summary>
     public void Restart(TimeProvider? with = null) => Gate = new CityGate(JsonSerializer.Deserialize(JsonSerializer.Serialize(Gate.Memory(), Json.Default.GateMemory), Json.Default.GateMemory)!, with ?? clock ?? TimeProvider.System, Open, c.Stack.Roots);
     public Task<Said<AliveAnswer>> Alive(int port = 7777, int players = 1, string? relay = null) => c.Post<AliveAnswer>("/v1/alive", new AliveAsk(port, players, 64, "0.1", relay), Auth);
-    public Task<Said<NewsAnswer>> News(string? after = null) => c.Get<NewsAnswer>("/v1/news?after=" + (after ?? Gate.After), Auth);
+    public Task<Said<NewsAnswer>> News(string? after = null) => c.Get<NewsAnswer>("/v1/news?" + (after == null ? Gate.Question() : "after=" + after), Auth);
     public async Task<OrdersBody> Listen() { var n = (await News()).Ok; if (Gate.Take(n) is { } no) throw new InvalidOperationException("the city does not take the news: " + no); return c.Stack.Read(n); }
     /// <summary>The news in clear, checked as the city does.</summary>
     public async Task<OrdersBody> Read(string? after = null) => c.Stack.Read((await News(after)).Ok);

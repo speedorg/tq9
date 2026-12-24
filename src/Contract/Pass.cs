@@ -36,7 +36,7 @@ namespace Online.Contract
         public static PassBody? Read(string pass, Func<string, ECDsa?> keyOf, out string refusal)
         {
             refusal = Refusals.PassBad;
-            var p = pass.Length > MaxLength ? Array.Empty<string>() : pass.Split('.');
+            var p = pass == null || pass.Length > MaxLength ? Array.Empty<string>() : pass.Split('.');
             if (p.Length != 3) return null;
             byte[]? h = Bytes(p[0]), b = Bytes(p[1]), s = Bytes(p[2]);
             if (h == null || b == null || s == null || s.Length != 64) return null;

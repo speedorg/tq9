@@ -24,14 +24,15 @@ public sealed class Signers(KeyFolder folder, DoorSettings set, ILogger<Signers>
     /// <summary>Every few seconds, one caller: a new list, and for each kind the first key of it that is not withdrawn and whose other half lies here.</summary>
     public void Load()
     {
-        var wrong = new List<string>(); string path = Path.Combine(folder.Folder, File), seen = Path.Combine(folder.Folder, Seen); var had = System.IO.File.Exists(seen) ? System.IO.File.ReadAllText(seen) : "";
-        if (had != "") try { book.Learn(JsonSerializer.Deserialize(had, Json.Default.KeysMemory)!); } catch (JsonException) { wrong.Add(Seen + " is broken"); }
-        if (!System.IO.File.Exists(path)) wrong.Add(File + " is missing");
-        else if (System.IO.File.ReadAllText(path).Trim() is var text && text != book.Text && book.Take(text) is { } no) wrong.Add($"{File} is not taken: {no}");
-        var m = book.Memory(); Array.Sort(m.Withdrawn, StringComparer.Ordinal); var next = JsonSerializer.Serialize(m, Json.Default.KeysMemory);
-        // first on the disk, then in use
-        if (next != had && book.Text != "") { var mine = $"{seen}.{Environment.ProcessId}"; System.IO.File.WriteAllText(mine, next); System.IO.File.Move(mine, seen, true); }
-
+        var wrong = new List<string>(); string path = Path.Combine(folder.Folder, File), seen = Path.Combine(folder.Folder, Seen); 
+        try
+        {
+            // one copy at a time: both may share the folder, and what one of them has learned must not be written over
+            using var alone = new FileStream(seen + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+            Learn(path, seen, wrong);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { wrong.Add($"{Seen}: {e.Message}"); }
+        // a withdrawn key is out at once, also when the disk is full
         var rings = new Dictionary<string, Ring>();
         foreach (var kind in Needed)
         {
@@ -41,6 +42,23 @@ public sealed class Signers(KeyFolder folder, DoorSettings set, ILogger<Signers>
         }
         if (book.Text != "") now = new(book.Text, rings);
         var said = string.Join("; ", wrong); if (told != said && said != "") log.LogWarning("signing keys: {What}", said); told = said;
+    }
+    void Learn(string path, string seen, List<string> wrong)
+    {
+        var had = System.IO.File.Exists(seen) ? System.IO.File.ReadAllText(seen) : null;
+        if (had != null)
+        {
+            KeysMemory? m; try { m = JsonSerializer.Deserialize(had, Json.Default.KeysMemory); } catch (JsonException) { m = null; }
+            if (m is { Text: not null, Withdrawn: not null } && m.Withdrawn.All(k => k != null)) book.Learn(m);
+            // it was whole when it was written, so somebody or the disk has damaged it: which keys are dead we no longer know, and only a person may say "none"
+            else if (book.Text == "") { wrong.Add($"{Seen} is broken: put it back from a copy, or delete it if no key was ever withdrawn"); return; }
+        }
+        if (!System.IO.File.Exists(path)) wrong.Add(File + " is missing");
+        else if (System.IO.File.ReadAllText(path).Trim() is var text && text != book.Text && book.Take(text) is { } no) wrong.Add($"{File} is not taken: {no}");
+        var all = book.Memory(); Array.Sort(all.Withdrawn, StringComparer.Ordinal); var next = JsonSerializer.SerializeToUtf8Bytes(all, Json.Default.KeysMemory);
+        if (book.Text == "" || had != null && next.AsSpan().SequenceEqual(System.Text.Encoding.UTF8.GetBytes(had))) return;
+        using (var f = System.IO.File.Create(seen + ".new")) { f.Write(next); f.Flush(true); }
+        System.IO.File.Move(seen + ".new", seen, true);
     }
     Ring? Find(KeyRow k, List<string> wrong)
     {

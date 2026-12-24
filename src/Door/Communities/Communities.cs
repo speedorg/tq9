@@ -112,9 +112,9 @@ public sealed class Places(TimeProvider clock, DoorSettings set, Signers signers
         await t.Do("insert into communities.news (community, n, kind, person, until, entry, at) values (@community, @n, @kind, @person, @until, @Entry, @Now)", new { community, n, kind, person, until, t.Entry, t.Now });
     }
     /// <summary>COMM-10: never past a piece whose journal line is not written.</summary>
-    public async Task<OrdersBody> News(Tx t, Guid community, string? after, string world, long life)
+    public async Task<OrdersBody> News(Tx t, Guid community, string? after, string? ask, string world, long life)
     {
-        if (!long.TryParse(after ?? "0", out var from) || from < 0) throw new Refuse(Refusals.BadRequest);
+        if (!long.TryParse(after ?? "0", out var from) || from < 0 || ask is { Length: > 43 } || ask != null && !ask.All(x => char.IsAsciiLetterOrDigit(x) || x is '-' or '_')) throw new Refuse(Refusals.BadRequest);
         var rows = await t.Many<(long N, string Kind, Guid Person, DateTimeOffset? Until, DateTimeOffset At)>("""
             select n, kind, person, until, at from communities.news where community = @community and n > @from
               and n < coalesce((select min(w.n) from communities.news w join shell.journal j on j.id = w.entry where w.community = @community and not j.written), 9223372036854775807)
@@ -122,7 +122,7 @@ public sealed class Places(TimeProvider clock, DoorSettings set, Signers signers
             """, new { community, from });
         var next = rows.Count == 0 ? from : rows[^1].N;
         // an end within a second counts to the end of that second: no ban ends early
-        return new(world, community.ToString(), Math.Max(next, 1), t.Now.ToUnixTimeSeconds(), life, from, next, t.Now.ToUnixTimeMilliseconds(), [.. rows.Select(r => new Order(r.N, r.Kind, r.Person.ToString(), r.At.ToUnixTimeSeconds(), r.Until is { } u ? (u.UtcTicks + TimeSpan.TicksPerSecond - 1) / TimeSpan.TicksPerSecond - DateTimeOffset.UnixEpoch.Ticks / TimeSpan.TicksPerSecond : null))]);
+        return new(world, community.ToString(), Math.Max(next, 1), t.Now.ToUnixTimeSeconds(), life, from, next, t.Now.ToUnixTimeMilliseconds(), [.. rows.Select(r => new Order(r.N, r.Kind, r.Person.ToString(), r.At.ToUnixTimeSeconds(), r.Until is { } u ? (u.UtcTicks + TimeSpan.TicksPerSecond - 1) / TimeSpan.TicksPerSecond - DateTimeOffset.UnixEpoch.Ticks / TimeSpan.TicksPerSecond : null))], ask);
     }
     public Task NewLife(Tx t, long life) => t.Do("update communities.community set news = @first", new { first = life << 32 });
 
@@ -136,7 +136,7 @@ public sealed class Places(TimeProvider clock, DoorSettings set, Signers signers
             left join door.account o on o."Id" = c.owner where a.at > @from and not c.closed and coalesce(o."ShutUntil" <= @Now, true)
               and not exists (select from door.buyer b join door.shut_by s on s.hash = b.hash where b.account = c.owner and s.until > @Now) order by a.players desc, c.id limit 1000
             """, new { from = clock.GetUtcNow() - Silent, t.Now });
-        list = null;                                                     // without a key that counts there is no list, also not the last one
-        var (keys, text) = signers.Both(Kinds.Cities, JsonSerializer.SerializeToUtf8Bytes(new CitiesBody(set.World, t.Now.ToUnixTimeMilliseconds(), t.Now.ToUnixTimeSeconds(), [.. rows.Select(r => new CityRow(r.Id, r.Name, r.Key, r.Addresses.Split(' '), r.Players, r.Places, r.Version))]), Json.Default.CitiesBody)); list = new(keys, text);
+        var (keys, text) = ("", ""); try { (keys, text) = signers.Both(Kinds.Cities, JsonSerializer.SerializeToUtf8Bytes(new CitiesBody(set.World, t.Now.ToUnixTimeMilliseconds(), t.Now.ToUnixTimeSeconds(), [.. rows.Select(r => new CityRow(r.Id, r.Name, r.Key, r.Addresses.Split(' '), r.Players, r.Places, r.Version))]), Json.Default.CitiesBody)); } catch (Refuse) { list = null; throw; }      // without a key that counts there is no list, also not the last one
+        list = new(keys, text);
     }
 }

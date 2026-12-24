@@ -22,9 +22,10 @@ namespace Online.Contract
     public sealed record Order([property: JsonRequired] long N, [property: JsonRequired] string Kind, [property: JsonRequired] string Who, long On, long? Until = null);
     /// <param name="After">What was asked: these are all orders after that number, up to Next. Numbers have holes after a restore of ours, so not the numbers but this says that nothing is missing.</param>
     /// <param name="Now">Our time in milliseconds.</param>
+    /// <param name="Ask">The random word of the question. Only so the city knows that this is no answer of yesterday.</param>
     public sealed record OrdersBody(
         [property: JsonPropertyName("iss")] string World, [property: JsonPropertyName("aud")] string Community, [property: JsonPropertyName("num")] long Number, [property: JsonPropertyName("iat")] long At,
-        [property: JsonRequired] long Life, [property: JsonRequired] long After, [property: JsonRequired] long Next, [property: JsonRequired] long Now, [property: JsonRequired] Order[] Orders);
+        [property: JsonRequired] long Life, [property: JsonRequired] long After, [property: JsonRequired] long Next, [property: JsonRequired] long Now, [property: JsonRequired] Order[] Orders, string? Ask = null);
 
     /// <param name="Key">The open key of the city: who answers under another one is not this city.</param>
     /// <param name="Addresses">Each with its kind in front, as ip:203.0.113.7:7777. A kind a program does not know it leaves alone.</param>
