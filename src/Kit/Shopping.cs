@@ -30,7 +30,7 @@ public sealed class Shopping(Stack s)
         var staff = path.StartsWith("/staff/");
         using var q = new HttpRequestMessage(HttpMethod.Post, (staff ? s.StaffAddress(copy) : s.Address(copy)) + path) { Content = new StringContent(body == null ? "{}" : JsonSerializer.Serialize(body, body.GetType(), Json.Default), Encoding.UTF8, "application/json") };
         q.Headers.TryAddWithoutValidation("Authorization", auth ?? (staff ? "Staff " + s.TillKey("staff") : "Door " + s.TillKey("door")));
-        if (who is { } w) { q.Headers.Add(Heads.Account, w.ToString()); q.Headers.Add(Heads.Buyer, "buyer-" + w.ToString("N")[..8]); }
+        if (who is { } w) { q.Headers.Add(Heads.Account, w.ToString()); q.Headers.Add(Heads.Buyer, Uri.EscapeDataString("buyer%41-" + w.ToString("N")[..8])); }
         using var r = await Http.SendAsync(q); var text = await r.Content.ReadAsStringAsync(); var trace = r.Headers.TryGetValues(Heads.Trace, out var t) ? t.First() : "";
         if (r.IsSuccessStatusCode) return new((int)r.StatusCode, (T?)JsonSerializer.Deserialize(text, typeof(T), Json.Default), null, trace);
         No? no = null; try { no = JsonSerializer.Deserialize(text, Json.Default.No); } catch (JsonException) { }
