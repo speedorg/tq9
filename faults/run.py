@@ -38,7 +38,7 @@ FAULTS = [  # line of SPEC, name, tests that must fail, [(file, old, new)]
  ('SHELL-14', 'wrongOrder', ['Restore.WholeStory'], [('src/Shell/Opening.cs', '.OrderBy(a => a.No))', '.OrderByDescending(a => a.No))')]),
  ('DOOR-1', 'twoSteps', ['Door.TwoHundred'], [('db/001-login-tables.sql', 'PRIMARY KEY ("LoginProvider", "ProviderKey")', 'PRIMARY KEY ("LoginProvider", "ProviderKey", "UserId")'), (D+'Door/Sessions.cs', 'await accounts.Login(t, hash); ', ''), (D+'Door/Sessions.cs', 'await accounts.Now(t, hash, id);', '')]),
  ('BAN-1', 'accountAfterLogin', ['Bans.BansOnOld'], [(D+'Door/Accounts.cs', 'is { } now) await Take(t, now);', 'is { } now) _ = now;'), ('src/Shell/Work.cs', 'when (turn < 4 &&', 'when (turn < 1 &&')]),
- ('SHELL-4', 'forgetsWhichDatabase', ['RestoreOld.OldCopyUnder'], [('src/Shell/Journal.cs', 'written >= @written and " + Here + " = @home)",', 'written >= @written and @home <> \'\')",')]),
+ ('SHELL-4', 'forgetsWhichDatabase', ['RestoreOld.OldCopyBetween'], [('src/Shell/Journal.cs', 'written >= @written and " + Here + " = @home)",', 'written >= @written and @home <> \'\')",')]),
  ('SHELL-6', 'startsOverDamage', ['Journal.Torn'], [('src/Shell/Journal.cs', '!compared && file.Damaged(damage).New > 0 ?', '!compared && file.Damaged(damage).New < 0 ?')]),
  ('SHELL-6', 'seesLinesTwice', ['Large.Reading'], [('src/Shell/Journal.cs', 'at => read = at);', '_ => { }) is >= 0 and var end ? read = end : -1;')]),
  ('SHELL-4', 'remembersTheOldFile', ['Large.Damage'], [('src/Shell/Journal.cs', 'itsLife, false, [], new(), 0, -1, 0);', 'itsLife, false, inFile, damage, read, beat, lives);')]),

@@ -1,6 +1,9 @@
 using System.Collections.Concurrent;
+using Microsoft.Extensions.Logging.Abstractions;
+using Npgsql;
 using Online.Contract;
 using Online.Kit;
+using Online.Shell;
 
 namespace Online.Tests;
 
@@ -114,6 +117,13 @@ public sealed class RestoreOld : RestoreBase
         await using var o = await Own.Make(); var s = o.Stack; s.KillAll(); await s.Backup(); var lives = new List<long>();
         for (var i = 0; i < 2; i++) { s.KillAll(); await s.Restore(); File.Delete(s.File.Path); await OpenAgain(o, 0, lost: true); lives.Add((await o.C.Get<WellAnswer>("/v1/well")).Ok.Life); }
         Assert.True(lives[0] > 1000 && lives[1] > lives[0], string.Join(" ", lives));
+    }
+    [Fact] public async Task OldCopyBetweenTwoLooks()
+    {
+        // the same without chance: every number in the copy is what this program saw a moment ago, only the database is another one
+        await using var o = await Own.Make(); var s = o.Stack; s.KillAll(); await using var db = NpgsqlDataSource.Create(await s.AdminLine()); var (work, set) = await Large.Ours(db, s);
+        var gate = new Gate(work, s.File, set, NullLogger<Gate>.Instance); Assert.True(await gate.Push(), gate.Why); async Task<int> Ask() { for (; ; ) try { return await work.In(async t => { await gate.Same(t); return 1; }); } catch (NpgsqlException) { } }
+        Assert.Equal(1, await Ask()); await s.Backup(); Assert.Equal(1, await Ask()); await s.Restore(); Assert.Equal(Refusals.Shut, (await Assert.ThrowsAsync<Refuse>(Ask)).Refusal);
     }
     [Fact] public async Task OldCopyUnderARunningRequest() => await Task.WhenAll(Enumerable.Range(0, 3).Select(OldCopy));
     static async Task OldCopy(int turn)

@@ -43,7 +43,8 @@ public sealed class Large
         public byte[]? Read(long from, int most) => ++asked > 1 && cut ? null : asked is 3 or 6 or 9 ? throw new IOException("the line broke") : real.Read(from, Math.Min(most, 700));
     }
     sealed class Nothing : IReplay { public string Acts => "acts"; public Task NewLife(Tx t, long life) => Task.CompletedTask; public Task Again(Tx t, Entry act) => Task.CompletedTask; public Task<string> Done(Tx t, bool lost) => Task.FromResult(""); }
-    static async Task<(Work, Settings)> Ours(NpgsqlDataSource db, Stack s) { var set = new Settings { Database = await s.AdminLine(), Keys = s.Keys }; return (new Work(db, TimeProvider.System, new Chance(), set), set); }
+    /// <summary>What a program holds, without the program: it looks only when we say so.</summary>
+    internal static async Task<(Work, Settings)> Ours(NpgsqlDataSource db, Stack s) { var set = new Settings { Database = await s.AdminLine(), Keys = s.Keys }; return (new Work(db, TimeProvider.System, new Chance(), set), set); }
     [Fact] public async Task ReadingFailsInTheMiddle()
     {
         await using var o = await Own.Make(); var s = o.Stack; foreach (var n in new[] { "kim", "lee", "sam" }) Say.Yes(await o.C.Ban((await o.C.Enter(n)).Account)); await s.Backup(); s.KillAll();
