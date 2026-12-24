@@ -21,10 +21,10 @@ public sealed class Own : IAsyncDisposable
     public required Stack Stack { get; init; }
     public required Client C { get; init; }
     public static async Task<Own> Make(Dictionary<string, string>? more = null, bool start = true) { var s = await New(more, start); return new Own { Stack = s, C = new Client(s) { Patience = 12 } }; }
-    public static async Task<Stack> New(Dictionary<string, string>? more = null, bool start = true)
+    public static async Task<Stack> New(Dictionary<string, string>? more = null, bool start = true, bool till = false)
     {
-        var s = await Stack.Make("t" + Guid.NewGuid().ToString("N")[..8], 0, more);
-        if (start) foreach (var said in await s.StartAll()) Assert.StartsWith("READY", said);
+        var s = await Stack.Make("t" + Guid.NewGuid().ToString("N")[..8], 0, more, till);
+        if (start) try { foreach (var said in await s.StartAll()) Assert.StartsWith("READY", said); } catch { await End(s); throw; }          // else its programs run on for ever
         return s;
     }
     public static async Task End(Stack s) { if (Environment.GetEnvironmentVariable("ONLINE_KEEP") == null) await s.Remove(); else s.KillAll(); }

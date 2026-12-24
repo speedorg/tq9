@@ -1,0 +1,76 @@
+using System.Collections.Concurrent;
+using System.Globalization;
+using System.Text.Json;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+
+// A shop that takes no money and has bad days on purpose. For tests only; it knows nothing of our books and shares no code with them.
+// PretendShop <port> <file it remembers in> <key>
+var (port, file, key) = (int.Parse(args[0]), args[1], args[2]);
+var form = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+var all = new ConcurrentDictionary<string, Sale>(); var gate = new Lock(); var mood = new Mood();
+if (File.Exists(file)) foreach (var l in File.ReadAllLines(file)) try { var x = JsonSerializer.Deserialize<Sale>(l, form)!; all[x.Order] = x; } catch (JsonException) { }
+var notes = new StreamWriter(new FileStream(file, FileMode.Append, FileAccess.Write, FileShare.ReadWrite)) { AutoFlush = true };
+
+var b = WebApplication.CreateSlimBuilder(); b.Logging.ClearProviders();
+var app = b.Build(); app.Urls.Add("http://127.0.0.1:" + port);
+app.Use(async (h, next) => { if (h.Request.Headers.Authorization != "Shop " + key) h.Response.StatusCode = 401; else await next(h); });
+
+// ---- what a shop offers to us
+app.MapPost("/shop/begin", (HttpContext h, BeginAsk a) => Day(h, "begin", () => Change(a.Order, s => s ?? new Sale(a.Order, a.Buyer, a.Pack, "begun", a.Cents, 0, 0, false, default))));
+app.MapPost("/shop/charge", (HttpContext h, OrderAsk a) => Day(h, "charge", () => Change(a.Order, s => s is { State: "begun", Agreed: true } ? s with { State = "charged" } : s)));
+app.MapPost("/shop/pay-back", (HttpContext h, OrderAsk a) => Day(h, "pay-back", () =>
+{
+    if (mood.Denies) return false;
+    return Change(a.Order, s => s is { State: "charged" or "part" } ? s with { State = "back", BackCents = s.Cents, Paybacks = s.Paybacks + 1 } : s is { State: "back", ByBank: true } ? s with { Paybacks = s.Paybacks + 1 } : s) && all[a.Order].State == "back";
+}));
+app.MapGet("/shop/order", (HttpContext h, string order) => Day(h, "order", () => all.GetValueOrDefault(order) ?? new Sale(order, "", "", "none", 0, 0, 0, false, DateTimeOffset.UtcNow)));
+app.MapGet("/shop/report", (HttpContext h, string since, int most) => Day(h, "report", () =>
+{
+    var from = DateTimeOffset.Parse(since, CultureInfo.InvariantCulture); var hidden = DateTimeOffset.UtcNow.AddMilliseconds(-mood.ReportLate);
+    lock (gate) return all.Values.Where(s => s.State != "begun" && s.At >= from && (mood.ReportLate == 0 || s.At <= hidden)).OrderBy(s => s.At).Take(most).Select(s => s.Pack switch { "torn" => (object?)new { s.Order, s.State, s.At }, "nothing" => null, _ => s }).ToArray();
+}));
+
+// ---- what buyers, banks and tests do
+app.MapPost("/pretend/agree", (OrderAsk a) => Change(a.Order, s => s == null ? s : s with { Agreed = true }));
+app.MapPost("/pretend/refuse", (OrderAsk a) => Change(a.Order, s => s is { State: "begun" } ? s with { State = "failed" } : s));
+app.MapPost("/pretend/bank", (BankAsk a) => Change(a.Order, s => s is { State: "charged" or "part" } ? s with { BackCents = Math.Min(s.Cents, a.Cents), ByBank = a.Cents >= s.Cents, State = a.Cents >= s.Cents ? "back" : "part", Paybacks = s.Paybacks + (a.Cents >= s.Cents ? 1 : 0) } : s));
+app.MapPost("/pretend/lie", (Sale a) => Change(a.Order, _ => a));
+app.MapPost("/pretend/mood", (Mood m) => { mood = m; return true; });
+app.MapGet("/pretend/all", () => all.Values.OrderBy(s => s.At).ToArray());
+await app.StartAsync(); Console.WriteLine($"READY {port} open"); await app.WaitForShutdownAsync();
+
+bool Change(string order, Func<Sale?, Sale?> how)
+{
+    lock (gate)
+    {
+        var was = all.GetValueOrDefault(order); var now = how(was); if (now == null) return false; if (now == was) return true;
+        // never two changes at one moment, so that a report can be read on from a time
+        var soon = DateTimeOffset.UtcNow.AddMinutes(1);
+        if (now.At < soon) now = now with { At = new(Math.Max(DateTimeOffset.UtcNow.UtcTicks / 10 * 10, all.Values.Select(s => s.At).Where(a => a < soon).DefaultIfEmpty().Max().UtcTicks + 10), TimeSpan.Zero) };      // a lie about next year stays one
+        all[order] = now; notes.WriteLine(JsonSerializer.Serialize(now, form)); return true;
+    }
+}
+// one call on a bad day: never heard, heard late, done twice, done but the answer is lost
+async Task<IResult> Day<T>(HttpContext h, string what, Func<T> act)
+{
+    var m = mood; if (m.Only != "" && !m.Only.Split(',').Contains(what)) m = new Mood();
+    bool Now(double share) => share > 0 && Random.Shared.NextDouble() < share;
+    if (Now(m.Never)) { try { await Task.Delay(30_000, h.RequestAborted); } catch (OperationCanceledException) { } h.Abort(); return Results.Empty; }
+    if (Now(m.Late)) await Task.Delay(m.LateBy);                   // also when nobody waits any more: it is still done
+    var r = act(); if (Now(m.Twice)) r = act();
+    if (Now(m.Lost)) { h.Abort(); return Results.Empty; }
+    if (Now(m.Down)) return Results.StatusCode(503);
+    return Results.Json<object>(r is bool done ? new { done } : r!, form);
+}
+
+/// <param name="ByBank">The bank took it back. Whoever asks for it once more then gets it twice.</param>
+/// <param name="Paybacks">How often all the money really went back: more than once would be our worst mistake.</param>
+sealed record Sale(string Order, string Buyer, string Pack, string State, long Cents, long BackCents, int Paybacks, bool Agreed, DateTimeOffset At, bool ByBank = false);
+sealed record BeginAsk(string Order, string Buyer, string Pack, long Cents);
+sealed record OrderAsk(string Order);
+sealed record BankAsk(string Order, long Cents);
+/// <summary>Shares between 0 and 1 of the calls that go wrong in this way. Only = begin,charge,pay-back,order,report; empty = all.</summary>
+sealed record Mood(double Never = 0, double Late = 0, int LateBy = 1500, double Lost = 0, double Twice = 0, double Down = 0, bool Denies = false, int ReportLate = 0, string Only = "");

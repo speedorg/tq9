@@ -5,7 +5,7 @@ Each fault is made in a copy of the sources, built there, and the named tests mu
 import os, re, shutil, subprocess, sys, time, glob
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
-D = 'src/Door/'
+D = 'src/Door/'; T = 'src/Till/'
 FAULTS = [  # line of SPEC, name, tests that must fail, [(file, old, new)]
  ('-', 'nothing', ['Restore', 'Kill1.', 'Replay1.', 'Bans.', 'Door.', 'Pass.'], []),   # the same way without a fault: nothing may fail
  ('SHELL-1', 'yesBeforeCommit', ['Kill1.'], [('src/Shell/Work.cs', 'await using var c = await db', 'var c = await db'), ('src/Shell/Work.cs', 'await using var t = await c.Begin', 'var t = await c.Begin'),
@@ -63,12 +63,58 @@ FAULTS = [  # line of SPEC, name, tests that must fail, [(file, old, new)]
  ('PASS-10', 'oldLife', ['Restore.WholeStory'], [('src/Contract/CityGate.cs', 'if (body.Life < m.Life) return Refusals.PassRenew;', '')]),
  ('BAN-3', 'staffFromOutside', ['Rights.'], [('src/Shell/Web.cs', "if (h.Connection.LocalPort != port) throw new Refuse(Refusals.BadRequest, 404);", '')]),
  ('DEL-1', 'keepsTheTokens', ['Deletion.Everywhere'], [(D+'Door/Accounts.cs', '''        await t.Do("""delete from door."OpenIddictTokens" where "Subject" = @s""", new { s = account.ToString() });\n        await t.Do("""delete from door."OpenIddictAuthorizations" where "Subject" = @s""", new { s = account.ToString() });''', '')]),
+ ('-', 'nothingTill', ['TillBuy.', 'TillSpend.', 'TillBack.', 'TillTrouble.', 'TillRestore.'], []),
+ ('TILL-1', 'creditsTwice', ['TillBuy.CoinsOnce'], [(T+'Books.cs', 'if (o.State is "paid" or "back") return; ', 'if (o.State is "back") return; if (o.State == "paid") { await t.Do("update till.lot set size = size + @Coins, free = free + @Coins where id = @Id", o); return; }')]),
+ ('TILL-2', 'shopHearsFirst', ['TillRestore.JournalAway'], [(T+'Program.cs', 'var o = await Safely(h, t => h.Of<Books>().Buy(', 'var o = await Act(h, t => h.Of<Books>().Buy(')]),
+ ('TILL-3', 'believesTheAnswer', ['TillBuy.NothingWithoutHisYes'], [(T+'Program.cs', 'try { await shop.Charge(id); }', 'try { await shop.Charge(id); await h.Of<Counter>().Hear(new(a.Order, "charged", 499, 0, default)); }')]),
+ ('TILL-4', 'believesAnySum', ['TillBuy.ShopSays'], [(T+'Books.cs', '(said.Cents, said.BackCents) != (o.Cents, 0)', 'said.BackCents != 0')]),
+ ('TILL-4', 'noReport', ['TillBack.BankTakes'], [(T+'Program.cs', 'foreach (var o in got) { await HearOne(o);', 'foreach (var o in got) {')]),
+ ('TILL-5', 'othersLose', ['TillBack.Undoes'], [(T+'Books.cs', 'and l.id <> @id and not l.gone"', 'and l.id <> @id and false"')]),
+ ('TILL-5', 'keepsTheThing', ['TillBack.Undoes', 'TillBack.BankTakes'], [(T+'Books.cs', 'set ended = @at where id = any(@hit)"', 'set ended = @at where id = any(@hit) and false"')]),
+ ('TILL-6', 'purseNotHeld', ['TillSpend.TwoHundred', 'TillSpend.SameRequest'], [(T+'Books.cs', 'from till.purse where account = @account for update"', 'from till.purse where account = @account"')]),
+ ('TILL-7', 'spendsFrozen', ['TillTrouble.WishWaits'], [(T+'Books.cs', 'and hold is null and free > 0 order', 'and free > 0 order')]),
+ ('TILL-7', 'silenceIsNo', ['TillTrouble.WishWaits'], [(T+'Program.cs', 'var taken = await shop.PayBack(id); var said = await shop.Ask(id);', 'bool taken; try { taken = await shop.PayBack(id); } catch (ShopAway) { await In(async t => { await books.Deny(t, id, wish); return 0; }); return; } var said = await shop.Ask(id);')]),
+ ('TILL-8', 'orderNotLogged', ['TillRestore.FromThe'], [(T+'Books.cs', 'await t.Journal("asked", e); ', '')]),
+ ('TILL-8', 'spendNotLogged', ['TillRestore.FromThe'], [(T+'Books.cs', 'await t.Journal("spent", e); ', '')]),
+ ('TILL-8', 'wishNotLogged', ['TillRestore.FromThe'], [(T+'Books.cs', 'o.PartCents, by); await t.Journal("hold", e, request); ', 'o.PartCents, by); ')]),
+ ('TILL-8', 'backNotLogged', ['TillRestore.FromThe'], [(T+'Books.cs', 'await t.Journal("back", e); ', '')]),
+ ('TILL-9', 'alwaysOpen', ['TillTrouble.SalesNeed'], [(T+'Program.cs', 'until = case when @wrong::text is null and', 'until = case when')]),
+ ('TILL-9', 'neverEnds', ['TillTrouble.SalesNeed'], [(T+'Books.cs', 'coalesce(until > @Now, false) from', 'until is not null from')]),
+ ('TILL-10', 'noStop', ['TillTrouble.Flood'], [(T+'Books.cs', '>= @MostBacks) from', '>= @MostBacks + 1000) from')]),
+ ('TILL-10', 'partIsNothing', ['TillBack.PartGoes'], [(T+'Books.cs', 'if (said.BackCents > o.PartCents &&', 'if (said.BackCents < 0 &&')]),
+ ('TILL-11', 'noLimit', ['TillBuy.PurseHas'], [(T+'Books.cs', 'if (await Has(t, account) + p.Coins > set.MostCoins)', 'if (p.Coins < 0)')]),
+ ('TILL-10', 'floodForgets', ['TillTrouble.Flood'], [(T+'Books.cs', 'waits = lot.HoldWhy == "many-backs"', 'waits = false')]),
+ ('TILL-7', 'lateReleaseCounts', ['TillBack.PartGoes'], [(T+'Books.cs', 'if (await t.Did(request, "free", "order", id.ToString())) return; ', ''), (T+'Books.cs', 'await t.Journal("free", e, request);', 'await t.Journal("free", e);')]),
+ ('TILL-9', 'shutIsForgotten', ['TillRestore.ShutStays'], [(T+'Books.cs', 'await t.Journal("sales", e, request); ', '')]),
+ ('TILL-11', 'chargesOldOrders', ['TillTrouble.OldOrder'], [(T+'Program.cs', 'if (state != "failed" && salesOpen) try', 'if (salesOpen) try')]),
+ ('TILL-7', 'paysAfterTheBank', ['TillTrouble.BankWas'], [(T+'Program.cs', ' || now.State == "back") return;', ') return;')]),
+ ('TILL-7', 'paysAnySum', ['TillTrouble.WrongSum'], [(T+'Program.cs', 'if (!await Hear(now) || now', 'await Hear(now); if (now')]),
+ ('TILL-9', 'openBeforeItHeard', ['TillRestore.FromThe'], [(T+'Program.cs', 'is null and heard is not null and why', 'is null and why')]),
+ ('TILL-10', 'releasesWhatHeSaw', ['TillBack.PartGoes'], [(T+'Program.cs', 'first: async (h, a) => { try { await h.Of<Counter>().BeforeRelease(Order(a.Order), Id(a.Request)); } catch (ShopAway) { throw Away; } }, ', '')]),
+ ('TILL-10', 'anyWordFrees', ['TillBack.WordThat'], [(T+'Program.cs', '!await Look(id)) throw', '!await Look(id) && id < 0) throw')]),
+ ('TILL-7', 'lateNoEndsNewer', ['TillTrouble.LateNo'], [(T+'Books.cs', " or @By::text is not null)", ")")]),
+ ('TILL-7', 'deniesAfterAnyWord', ['TillTrouble.NoWithAWrong'], [(T+'Program.cs', 'if (fits && !taken', 'if (!taken')]),
+ ('TILL-4', 'oddWordFreezesNot', ['TillBack.DoubtStays'], [(T+'Books.cs', 'where id = @id and hold is null and not gone', 'where id = @id and false')]),
+ ('TILL-4', 'noForgetsTheDoubt', ['TillBack.DoubtStays'], [(T+'Books.cs', 'if (o.PartCents > 0 || (await Doubts(t, id)).Count > 0)', 'if (o.PartCents > 0)')]),
+ ('TILL-4', 'doubtNeedsALot', ['TillBack.DoubtStays'], [(T+'Books.cs', '@at, case when " + Unjudged + " then', '@at, case when false and " + Unjudged + " then')]),
+ ('TILL-4', 'judgesUnseen', ['TillBack.DoubtStays'], [(T+'Books.cs', '|| !open.ToHashSet().SetEquals(doubts))', ')')]),
+ ('TILL-8', 'doubtNotLogged', ['TillRestore.DoubtComes'], [(T+'Books.cs', 'await t.Journal("doubt", e); ', '')]),
+ ('TILL-4', 'judgedComesAgain', ['TillBack.DoubtStays'], [(T+'Books.cs', 'where order_id = @Id and word = @Word)', 'where order_id = @Id and word = @Word and not judged)')]),
+ ('TILL-10', 'amountNotSeen', ['TillBack.PartGoes'], [(T+'Books.cs', 'if (o.PartCents != back ||', 'if (back < 0 ||')]),
+ ('TILL-7', 'partEndsTheWish', ['TillTrouble.PartDoesNot'], [(T+'Books.cs', 'var stays = l.Hold == "wish" || ', 'var stays = ')]),
+ ('TILL-10', 'partHidesTheFlood', ['TillTrouble.Flood'], [(T+'Books.cs', '|| l.HoldWhy == "many-backs";\n', ';\n')]),
+ ('TILL-9', 'chargesWhileShut', ['TillTrouble.ShutTakes'], [(T+'Program.cs', 'if (state != "failed" && salesOpen) try', 'if (state != "failed") try')]),
+ ('TILL-4', 'believesNextYear', ['TillTrouble.BrokenLine'], [(T+'Program.cs', 'greatest(report_to, least(@seen, @Now))', 'greatest(report_to, @seen)')]),
+ ('TILL-4', 'oneLineStopsAll', ['TillTrouble.BrokenLine'], [(T+'Program.cs', '{ await HearOne(o);', '{ await Hear(o);')]),
+ ('TILL-13', 'anybodyIsTheDoor', ['TillSpend.OnlyDoor'], [(T+'Program.cs', 'Inside(h, h.Of<TillSettings>().Port, "Door", h.Of<TillKeys>().Door);', '')]),
+ ('TILL-13', 'anybodysOrder', ['TillSpend.NobodyElses'], [(T+'Books.cs', '|| account is { } a && a != o.Account)', ')')]),
 ]
 
 def one(f):
     line, name, tests, edits = f; to = os.path.join(BASE, name); t0 = time.time()
-    shutil.rmtree(to, ignore_errors=True)
-    shutil.copytree(SRC, to, ignore=lambda d, n: [x for x in n if x in ('run', '.git', 'models', 'faults') or x == 'bin' and 'tests' not in d and False])
+    for old in glob.glob(to + '*'): shutil.rmtree(old, ignore_errors=True) if re.fullmatch(re.escape(to.replace(chr(92), '/')) + r'(-\d{6})?', old.replace(chr(92), '/')) else None
+    if os.path.exists(to): to += time.strftime('-%H%M%S')                 # something still holds the old one: never build on leftovers
+    shutil.copytree(SRC, to, ignore=lambda d, n: [x for x in n if x in ('run', '.git', 'models', 'faults')])
     os.makedirs(to + '/run/pg'); [shutil.copy(p, to + '/run/pg/') for p in glob.glob(SRC + '/run/pg/*.txt') if 'log' not in p]
     for file, old, new in edits:
         p = os.path.join(to, file); s = open(p, encoding='utf-8', newline='').read().replace('\r\n', '\n')
@@ -88,7 +134,11 @@ def one(f):
 SRC = os.path.abspath(sys.argv[1]); BASE = os.path.join(os.path.dirname(SRC), 'faults-work'); os.makedirs(BASE, exist_ok=True)
 DOTNET = next(p for p in (os.environ.get('DOTNET', 'dotnet'), 'dotnet') if p == 'dotnet' or os.path.exists(p))
 want = [f for f in FAULTS if len(sys.argv) < 3 or sys.argv[2] in f[0] + ' ' + f[1]]
-if len(sys.argv) > 4: part, of = map(int, sys.argv[4].split('/')); want = want[part::of]          # 0/2 and 1/2 = half on each of two machines
+if not want: sys.exit('no fault has such a name')
+if len(sys.argv) > 4: part, of = map(int, sys.argv[4].split('/')); assert 0 <= part < of; want = want[part::of]          # 0/2 and 1/2 = half on each of two machines
+if len(sys.argv) > 3 and sys.argv[3] == 'places':          # only: does each fault still find its place? A second long, so it is asked before every commit
+    lost = [f'{f[1]}: {p}' for f in want for p, old, _ in f[3] if open(p if os.path.isabs(p) else os.path.join(SRC, p), encoding='utf-8', newline='').read().replace('\r\n', '\n').count(old) != 1]
+    print('\n'.join(lost) or f'{len(want)} faults find their place'); sys.exit(bool(lost))
 # one PostgreSQL for all copies: this test starts it if it is not up, and none of them starts one of its own
 up = subprocess.run([DOTNET, 'exec', SRC + '/tests/bin/Release/net10.0/Online.Tests.dll', '-method', '*.Door.OnlyHashes*'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, cwd=SRC)
 if up.returncode: sys.exit('the sources without a fault do not even pass Door.OnlyHashes')
@@ -98,5 +148,5 @@ if 'ONLINE_PG' not in os.environ:
 bad = 0
 with ThreadPoolExecutor(int(sys.argv[3]) if len(sys.argv) > 3 else 3) as x:
     for r in (d.result() for d in as_completed([x.submit(one, f) for f in want])):
-        bad += r[2] != ('NOT CAUGHT' if r[1] == 'nothing' else 'caught'); print(f'{r[0]:<9} {r[1]:<22} {r[2]:<10} {r[4]:4.0f} s  {r[3]}', flush=True)
-print(f'{len(want)} runs (nothing = no fault planted), {len(want) - bad} as they should be'); sys.exit(bad != 0)
+        bad += r[2] != ('NOT CAUGHT' if r[1].startswith('nothing') else 'caught'); print(f'{r[0]:<9} {r[1]:<22} {r[2]:<10} {r[4]:4.0f} s  {r[3]}', flush=True)
+print(f'{len(want)} runs (nothing... = no fault planted), {len(want) - bad} as they should be'); sys.exit(bad != 0)

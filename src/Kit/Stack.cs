@@ -6,16 +6,22 @@ using System.Text.Json;
 using Npgsql;
 using Online.Door;
 using Online.Shell;
+using Online.Till;
 
 namespace Online.Kit;
 
 /// <summary>One whole backend on this machine: its database, keys, journal, traces and two copies of the program.</summary>
 public sealed class Stack
 {
+    /// <summary>The two copies of the door.</summary>
     public static readonly string[] Copies = ["a", "b"];
+    /// <summary>The two copies of the till, and the pretend shop. They run only where somebody asked for them.</summary>
+    public static readonly string[] Tills = ["till-a", "till-b"];
+    static readonly string[] Everything = [.. Copies, .. Tills, "shop"];
+    static string Kind(string copy) => copy.Split('-')[0] is "till" or "shop" ? copy.Split('-')[0] : "door";
     /// <summary>A process number alone is not enough: after a restart of the PC it belongs to somebody else.</summary>
     sealed record Child(int Id, DateTime Born);
-    sealed record Saved(int[] Ports, Dictionary<string, string> More, Dictionary<string, Child> Pids, double Ahead);
+    sealed record Saved(int[] Ports, Dictionary<string, string> More, Dictionary<string, Child> Pids, double Ahead, bool Till);
 
     public string Name { get; }
     public string Folder => Path.Combine(Pg.Run, Name);
@@ -27,7 +33,13 @@ public sealed class Stack
     public string Traces => Path.Combine(Folder, "traces");
     public string Database => "online_" + Name.Replace('-', '_');
     public string World { get; }
-    /// <summary>a, b, staff port of a, staff port of b.</summary>
+    public string TillKeysFolder => Path.Combine(Folder, "till-keys");
+    public string TillJournal => Path.Combine(Folder, "till-journal");
+    public JournalFile TillFile => new(TillJournal);
+    /// <summary>With a till and a pretend shop.</summary>
+    public bool Till { get; private init; }
+    string[] Mine => Till ? Everything : Copies;
+    /// <summary>The ports of a, b, till-a, till-b, the shop, then the staff ports of the first four.</summary>
     public int[] Ports { get; private init; } = [];
     /// <summary>Further settings of the program (without "Online__").</summary>
     public Dictionary<string, string> More { get; private init; } = [];
@@ -45,18 +57,18 @@ public sealed class Stack
     {
         if (!System.IO.File.Exists(Settings(name))) return null;
         var s = JsonSerializer.Deserialize<Saved>(System.IO.File.ReadAllText(Settings(name)))!;
-        return new(name) { Ports = s.Ports, More = s.More, pids = s.Pids, ahead = TimeSpan.FromSeconds(s.Ahead) };
+        return new(name) { Ports = s.Ports, More = s.More, Till = s.Till, pids = s.Pids, ahead = TimeSpan.FromSeconds(s.Ahead) };
     }
     /// <summary>What is left of a place whose settings are gone or were never written; only to be removed.</summary>
     public static Stack? Rest(string name) => Find(name) ?? (Directory.Exists(Path.Combine(Pg.Run, name)) ? new(name) : null);
-    void Save() => System.IO.File.WriteAllText(Settings(Name), JsonSerializer.Serialize(new Saved(Ports, More, pids, ahead.TotalSeconds)));
+    void Save() => System.IO.File.WriteAllText(Settings(Name), JsonSerializer.Serialize(new Saved(Ports, More, pids, ahead.TotalSeconds, Till)));
 
     /// <summary>Made by hand, once: database, keys, first pass key, journal; then the gate is opened.</summary>
-    public static async Task<Stack> Make(string name, int port = 0, Dictionary<string, string>? more = null)
+    public static async Task<Stack> Make(string name, int port = 0, Dictionary<string, string>? more = null, bool till = false)
     {
         if (Find(name) != null) throw new InvalidOperationException(name + " is there already");
         if (new Stack(name).File.There) throw new InvalidOperationException(name + " has a journal but no settings: vo reset throws all of it away");
-        var s = new Stack(name) { Ports = port == 0 ? Free(4) : [port, port + 1, port + 2, port + 3], More = more ?? [] };
+        var s = new Stack(name) { Ports = port == 0 ? Free(9) : [.. Enumerable.Range(port, 9)], More = more ?? [], Till = till };
         Directory.CreateDirectory(s.Keys); Directory.CreateDirectory(s.Traces);
         await Pg.Drop(s.Database); await Pg.Create(s.Database);        // what a broken first try left behind
         foreach (var k in KeyFolder.Names) System.IO.File.WriteAllText(Path.Combine(s.Keys, k), Convert.ToHexString(RandomNumberGenerator.GetBytes(32)));
@@ -64,12 +76,30 @@ public sealed class Stack
         System.IO.File.Delete(Path.Combine(s.Keys, "pass-k1.pem")); await s.NewPassKey("k1");
         s.File.Create(); System.IO.File.WriteAllText(s.Made, Pg.Steps);
         await s.Sql("update shell.gate set open = true, why = null");
+        if (till)
+        {
+            Directory.CreateDirectory(s.TillKeysFolder); s.TillFile.Create();
+            foreach (var k in TillKeys.Names) System.IO.File.WriteAllText(Path.Combine(s.TillKeysFolder, k), Convert.ToHexString(RandomNumberGenerator.GetBytes(32)));
+            await s.Sql("""
+                update till.gate set open = true, why = null;
+                insert into till.pack (sku, coins, cents) values ('small', 500, 499), ('middle', 1200, 999), ('big', 6500, 4999);
+                insert into till.thing (sku, coins) values ('hat', 300), ('coat', 900), ('pin', 1), ('car', 40000);
+                """);
+        }
         s.Save(); return s;
     }
+    static readonly HashSet<int> given = [];
+    /// <summary>Below the numbers that the system lends to outgoing connections: else, while a program of ours is down, one of those takes its place.</summary>
     static int[] Free(int n)
     {
-        var all = Enumerable.Range(0, n).Select(_ => { var l = new TcpListener(IPAddress.Loopback, 0); l.Start(); return l; }).ToArray();
-        var ports = all.Select(l => ((IPEndPoint)l.LocalEndpoint).Port).ToArray(); foreach (var l in all) l.Stop(); return ports;
+        var ports = new List<int>();
+        lock (given)
+            while (ports.Count < n)
+            {
+                var p = Random.Shared.Next(20_000, 30_000); if (!given.Add(p)) continue;
+                try { var l = new TcpListener(IPAddress.Loopback, p); l.Start(); l.Stop(); ports.Add(p); } catch (SocketException) { }
+            }
+        return [.. ports];
     }
     /// <summary>PASS-9: a further key; the running copies take it at their next round, without a restart.</summary>
     public async Task NewPassKey(string kid)
@@ -103,7 +133,7 @@ public sealed class Stack
     /// <summary>A copy of the program as it was built, so that building again does not meet a running one.</summary>
     static readonly Lazy<string> Program = new(() =>
     {
-        var from = AppContext.BaseDirectory; var sum = Convert.ToHexStringLower(SHA256.HashData(new[] { "Online.Door.dll", "Online.Shell.dll", "Online.Contract.dll" }.SelectMany(f => System.IO.File.ReadAllBytes(Path.Combine(from, f))).ToArray()))[..12];
+        var from = AppContext.BaseDirectory; var sum = Convert.ToHexStringLower(SHA256.HashData(new[] { "Online.Door.dll", "Online.Shell.dll", "Online.Contract.dll", "Online.Till.dll", "Online.PretendShop.dll" }.SelectMany(f => System.IO.File.ReadAllBytes(Path.Combine(from, f))).ToArray()))[..12];
         var all = Path.Combine(Pg.Run, "program"); var to = Path.Combine(all, sum); var dll = Path.Combine(to, "Online.Door.dll");
         if (System.IO.File.Exists(dll)) return dll;
         if (Directory.Exists(all)) foreach (var old in Directory.GetDirectories(all)) try { System.IO.File.Delete(Path.Combine(old, "Online.Door.dll")); Directory.Delete(old, true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }   // still running
@@ -113,23 +143,26 @@ public sealed class Stack
         return dll;
     });
     public string Log(string copy) => Path.Combine(Folder, $"log-{copy}.txt");
-    public string Address(string copy) => "http://127.0.0.1:" + Ports[Array.IndexOf(Copies, copy)];
-    public string StaffAddress(string copy) => "http://127.0.0.1:" + Ports[2 + Array.IndexOf(Copies, copy)];
+    public string Address(string copy) => "http://127.0.0.1:" + Ports[Array.IndexOf(Everything, copy)];
+    public string StaffAddress(string copy) => "http://127.0.0.1:" + Ports[5 + Array.IndexOf(Everything, copy)];
     public string StaffKey => System.IO.File.ReadAllText(Path.Combine(Keys, "staff.key"));
+    /// <summary>door, staff or shop.</summary>
+    public string TillKey(string which) => System.IO.File.ReadAllText(Path.Combine(TillKeysFolder, which + ".key"));
 
     async Task<Process> Launch(string copy, string log, string[] args, bool owner = false)
     {
-        var i = Array.IndexOf(Copies, copy); var a = await Pg.Admin();
+        var i = Array.IndexOf(Everything, copy); var a = await Pg.Admin(); var kind = Kind(copy);
+        var dll = kind switch { "door" => Program.Value, "till" => Program.Value.Replace("Online.Door.dll", "Online.Till.dll"), _ => Program.Value.Replace("Online.Door.dll", "Online.PretendShop.dll") };
+        if (kind == "shop") args = [Ports[i].ToString(), $"\"{Path.Combine(Folder, "shop.jsonl")}\"", TillKey("shop")];
         // through the shell, so that its lines go to a file and it lives on when we end
-        var line = $"\"{Dotnet}\" \"{Program.Value}\" {string.Join(' ', args)} > \"{log}\" 2>&1";
+        var line = $"\"{Dotnet}\" \"{dll}\" {string.Join(' ', args)} > \"{log}\" 2>&1";
         var p = OperatingSystem.IsWindows() ? new ProcessStartInfo("cmd.exe", $"/d /s /c \"{line}\"") : new ProcessStartInfo("/bin/sh", ["-c", "exec " + line]);
         // on Windows only "through the shell" gives the child none of our open pipes, so whoever waits for us is not kept waiting by it
         p.UseShellExecute = OperatingSystem.IsWindows(); p.CreateNoWindow = true; p.WindowStyle = ProcessWindowStyle.Hidden; p.WorkingDirectory = Folder;
-        var set = new Dictionary<string, string>
-        {
-            ["World"] = World, ["Copy"] = copy, ["Keys"] = Keys, ["Journal"] = Journal, ["Traces"] = Traces, ["Port"] = Ports[i].ToString(), ["StaffPort"] = Ports[i + 2].ToString(),
-            ["Database"] = owner ? Pg.With(a, Database) : Pg.With(a, Database, "door", Pg.Password("door")), ["PerMinute"] = "1000000", ["Real"] = "false",
-        };
+        var set = new Dictionary<string, string> { ["World"] = World, ["Copy"] = copy, ["Traces"] = Traces, ["Real"] = "false", ["Database"] = owner ? Pg.With(a, Database) : Pg.With(a, Database, kind, kind == "shop" ? "" : Pg.Password(kind)) };
+        if (kind is "door" or "till") (set["Port"], set["StaffPort"]) = (Ports[i].ToString(), Ports[i + 5].ToString());
+        if (kind == "door") (set["Keys"], set["Journal"], set["PerMinute"]) = (Keys, Journal, "1000000");
+        if (kind == "till") (set["Keys"], set["Journal"], set["Shop"], set["ReportSeconds"]) = (TillKeysFolder, TillJournal, Address("shop"), "2");
         foreach (var (k, v) in More) set[k] = v;
         if (!p.UseShellExecute) { foreach (var (k, v) in set) p.Environment["Online__" + k] = v; return Process.Start(p)!; }
         lock (Copies)                                              // such a child takes our own environment
@@ -156,9 +189,9 @@ public sealed class Stack
             var over = p.HasExited; var said = ReadShared(Log(copy));
             if (said.Split('\n').FirstOrDefault(l => l.StartsWith("READY") || l.StartsWith("REFUSED")) is { } l)
             {
-                if (Ahead != default && l.StartsWith("READY"))
+                if (Ahead != default && l.StartsWith("READY") && Kind(copy) is "door" or "till")
                 {
-                    using var h = new HttpClient(); using var q = new HttpRequestMessage(HttpMethod.Post, $"{StaffAddress(copy)}/staff/clock?seconds={(long)Ahead.TotalSeconds}"); q.Headers.TryAddWithoutValidation("Authorization", "Staff " + StaffKey);
+                    using var h = new HttpClient(); using var q = new HttpRequestMessage(HttpMethod.Post, $"{StaffAddress(copy)}/staff/clock?seconds={(long)Ahead.TotalSeconds}"); q.Headers.TryAddWithoutValidation("Authorization", "Staff " + (Kind(copy) == "till" ? TillKey("staff") : StaffKey));
                     (await h.SendAsync(q)).Dispose();
                 }
                 return l.Trim();
@@ -168,7 +201,7 @@ public sealed class Stack
         }
         return "SILENT: " + ReadShared(Log(copy));
     }
-    public async Task<string[]> StartAll() => await Task.WhenAll(Copies.Select(Start));
+    public async Task<string[]> StartAll() => await Task.WhenAll(Mine.Select(Start));
     public async Task StartAgain() { KillAll(); foreach (var said in await StartAll()) if (!said.StartsWith("READY")) throw new InvalidOperationException(said); }
     /// <summary>As when the power goes: no goodbye.</summary>
     public void Kill(string copy)
@@ -176,17 +209,17 @@ public sealed class Stack
         Child? was; lock (pids) if (!pids.Remove(copy, out was)) return;
         try { using var p = Process.GetProcessById(was.Id); if ((p.StartTime.ToUniversalTime() - was.Born).Duration() < TimeSpan.FromSeconds(2)) { p.Kill(true); p.WaitForExit(10_000); } } catch (Exception e) when (e is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { }
         // the program may live a moment longer than its shell; its port says when it is gone
-        for (var i = 0; i < 200 && Taken(Ports[Array.IndexOf(Copies, copy)]); i++) Thread.Sleep(20);
+        for (var i = 0; i < 200 && Taken(Ports[Array.IndexOf(Everything, copy)]); i++) Thread.Sleep(20);
         lock (pids) Save();
     }
     static bool Taken(int port) { try { using var c = new TcpClient(); return c.ConnectAsync(IPAddress.Loopback, port).Wait(200); } catch (AggregateException) { return false; } }
-    public void KillAll() => Parallel.ForEach(Copies, Kill);
+    public void KillAll() => Parallel.ForEach(Mine, Kill);
 
     /// <summary>Opening after a restore (SHELL-5), with the program itself; no copy may run.</summary>
-    public async Task<(int Code, string Said)> Open(bool journalIsLost = false)
+    public async Task<(int Code, string Said)> Open(bool journalIsLost = false, bool till = false)
     {
-        var log = Path.Combine(Folder, "log-open.txt");
-        using var p = await Launch("a", log, journalIsLost ? ["open", "--journal-is-lost"] : ["open"], owner: true);
+        var log = Path.Combine(Folder, till ? "log-open-till.txt" : "log-open.txt");
+        using var p = await Launch(till ? "till-a" : "a", log, journalIsLost ? ["open", "--journal-is-lost"] : ["open"], owner: true);
         await p.WaitForExitAsync(); return (p.ExitCode, ReadShared(log).Trim());
     }
     public async Task<string> StateOf() => await Ask<bool>("select open from shell.gate") ? "open" : "shut, " + await Ask<string>("select why from shell.gate");

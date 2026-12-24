@@ -395,6 +395,9 @@
           "OpenIddict.EntityFrameworkCore": "[7.10.1, )"
         }
       },
+      "Online.PretendShop": {
+        "type": "Project"
+      },
       "Online.Shell": {
         "type": "Project",
         "dependencies": {
@@ -405,6 +408,13 @@
           "OpenTelemetry.Exporter.OpenTelemetryProtocol": "[1.22.0, )",
           "OpenTelemetry.Extensions.Hosting": "[1.22.0, )",
           "OpenTelemetry.Instrumentation.AspNetCore": "[1.22.0, )"
+        }
+      },
+      "Online.Till": {
+        "type": "Project",
+        "dependencies": {
+          "Online.Contract": "[1.0.0, )",
+          "Online.Shell": "[1.0.0, )"
         }
       },
       "Dapper": {

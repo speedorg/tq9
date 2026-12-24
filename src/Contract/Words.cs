@@ -11,6 +11,9 @@ namespace Online.Contract
         public const string Banned = "banned", SessionOver = "session-over", OwnsCommunity = "owns-community", JournalAway = "journal-away";
         public const string TooMany = "too-many", BadName = "bad-name", NotYours = "not-yours", NoSuchCommunity = "no-such-community";
         public const string KeyUsedElsewhere = "key-used-elsewhere", BadKey = "bad-key", NoSuchAccount = "no-such-account";
+        // said by the till
+        public const string SalesShut = "sales-shut", ShopAway = "shop-away", PriceChanged = "price-changed", NoSuchWare = "no-such-ware", PurseFull = "purse-full", NotEnough = "not-enough",
+            NoSuchOrder = "no-such-order", NotPaid = "not-paid", Frozen = "frozen", TooLate = "too-late", HasCoins = "has-coins", AmountChanged = "amount-changed";
         // said by a city, without us
         public const string PassBad = "pass-bad", PassOld = "pass-old", PassEarly = "pass-early", PassOtherServer = "pass-other-server",
             PassKeyUnknown = "pass-key-unknown", PassKeyWithdrawn = "pass-key-withdrawn", PassNotHolder = "pass-not-holder", PassRenew = "pass-renew", Gone = "gone";
@@ -19,6 +22,7 @@ namespace Online.Contract
         {
             BadRequest, SlowDown, TryAgain, Shut, TooOld, TicketBad, TicketOld, TicketUsed, WrongGame, Banned, SessionOver, OwnsCommunity, JournalAway,
             TooMany, BadName, NotYours, NoSuchCommunity, KeyUsedElsewhere, BadKey, NoSuchAccount,
+            SalesShut, ShopAway, PriceChanged, NoSuchWare, PurseFull, NotEnough, NoSuchOrder, NotPaid, Frozen, TooLate, HasCoins, AmountChanged,
             PassBad, PassOld, PassEarly, PassOtherServer, PassKeyUnknown, PassKeyWithdrawn, PassNotHolder, PassRenew, Gone,
         };
     }
@@ -29,7 +33,7 @@ namespace Online.Contract
         public const string Ticket = "urn:game:ticket", Test = "urn:game:test", Refresh = "refresh_token";
     }
 
-    public static class Heads { public const string Words = "X-Words", Trace = "X-Trace"; public const int Newest = 1; }
+    public static class Heads { public const string Words = "X-Words", Trace = "X-Trace", Account = "X-Account", Buyer = "X-Buyer"; public const int Newest = 1; }
 
     // Ids and numbers beyond 2^53 are text.
     public sealed record No(string Refusal, int? RetryAfter = null, string? Case = null, DateTimeOffset? Until = null, string[]? Which = null);
@@ -60,6 +64,39 @@ namespace Online.Contract
     public sealed record UnbanAsk(string Request, string Account, string By);
     public sealed record WithdrawAsk(string Kid, string By);
 
+    /// <param name="EvenCoins">He knows that his coins and things go with him.</param>
+    public sealed record DeleteAsk(bool EvenCoins = false);
+
+    // ---- the till. Coins and cents are whole numbers; order numbers are text
+    public sealed record Pack(string Sku, long Coins, long Cents);
+    public sealed record Thing(string Sku, long Coins);
+    public sealed record WaresAnswer(Pack[] Packs, Thing[] Things);
+    /// <param name="Request">His own number of this order: sent twice, it is one order.</param>
+    /// <param name="Cents">The price he saw. Another one now is refused.</param>
+    public sealed record BuyAsk(string Request, string Pack, long Cents);
+    public sealed record OrderAsk(string Order);
+    /// <param name="State">asked, paid, back, failed</param>
+    public sealed record OrderAnswer(string Order, string State);
+    /// <param name="Most">So many coins he saw as the price; if it costs more now, nothing happens.</param>
+    public sealed record SpendAsk(string Request, string Thing, long Most);
+    /// <param name="Ended">Set when this very thing ended since, because the money for it went back.</param>
+    public sealed record SpendAnswer(string Id, long Coins, bool Again, DateTimeOffset? Ended);
+    public sealed record PurseThing(string Id, string Thing, long Coins, DateTimeOffset Since);
+    /// <param name="Hold">wish = the shop is asked to pay back; staff = a person looks at it.</param>
+    public sealed record PurseOrder(string Order, string Pack, long Coins, long Cents, string State, string? Hold, DateTimeOffset Made);
+    public sealed record PurseAnswer(long Coins, long Frozen, PurseThing[] Things, PurseOrder[] Orders);
+    public sealed record GiftAsk(string Request, string Account, long Coins, string By, string Reason);
+    public sealed record StaffOrderAsk(string Request, string Order, string By);
+    /// <param name="Back">The cents that had gone back when he looked.</param>
+    /// <param name="Doubts">The odd words he saw and has judged.</param>
+    public sealed record ReleaseAsk(string Request, string Order, long Back, string By, string[]? Doubts = null);
+    public sealed record LetAsk(string Request, string By);
+    public sealed record SalesAsk(string Request, bool Open, string By);
+    /// <param name="Doubts">What the shop said that cannot be true, and nobody has judged.</param>
+    public sealed record HeldLot(string Order, string Account, string Hold, string? Why, long Size, long Cents, long BackCents, int Asks, string[] Doubts);
+    public sealed record StrangeWord(string Order, string Said, DateTimeOffset At);
+    public sealed record TillAnswer(DateTimeOffset? SalesUntil, string? Why, long Waiting, HeldLot[] Held, StrangeWord[] Strange);
+
     public static class NewsKinds { public const string Banned = "banned", Unbanned = "unbanned", Gone = "gone"; }
 
     [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
@@ -68,6 +105,8 @@ namespace Online.Contract
     [JsonSerializable(typeof(NewKeyAsk)), JsonSerializable(typeof(NewKeyAnswer)), JsonSerializable(typeof(PassAsk)), JsonSerializable(typeof(PassAnswer)), JsonSerializable(typeof(AliveAsk))]
     [JsonSerializable(typeof(AliveAnswer)), JsonSerializable(typeof(NewsAnswer)), JsonSerializable(typeof(KeysAnswer)), JsonSerializable(typeof(ServersAnswer))]
     [JsonSerializable(typeof(WellAnswer)), JsonSerializable(typeof(BanAsk)), JsonSerializable(typeof(StaffAsk)), JsonSerializable(typeof(UnbanAsk)), JsonSerializable(typeof(WithdrawAsk))]
+    [JsonSerializable(typeof(DeleteAsk)), JsonSerializable(typeof(WaresAnswer)), JsonSerializable(typeof(BuyAsk)), JsonSerializable(typeof(OrderAsk)), JsonSerializable(typeof(OrderAnswer)), JsonSerializable(typeof(SpendAsk)), JsonSerializable(typeof(SpendAnswer))]
+    [JsonSerializable(typeof(PurseAnswer)), JsonSerializable(typeof(GiftAsk)), JsonSerializable(typeof(StaffOrderAsk)), JsonSerializable(typeof(SalesAsk)), JsonSerializable(typeof(LetAsk)), JsonSerializable(typeof(ReleaseAsk)), JsonSerializable(typeof(TillAnswer))]
     [JsonSerializable(typeof(PassHead)), JsonSerializable(typeof(PassBody)), JsonSerializable(typeof(GateMemory))]
     public sealed partial class Json : JsonSerializerContext { }
 }
