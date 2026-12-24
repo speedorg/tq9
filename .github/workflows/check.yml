@@ -9,7 +9,7 @@ jobs:
   part:
     strategy: { fail-fast: false, matrix: { part: [till, trips, rest, models] } }
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 25     # the models take 7 to 12, as fast as the machine is
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-dotnet@v6
