@@ -79,16 +79,12 @@ public static class Requests
         {
             var me = await Token(h); using var r = new StreamReader(h.Request.Body); var text = await r.ReadToEndAsync(h.RequestAborted);
             DeleteAsk ask; try { ask = text == "" ? new() : JsonSerializer.Deserialize(text, Json.Default.DeleteAsk) ?? new(); } catch (JsonException) { throw new Refuse(Refusals.BadRequest); }
-            // his coins would be lost with him: he has to say that he knows (DEL-6). The session is looked at first, a stranger learns nothing
-            if (!ask.EvenCoins && h.Of<TillLine>().There)
-            {
-                var alive = await Act(h, async t => { if (await h.Of<Accounts>().Take(t, me.Account) == null) return false; await h.Of<Accounts>().Hold(t, me); return true; });
-                if (alive && await h.Of<TillLine>().Owes(me.Account)) throw new Refuse(Refusals.HasCoins, 409);
-            }
             return Say(await Safely(h, async t =>
             {
-                if (await h.Of<Accounts>().Take(t, me.Account) == null) { await h.Of<Forgetting>().Rest(t, me.Account); return new Yes(); }
-                await h.Of<Accounts>().Hold(t, me, alone: true); await h.Of<Forgetting>().Forget(t, me.Account); return new Yes();
+                var here = await h.Of<Accounts>().Take(t, me.Account) != null; if (here) await h.Of<Accounts>().Hold(t, me, alone: true); else if (!await h.Of<Accounts>().Bought(t, me.Account)) return new Yes();
+                // his coins would be lost with him: he has to say that he knows (DEL-6). Asked while his account is held, so that he begins no order meanwhile
+                if (!ask.EvenCoins && await h.Of<TillLine>().Owes(me.Account)) throw new Refuse(Refusals.HasCoins, 409);
+                if (here) await h.Of<Forgetting>().Forget(t, me.Account); else await h.Of<Forgetting>().Rest(t, me.Account); return new Yes();
             }));
         }).WithMetadata(new May(Who.Player, "/v1/me/delete"));
 
@@ -112,7 +108,7 @@ public static class Requests
             if (!Guid.TryParse(a.Account, out var id)) throw new Refuse(Refusals.BadRequest);
             if (!Signed(a.By)) throw new Refuse(Refusals.BadRequest);
             // "yes" only if he is gone now: a wrong number must not look like a deletion
-            if (!await h.Of<Forgetting>().Forget(t, id, close: true, by: a.By) && !await h.Of<Accounts>().Deleted(t, id)) throw new Refuse(Refusals.NoSuchAccount, 404);
+            if (!await h.Of<Forgetting>().Forget(t, id, close: true, by: a.By) && !await h.Of<Forgetting>().Rest(t, id, a.By) && !await h.Of<Accounts>().Deleted(t, id)) throw new Refuse(Refusals.NoSuchAccount, 404);
             return new();
         });
         app.Staff<WithdrawAsk, Yes>("/staff/withdraw-key", (h, t, a) => Signed(a.By) ? h.Of<Passes>().Withdraw(t, a.Kid, a.By) : throw new Refuse(Refusals.BadRequest));

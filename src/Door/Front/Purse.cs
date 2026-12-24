@@ -19,8 +19,9 @@ public sealed class TillLine : IDisposable
         if (all.Length > 0) http.DefaultRequestHeaders.TryAddWithoutValidation("Authorization", "Door " + Convert.ToHexString(KeyFile.Read(keys.Folder, "till.key")[0]));
     }
     public bool There => all.Length > 0;
-    public async Task<(int Status, string Text, string? RetryAfter)> Ask(string path, string body, Guid account, string buyer)
+    public async Task<(int Status, string Text, string? RetryAfter)> Ask(string path, string body, Guid account, string buyer, double seconds = 20)
     {
+        using var end = new CancellationTokenSource(TimeSpan.FromSeconds(seconds));
         if (!There) throw new Refuse(Refusals.SalesShut, 503) { RetryAfter = 3600 };
         var first = Interlocked.Increment(ref turn) & int.MaxValue;
         for (var i = 0; i < all.Length; i++)
@@ -28,16 +29,18 @@ public sealed class TillLine : IDisposable
             {
                 using var q = new HttpRequestMessage(HttpMethod.Post, new Uri(all[(first + i) % all.Length], path)) { Content = new StringContent(body, null, "application/json") };
                 q.Headers.Add(Heads.Account, account.ToString()); if (buyer != "") q.Headers.Add(Heads.Buyer, Uri.EscapeDataString(buyer));
-                using var a = await http.SendAsync(q); return ((int)a.StatusCode, await a.Content.ReadAsStringAsync(), a.Headers.RetryAfter?.ToString());
+                using var a = await http.SendAsync(q, end.Token); var text = await a.Content.ReadAsStringAsync();
+                if (a.StatusCode == HttpStatusCode.ServiceUnavailable && i + 1 < all.Length && JsonSerializer.Deserialize(text, Json.Default.No)?.Refusal is Refusals.Shut or Refusals.TryAgain) continue;      // it is just starting: the other one may be open
+                return ((int)a.StatusCode, text, a.Headers.RetryAfter?.ToString());
             }
-            catch (Exception e) when (e is HttpRequestException or TaskCanceledException) { }
+            catch (Exception e) when (e is HttpRequestException or TaskCanceledException or JsonException) { }
         throw new Refuse(Refusals.TryAgain, 503) { RetryAfter = 2 };
     }
     /// <summary>Would he lose something? Coins, free or frozen, or an order that may be paid already although nobody told us.</summary>
     public async Task<bool> Owes(Guid account)
     {
         if (!There) return false;
-        var (status, text, _) = await Ask("/v1/purse", "{}", account, "");
+        var (status, text, _) = await Ask("/v1/purse", "{}", account, "", 6);         // his account is held meanwhile
         return status == 200 && JsonSerializer.Deserialize(text, typeof(PurseAnswer), Json.Default) is PurseAnswer p ? p.Coins > 0 || p.Frozen > 0 || p.Orders.Any(o => o.State == "asked") : throw new Refuse(Refusals.TryAgain, 503) { RetryAfter = 2 };
     }
     public void Dispose() => http.Dispose();

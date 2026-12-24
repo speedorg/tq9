@@ -39,7 +39,7 @@ public sealed class Stack
     public static readonly string? Elsewhere = Environment.GetEnvironmentVariable("ONLINE_KEEPER");
     /// <summary>Its address and what our journals are called there: new for every place, for nobody can remove an old one.</summary>
     string? KeeperAt { get; init; }
-    bool Far => KeeperAt != null;
+    public bool Far => KeeperAt != null;
     string Kept(string what) => Far ? KeeperAt + what : Keeper ? Address("keeper") + "/" + what : Path.Combine(Folder, what);
     JournalFile FileOf(string what) => Far ? new(new KeeperPlace(Kept(what), Convert.FromHexString(System.IO.File.ReadAllText(Path.Combine(what == "journal" ? Keys : TillKeysFolder, "keeper.key"))))) : new(Path.Combine(Folder, what));
     string KeeperKeys => Path.Combine(Folder, "keeper-keys");
@@ -72,7 +72,7 @@ public sealed class Stack
     }
     /// <summary>What is left of a place whose settings are gone or were never written; only to be removed.</summary>
     public static Stack? Rest(string name) => Find(name) ?? (Directory.Exists(Path.Combine(Pg.Run, name)) ? new(name) : null);
-    void Save() => System.IO.File.WriteAllText(Settings(Name), JsonSerializer.Serialize(new Saved(Ports, More, pids, ahead.TotalSeconds, Till, Keeper)));
+    void Save() => System.IO.File.WriteAllText(Settings(Name), JsonSerializer.Serialize(new Saved(Ports, More, pids, ahead.TotalSeconds, Till, Keeper, KeeperAt)));
 
     /// <summary>Made by hand, once: database, keys, first pass key, journal; then the gate is opened.</summary>
     public static async Task<Stack> Make(string name, int port = 0, Dictionary<string, string>? more = null, bool till = false, bool keeper = false)

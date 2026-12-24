@@ -28,10 +28,10 @@ public sealed class Forgetting(Accounts accounts, Places places, Passes passes, 
         await t.Journal("forget", e); await Set(t, e); return true;
     }
     /// <summary>A restore forgot his account but kept the number for one who paid: this must go too, else he comes back with it.</summary>
-    public async Task Rest(Tx t, Guid account)
+    public async Task<bool> Rest(Tx t, Guid account, string? by = null)
     {
-        var hashes = await t.Many<byte[]>("select hash from door.buyer where account = @account", new { account }); if (hashes.Count == 0) return;
-        var e = new ForgetEntry(account, [.. hashes], t.Now + Accounts.KeepAfterDeletion, [], null); await t.Journal("forget", e); await Set(t, e);
+        var hashes = await t.Many<byte[]>("select hash from door.buyer where account = @account", new { account }); if (hashes.Count == 0) return false;
+        var e = new ForgetEntry(account, [.. hashes], t.Now + Accounts.KeepAfterDeletion, [], by); await t.Journal("forget", e); await Set(t, e); return true;
     }
     public async Task Set(Tx t, ForgetEntry e)
     {

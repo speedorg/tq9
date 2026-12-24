@@ -60,7 +60,7 @@ static class Requests
         app.Door<Yes, PurseAnswer>("/v1/purse", (h, who, _) => Safely(h, t => h.Of<Books>().Purse(t, who)));
         app.Door<BuyAsk, OrderAnswer>("/v1/purse/buy", async (h, who, a) =>
         {
-            var buyer = Short(Uri.UnescapeDataString(h.Request.Headers[Heads.Buyer].ToString())); var request = Id(a.Request); var pack = Short(a.Pack);
+            var buyer = Short(Uri.UnescapeDataString(h.Request.Headers[Heads.Buyer].ToString()), 100); var request = Id(a.Request); var pack = Short(a.Pack);
             var o = await Safely(h, t => h.Of<Books>().Buy(t, who, request, pack, a.Cents, h.Of<Gate>().Life));       // in the file too, before the shop hears of it
             if (o.State != "asked") return new(o.Id.ToString(), o.State);
             try { await h.Of<IShop>().Begin(o.Id, buyer, o.Pack, o.Cents); } catch (ShopAway) { throw Away; }            // he asks again with the same number

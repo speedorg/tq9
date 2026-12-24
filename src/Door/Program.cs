@@ -20,7 +20,7 @@ if (args is ["tables"])
 }
 
 KeyFolder keys = null!;
-if (Web.Begin<DoorSettings>((_, x) => { keys = new KeyFolder(x.Keys); if (x.Till != "") KeyFile.Read(x.Keys, "till.key"); }) is not var (b, set)) return 3;
+if (Web.Begin<DoorSettings>((_, x) => { keys = new KeyFolder(x.Keys); if (x.Till != "") KeyFile.Read(x.Keys, "till.key"); if (x.Till.Split(',', StringSplitOptions.RemoveEmptyEntries).Any(a => !Uri.TryCreate(a, UriKind.Absolute, out var u) || u.Scheme is not ("http" or "https"))) throw new InvalidOperationException("Till is not a list of http addresses"); }) is not var (b, set)) return 3;
 b.Common(set, "door", opening: args is ["open", ..]);
 var s = b.Services;
 s.AddSingleton(set).AddSingleton(keys).AddSingleton(new TillLine(set, keys));

@@ -209,7 +209,7 @@ sealed class Commands
     /// <param name="tillJournalIsLost">You know that orders and coins since the copy are lost.</param>
     public async Task Open(bool journalIsLost = false, bool tillJournalIsLost = false)
     {
-        var s = Here(); s.KillAll(); if (s.Keeper) Started(await s.Start("keeper"));
+        var s = Here(); s.KillAll(); if (s.Keeper && !s.Far) Started(await s.Start("keeper"));
         foreach (var till in s.Till ? new[] { false, true } : [false]) { var (code, said) = await s.Open(till ? tillJournalIsLost : journalIsLost, till); Console.WriteLine((till ? "till: " : "door: ") + said); if (code != 0) Environment.ExitCode = code; }
         s.KillAll(); Started(await s.StartAll());          // the keeper too: it starts first and together with the others
     }

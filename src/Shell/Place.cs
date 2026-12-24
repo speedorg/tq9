@@ -46,7 +46,7 @@ public sealed class FolderPlace(string folder) : IPlace
 /// <summary>The keeper on another machine (src/Keeper). It has no way to change or remove a line, so whoever takes over this machine cannot make us forget (SHELL-15).</summary>
 public sealed class KeeperPlace : IPlace, IDisposable
 {
-    public const int Piece = 4 * 1024 * 1024;
+    public const int Piece = 1024 * 1024;
     readonly HttpClient http; readonly string name;
     /// <summary>What the keeper expects from whoever writes this journal.</summary>
     public static byte[] KeyOf(byte[] keepers, string journal) => HMACSHA256.HashData(keepers, System.Text.Encoding.UTF8.GetBytes(journal));

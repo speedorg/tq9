@@ -30,7 +30,7 @@ public sealed class JournalFile(IPlace place)
     static Line? Of(string s)
     {
         if (s.Length <= 17 || s[16] != ' ' || s[..16] != Sum(s[17..])) return null;
-        try { return JsonSerializer.Deserialize<Line>(s[17..], Form); } catch (JsonException) { return null; }
+        try { return JsonSerializer.Deserialize<Line>(s[17..], Form) is { } l && (l.Beat ?? l.Life ?? l.Act?.No) != null && l.Act is null or { Kind: not null, Body.ValueKind: JsonValueKind.Object } ? l : null; } catch (JsonException) { return null; }
     }
     public static bool Whole(string s) => Of(s) != null;
 

@@ -45,7 +45,7 @@ public sealed class TillDoorAlone
         var again = await c.Enter("76561"); Assert.Equal(kim.Account, again.Account); Assert.Equal(500, (await c.As<PurseAnswer>(again, "/v1/purse")).Ok.Coins); Assert.NotEqual(lee.Account, (await c.Enter("76562")).Account);
         // after one more restore he deletes himself with the card he still holds, before he logs in: the number kept for him goes too
         s.KillAll(); await s.Restore(); (code, said) = await s.Open(); Assert.True(code == 0, said); (code, said) = await s.Open(till: true); Assert.True(code == 0, said); foreach (var l in await s.StartAll()) Assert.StartsWith("READY", l);
-        Say.Yes(await c.As<Yes>(again, "/v1/me/delete", new DeleteAsk(true))); Assert.NotEqual(kim.Account, (await c.Enter("76561")).Account);
+        Say.Is(Refusals.HasCoins, await c.As<Yes>(again, "/v1/me/delete")); Say.Yes(await c.Ban(kim.Account)); Say.Is(Refusals.Banned, await c.TryEnter(new Person("76561"))); Say.Yes(await c.Unban(kim.Account)); Say.Yes(await c.As<Yes>(again, "/v1/me/delete", new DeleteAsk(true))); Assert.NotEqual(kim.Account, (await c.Enter("76561")).Account);
     }
     /// <summary>One copy of the till away: nobody notices. Both away: the purse asks for patience, the rest of the door goes on, nobody is deleted unasked.</summary>
     [Fact] public async Task TillAway()

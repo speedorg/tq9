@@ -88,11 +88,11 @@ public sealed class Accounts(KeyFolder keys)
         if (await t.One<Guid?>("select now_account from door.login_hash where hash = @hash", new { hash }) is { } now) await Take(t, now);
         return await Login(t, hash);
     }
-    /// <summary>Holds an account for an act of the staff, or, when he deleted himself, whatever his kept number still leads to (DOOR-9). No logins = never heard of him.</summary>
+    /// <summary>Holds an account for an act of the staff, or, when he deleted himself, whatever his kept number still leads to (DOOR-9); also when a restore forgot the account of one who paid (TILL-14). No logins = never heard of him.</summary>
     public async Task<List<byte[]>> Reach(Tx t, Guid account)
     {
         if (await Take(t, account) != null) return await Hashes(t, account);
-        var kept = await t.Many<byte[]>("select hash from door.gone_account where account = @account and kept_until > @Now union select hash from door.shut_by where account = @account and until > @Now", new { account, t.Now });
+        var kept = await t.Many<byte[]>("select hash from door.gone_account where account = @account and kept_until > @Now union select hash from door.shut_by where account = @account and until > @Now union select hash from door.buyer where account = @account", new { account, t.Now });
         foreach (var hash in kept) await Held(t, hash);
         return kept;
     }
@@ -104,6 +104,8 @@ public sealed class Accounts(KeyFolder keys)
             if (!await t.One<bool>("select exists (select from door.buyer where account = @account and hash = @hash)", new { account, hash })) { var e = new BuyerEntry(account, hash); await t.Journal("buyer", e); await SetBuyer(t, e); }
         return logins.Count > 0 ? logins[0].K : throw new Refuse(Refusals.SessionOver, 401);
     }
+    /// <summary>Has he ever paid? Known also when a restore forgot his account.</summary>
+    public Task<bool> Bought(Tx t, Guid account) => t.One<bool>("select exists (select from door.buyer where account = @account)", new { account });
     public Task SetBuyer(Tx t, BuyerEntry e) => t.Do("insert into door.buyer (account, hash) values (@Account, @Hash) on conflict do nothing", e);
     /// <summary>The number this login paid under, if that account is gone since a restore.</summary>
     public Task<Guid?> Paid(Tx t, byte[] hash) => t.One<Guid?>("""select b.account from door.buyer b where b.hash = @hash and not exists (select from door.account a where a."Id" = b.account) limit 1""", new { hash });
