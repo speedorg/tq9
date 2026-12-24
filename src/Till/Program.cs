@@ -68,10 +68,11 @@ static class Requests
         // he said yes in the window of the shop; now the money is taken
         app.Door<OrderAsk, OrderAnswer>("/v1/purse/finish", async (h, who, a) =>
         {
-            var id = Order(a.Order); var state = await Act(h, t => Books.StateOf(t, id, who));
+            var id = Order(a.Order); var state = await Safely(h, t => Books.StateOf(t, id, who));
             if (state is "paid" or "back") return new(a.Order, state);
             var shop = h.Of<IShop>();
-            try { await shop.Charge(id); } catch (ShopAway) { }        // perhaps it worked: we ask what is true
+            // an order given up counts no longer against his limit, so it is not charged any more, only asked about. Else: perhaps the call worked, we ask what is true
+            if (state != "failed") try { await shop.Charge(id); } catch (ShopAway) { }
             try { await h.Of<Counter>().Look(id); } catch (ShopAway) { throw Away; }
             return new(a.Order, await Safely(h, t => Books.StateOf(t, id, who)));
         });
@@ -84,10 +85,10 @@ static class Requests
         });
 
         app.Staff<GiftAsk, OrderAnswer>("/staff/till/gift", async (h, t, a) => new(await h.Of<Books>().Gift(t, Id(a.Account), Id(a.Request), a.Coins, Short(a.By), Short(a.Reason, 200), h.Of<Gate>().Life), "given"));
-        app.Staff<StaffOrderAsk, Yes>("/staff/till/give-back", async (h, t, a) => { await h.Of<Books>().Wish(t, Order(a.Order), null, Short(a.By)); return new(); });
-        app.Staff<StaffOrderAsk, Yes>("/staff/till/release", async (h, t, a) => { await h.Of<Books>().Release(t, Order(a.Order), Short(a.By)); return new(); });
+        app.Staff<StaffOrderAsk, Yes>("/staff/till/give-back", async (h, t, a) => { await h.Of<Books>().Wish(t, Order(a.Order), null, Short(a.By), Id(a.Request)); return new(); });
+        app.Staff<StaffOrderAsk, Yes>("/staff/till/release", async (h, t, a) => { await h.Of<Books>().Release(t, Order(a.Order), Short(a.By), Id(a.Request)); return new(); });
         app.Staff<Yes, Yes>("/staff/till/let", async (h, t, _) => { await h.Of<Books>().Let(t); return new(); });
-        app.Staff<SalesAsk, Yes>("/staff/till/sales", async (h, t, a) => { Short(a.By); await t.Do("update till.sales set until = null, checked = null, why = case when @Open then 'opened' else 'staff' end", new { a.Open }); return new(); });
+        app.Staff<SalesAsk, Yes>("/staff/till/sales", async (h, t, a) => { await Books.Sales(t, a.Open, Short(a.By), Id(a.Request)); return new(); });
         app.Staff<Yes, TillAnswer>("/staff/till", (h, t, _) => Books.State(t));
         if (!set.Real) app.MapPost("/staff/clock", (HttpContext h, int seconds) => { Inside(h, set.StaffPort, "Staff", h.Of<TillKeys>().Staff); ((Clock)h.Of<TimeProvider>()).Move(TimeSpan.FromSeconds(seconds)); return Say(new Yes()); });
     }
@@ -105,7 +106,8 @@ public sealed class Counter(Work work, Gate gate, IShop shop, Books books)
     {
         if (!await In(t => t.One<bool>("select exists (select from till.lot where id = @id and hold = 'wish')", new { id })) || !await gate.Push()) { await Look(id); return; }
         var taken = await shop.PayBack(id); var said = await shop.Ask(id);
-        if (!taken && said.State == "charged") await In(async t => { await books.Deny(t, id); return 0; }); else await Hear(said);
+        await Hear(said);
+        if (!taken && said.State is ("charged" or "part")) await In(async t => { await books.Deny(t, id); return 0; });
     }
 
     /// <summary>What is due: orders without an answer and wishes. Taking one moves its next time on, so two copies never do the same, and one that dies loses nothing.</summary>

@@ -30,7 +30,8 @@ public sealed class Tx(NpgsqlConnection c, NpgsqlTransaction t, DateTimeOffset n
     public bool Replaying { get; init; }
 
     public Task<int> Do(string sql, object? with = null) => c.ExecuteAsync(sql, with, t);
-    public Task<T?> One<T>(string sql, object? with = null) => c.QuerySingleOrDefaultAsync<T>(sql, with, t);
+    /// <param name="seconds">For a long question: how long the answer may take.</param>
+    public Task<T?> One<T>(string sql, object? with = null, int? seconds = null) => c.QuerySingleOrDefaultAsync<T>(sql, with, t, seconds);
     public async Task<List<T>> Many<T>(string sql, object? with = null) => (await c.QueryAsync<T>(sql, with, t)).AsList();
 
     /// <summary>Must be called while the row of the person or community is held: so the numbers have the order of the acts (SHELL-14).</summary>
@@ -43,10 +44,11 @@ public sealed class Tx(NpgsqlConnection c, NpgsqlTransaction t, DateTimeOffset n
             new { Entry, now, kind, body = JsonSerializer.Serialize(body, body.GetType(), JournalFile.Form) });
     }
     /// <summary>Was this request done already? Asked in the journal, which forgets nothing. The same number for something else is a mistake of the asker.</summary>
-    public async Task<bool> Did(Guid id, string kind, string of, Guid whom)
+    public Task<bool> Did(Guid id, string kind, string of, Guid whom) => Did(id, kind, of, whom.ToString());
+    public async Task<bool> Did(Guid id, string kind, string of, string whom)
     {
         if (await One<(string Kind, string? Whom)?>($"select kind, body ->> @of from {books}.journal where id = @id", new { id, of }) is not { } r) return false;
-        if (r.Kind != kind || r.Whom != whom.ToString()) throw new Refuse("bad-request");
+        if (r.Kind != kind || r.Whom != whom) throw new Refuse("bad-request");
         Entry = id; return true;
     }
     public void Replays(Guid id) => Entry = id;

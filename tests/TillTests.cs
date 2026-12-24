@@ -103,8 +103,8 @@ public sealed class TillSpend(TillShared s) : IClassFixture<TillShared>
     [Fact] public async Task Gift()
     {
         var kim = Guid.NewGuid(); var r = Guid.NewGuid().ToString(); GiftAsk Of(long coins) => new(r, kim.ToString(), coins, "tester", "sorry");
-        foreach (var bad in new[] { 0, -5, 1_000_001, long.MaxValue }) Say.Is(Refusals.BadRequest, await T.Send<OrderAnswer>("/staff/till/gift", Of(bad)));
-        Say.Yes(await T.Send<OrderAnswer>("/staff/till/gift", Of(400))); Say.Yes(await T.Send<OrderAnswer>("/staff/till/gift", Of(400))); Assert.Equal(400, (await T.Purse(kim)).Coins); Say.Yes(await T.Spend(kim)); await TillShared.Sound(T);
+        foreach (var bad in new[] { 0, -5, 1_000_001, long.MaxValue }) Say.Is(Refusals.BadRequest, await T.Send<OrderAnswer>("/staff/till/gift", Of(bad))); Say.Is(Refusals.PurseFull, await T.Send<OrderAnswer>("/staff/till/gift", Of(50_001)));
+        Assert.Equal((await T.Send<OrderAnswer>("/staff/till/gift", Of(400))).Ok.Order, (await T.Send<OrderAnswer>("/staff/till/gift", Of(400))).Ok.Order); Assert.Equal(400, (await T.Purse(kim)).Coins); Say.Yes(await T.Spend(kim)); await TillShared.Sound(T);
     }
 }
 
@@ -127,8 +127,8 @@ public sealed class TillBack(TillShared s) : IClassFixture<TillShared>
     [Fact] public async Task PartGoesToAPerson()
     {
         var kim = Guid.NewGuid(); var o = await T.Bought(kim); await T.Bank(o, 100); await TillShared.Until(async () => (await T.Purse(kim)) is { Coins: 0, Frozen: 500 }, "the lot is frozen"); Say.Is(Refusals.NotEnough, await T.Spend(kim)); Say.Is(Refusals.Frozen, await T.GiveBack(kim, o));
-        Assert.Equal("part-refund", (await T.State()).Held.Single(h => h.Order == o).Why); Say.Yes(await T.Send<Yes>("/staff/till/release", new StaffOrderAsk(o, "tester"))); await Task.Delay(5000, TestContext.Current.CancellationToken);
-        Assert.Equal(500, (await T.Purse(kim)).Coins); await T.Bank(o, 200); await TillShared.Until(async () => (await T.Purse(kim)).Frozen == 500, "a further part freezes again"); await TillShared.Sound(T);
+        Assert.Equal("part-refund", (await T.State()).Held.Single(h => h.Order == o).Why); var once = new StaffOrderAsk(Guid.NewGuid().ToString(), o, "tester"); Say.Yes(await T.Send<Yes>("/staff/till/release", once)); await Task.Delay(5000, TestContext.Current.CancellationToken);
+        Assert.Equal(500, (await T.Purse(kim)).Coins); await T.Bank(o, 200); await TillShared.Until(async () => (await T.Purse(kim)).Frozen == 500, "a further part freezes again"); Say.Yes(await T.Send<Yes>("/staff/till/release", once)); Assert.Equal(500, (await T.Purse(kim)).Frozen); await TillShared.Sound(T);
     }
     [Fact] public async Task TwentyAskAtOnce()
     {
@@ -172,11 +172,27 @@ public sealed class TillTrouble
         await using var o = await OwnTill.Make(); var t = o.T; var kim = Guid.NewGuid(); var id = await t.Bought(kim); await t.Mood(new { denies = true }); Assert.Equal("paid", (await t.GiveBack(kim, id)).Ok.State);
         Assert.Equal(500, (await t.Purse(kim)).Coins); Say.Is(Refusals.TooLate, await t.GiveBack(kim, id)); Say.Yes(await t.Spend(kim)); await TillShared.Sound(t);
     }
+    /// <summary>TILL-7, 10: a part went back, staff wish the rest, the shop says no: a person looks at it again, it does not hang for ever.</summary>
+    [Fact] public async Task NoAfterAPart()
+    {
+        await using var o = await OwnTill.Make(); var t = o.T; var kim = Guid.NewGuid(); var id = await t.Bought(kim); await t.Bank(id, 100); await TillShared.Until(async () => (await t.State()).Held.Length == 1, "frozen"); await t.Mood(new { denies = true });
+        var wish = new StaffOrderAsk(Guid.NewGuid().ToString(), id, "tester"); Say.Yes(await t.Send<Yes>("/staff/till/give-back", wish)); await TillShared.Until(async () => (await t.State()).Held.Single() is { Hold: "staff", Why: "part-refund" }, "back to a person");
+        Say.Yes(await t.Send<Yes>("/staff/till/give-back", wish)); Assert.Equal("staff", (await t.State()).Held.Single().Hold); Say.Yes(await t.Send<Yes>("/staff/till/release", new StaffOrderAsk(Guid.NewGuid().ToString(), id, "tester"))); Assert.Equal(500, (await t.Purse(kim)).Coins); await TillShared.Sound(t);
+    }
+    /// <summary>TILL-11: an order given up after a day counts no longer against his limit, so his late yes takes no money.</summary>
+    [Fact] public async Task OldOrderIsNotCharged()
+    {
+        await using var o = await OwnTill.Make(); var t = o.T; var kim = Guid.NewGuid(); var id = (await t.Buy(kim)).Ok.Order; await t.MoveClock(TimeSpan.FromHours(25)); await TillShared.Until(async () => (await t.Purse(kim)).Orders.Single().State == "failed", "given up");
+        await t.Agree(id); Assert.Equal("failed", (await t.Finish(kim, id)).Ok.State); Assert.Equal("begun", (await t.Sales()).Single().State); await TillShared.Sound(t);
+    }
     /// <summary>TILL-10: a flood of paybacks nobody here asked for stops at 20 an hour; the rest is frozen until a person lets it through.</summary>
     [Fact] public async Task FloodOfPaybacks()
     {
         await using var o = await OwnTill.Make(); var t = o.T; var all = await Task.WhenAll(Enumerable.Range(0, 30).Select(async _ => { var who = Guid.NewGuid(); return (Who: who, Order: await t.Bought(who)); })); foreach (var x in all) await t.Bank(x.Order);
         await TillShared.Until(async () => (await t.State()).Held.Count(h => h.Why == "many-backs") == 10, "ten wait"); Assert.Equal(20L, await o.Stack.Ask<long>("select count(*) from till.orders where state = 'back'"));
+        // an hour later the shop tells it again: nobody has looked yet, so they still wait, and nobody frees them by mistake
+        await t.MoveClock(TimeSpan.FromMinutes(61)); await Task.Delay(5000, Stop); var held = (await t.State()).Held; Assert.Equal(10, held.Length); Say.Is(Refusals.Frozen, await t.Send<Yes>("/staff/till/release", new StaffOrderAsk(Guid.NewGuid().ToString(), held[0].Order, "tester")));
+        Say.Yes(await t.Send<Yes>("/staff/till/give-back", new StaffOrderAsk(Guid.NewGuid().ToString(), held[0].Order, "tester"))); await TillShared.Until(async () => (await t.State()).Held.Length == 9, "one alone is booked");
         Say.Yes(await t.Send<Yes>("/staff/till/let", new Yes())); await TillShared.Until(async () => (await t.State()).Held.Length == 0, "let through"); Assert.Equal(30L, await o.Stack.Ask<long>("select count(*) from till.orders where state = 'back'")); await TillShared.Sound(t);
     }
     /// <summary>TILL-9: books that do not add up shut the sales; a clean check brings it back; without any check they end by itself.</summary>
@@ -184,7 +200,7 @@ public sealed class TillTrouble
     {
         await using var o = await OwnTill.Make(new() { ["CheckSeconds"] = "1" }); var t = o.T; var kim = Guid.NewGuid(); await t.Bought(kim); await o.Stack.Sql("update till.lot set free = free - 1");
         await TillShared.Until(async () => (await t.State()) is { SalesUntil: null, Why: { } w } && w.StartsWith("books: lot"), "seen"); Say.Is(Refusals.SalesShut, await t.Buy(kim)); await o.Stack.Sql("update till.lot set free = free + 1"); await TillShared.Until(async () => (await t.Buy(kim)).No == null, "open again");
-        Say.Yes(await t.Send<Yes>("/staff/till/sales", new SalesAsk(false, "tester"))); await Task.Delay(2500, Stop); Say.Is(Refusals.SalesShut, await t.Buy(kim)); Say.Yes(await t.Send<Yes>("/staff/till/sales", new SalesAsk(true, "tester"))); await TillShared.Until(async () => (await t.Buy(kim)).No == null, "opened");
+        Say.Yes(await t.Send<Yes>("/staff/till/sales", new SalesAsk(Guid.NewGuid().ToString(), false, "tester"))); await Task.Delay(2500, Stop); Say.Is(Refusals.SalesShut, await t.Buy(kim)); Say.Yes(await t.Send<Yes>("/staff/till/sales", new SalesAsk(Guid.NewGuid().ToString(), true, "tester"))); await TillShared.Until(async () => (await t.Buy(kim)).No == null, "opened");
         await o.Stack.Sql("update till.sales set until = now() - interval '1 second', checked = now() + interval '1 day'"); Say.Is(Refusals.SalesShut, await t.Buy(kim));
     }
     /// <summary>TILL-11: the largest numbers there are stop the act and change nothing.</summary>
@@ -236,6 +252,15 @@ public sealed class TillRestore
         var states = (await s.Rows("select id::text as id, state from till.orders")).ToDictionary(x => (string)x["id"]!, x => (string)x["state"]!); Assert.All(paid, x => Assert.Contains(states[x], new[] { "paid", "back" }));
         foreach (var x in await t.Sales()) Assert.Equal(x.State switch { "charged" => "paid", "back" => "back", _ => states[x.Order] }, states[x.Order]); Assert.True(paid.Count > 20 && things.Count > 5, $"only {paid.Count} orders and {things.Count} things"); await TillShared.Sound(t);
         TestContext.Current.TestOutputHelper?.WriteLine($"TILL KILLS: {orders.Count} orders, {paid.Count} paid, {things.Count} things, all true afterwards");
+    }
+    /// <summary>TILL-8, 9: what a person shut stays shut after a restore. A line is missing in the journal: that act goes to staff, the rest of the books opens.</summary>
+    [Fact] public async Task ShutStaysShutAndALineIsMissing()
+    {
+        await using var o = await OwnTill.Make(); var (t, s, kim, lee) = (o.T, o.Stack, Guid.NewGuid(), Guid.NewGuid()); s.KillAll(); await s.Backup(); foreach (var l in await s.StartAll()) Assert.StartsWith("READY", l); await TillShared.Ready(t);
+        await t.Bought(kim); var second = await t.Bought(kim); Say.Yes(await t.Spend(kim, "coat")); Assert.Equal("back", (await t.GiveBack(kim, second)).Ok.State); Say.Yes(await t.Spend(kim)); await t.Bought(lee); Say.Yes(await t.Send<Yes>("/staff/till/sales", new SalesAsk(Guid.NewGuid().ToString(), false, "tester")));
+        s.KillAll(); var f = s.TillFile.Path; await File.WriteAllTextAsync(f, string.Concat((await File.ReadAllLinesAsync(f, Stop)).Where(l => !l.Contains("\"back\"")).Select(l => l + "\n")), Stop); await s.Restore(); var (code, said) = await s.Open(till: true); Assert.True(code == 0, said); foreach (var l in await s.StartAll()) Assert.StartsWith("READY", l);
+        Assert.Equal(500, (await t.Purse(lee)).Coins); await Task.Delay(3000, Stop); Say.Is(Refusals.SalesShut, await t.Buy(lee)); var now = await t.State(); Assert.Equal("staff", now.Why); Assert.Contains(now.Strange, x => x.Said.Contains("more than was there"));
+        await TillShared.Until(async () => (await t.Purse(kim)).Orders.Any(x => x.State == "back"), "the shop's report heals what the file lost"); await TillShared.Sound(t);
     }
     /// <summary>TILL-12: while the journal cannot be written nobody hears yes, and the shop hears of no new order.</summary>
     [Fact] public async Task JournalAway()

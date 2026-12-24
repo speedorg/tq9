@@ -12,6 +12,7 @@ public sealed record HoldEntry(string Order, string Hold, string? Why, long Part
 public sealed record FreeEntry(string Order, bool Denied, string? By);
 public sealed record BackEntry(string Order, string How);
 public sealed record GiftEntry(string Lot, Guid Account, long Coins, string By, string Reason);
+public sealed record SalesEntry(string Till, bool Open, string By);
 
 /// <summary>Who has how many coins, from which order, and what they became. Every act holds the purse of the person first.</summary>
 public sealed class Books(TillSettings set)
@@ -32,6 +33,8 @@ public sealed class Books(TillSettings set)
         if (await t.One<Guid?>("select account from till.orders where id = @id", new { id }) is not { } owner) return null;
         await Hold(t, owner); return await t.One<Order>(OrderRow + " where id = @id", new { id });
     }
+    /// <summary>His coins, and those under way.</summary>
+    static Task<long> Has(Tx t, Guid account) => t.One<long>("select ((select coalesce(sum(free), 0) from till.lot where account = @account) + (select coalesce(sum(coins), 0) from till.orders where account = @account and state = 'asked'))::bigint", new { account });
     static Task<Lot?> LotOf(Tx t, long id) => t.One<Lot>(LotRow + " where id = @id", new { id });
     static long Number(string s) => long.TryParse(s, out var n) && n > 0 ? n : throw new Refuse(Refusals.NoSuchOrder, 404);
 
@@ -47,8 +50,7 @@ public sealed class Books(TillSettings set)
         if (await t.One<(long Coins, long Cents)?>("select coins, cents from till.pack where sku = @pack and for_sale", new { pack }) is not { } p) throw new Refuse(Refusals.NoSuchWare, 404);
         if (p.Cents != cents) throw new Refuse(Refusals.PriceChanged, 409);
         if (await t.One<long>("select count(*) from till.orders where account = @account and state = 'asked'", new { account }) >= 5) throw new Refuse(Refusals.TooMany);
-        var has = await t.One<long>("select ((select coalesce(sum(free), 0) from till.lot where account = @account) + (select coalesce(sum(coins), 0) from till.orders where account = @account and state = 'asked'))::bigint", new { account });
-        if (has + p.Coins > set.MostCoins) throw new Refuse(Refusals.PurseFull);
+        if (await Has(t, account) + p.Coins > set.MostCoins) throw new Refuse(Refusals.PurseFull);
         for (var turn = 0; ; turn++)
         {
             var id = Fresh(t, life);
@@ -86,9 +88,10 @@ public sealed class Books(TillSettings set)
             case "back": await Back(t, o); return;
             default: await Strange(t, said.Order, "a word we do not know: " + said.State); return;
         }
-        await t.Do("update till.orders set ask_at = null where id = @id and not exists (select from till.lot l where l.id = orders.id and l.hold = 'wish')", new { id });
+        await Quiet(t, id);
     }
-    static Task Quiet(Tx t, long id) => t.Do("update till.orders set ask_at = null where id = @id", new { id });
+    /// <summary>Nothing more to ask the shop, unless a wish still waits.</summary>
+    static Task Quiet(Tx t, long id) => t.Do("update till.orders set ask_at = null where id = @id and not exists (select from till.lot l where l.id = orders.id and l.hold = 'wish')", new { id });
     static async Task Paid(Tx t, Order o)
     {
         if (o.State is "paid" or "back") return;             // heard before; "back" is the last word
@@ -137,15 +140,15 @@ public sealed class Books(TillSettings set)
     // ---------------------------------------------------------------- giving back
 
     /// <summary>TILL-7: the lot is frozen and the wish written, here and in the journal; only then the shop is called. Nothing is given back on any other road.</summary>
-    public async Task Wish(Tx t, long id, Guid? account, string? by)
+    public async Task Wish(Tx t, long id, Guid? account, string? by, Guid? request = null)
     {
         if (await Held(t, id) is not { } o || account is { } a && a != o.Account) throw new Refuse(Refusals.NoSuchOrder, 404);
-        if (o.State == "back") return;
+        if (request is { } r && await t.Did(r, "hold", "order", id.ToString()) || o.State == "back") return;       // sent late once more: it does not wish again after a no
         if (await LotOf(t, id) is not { } l) throw new Refuse(Refusals.NotPaid, 409);
-        if (l.Hold == "wish") return;
+        if (l.Hold == "wish" && by == null) return;
         if (l.Hold != null && by == null) throw new Refuse(Refusals.Frozen, 409);
         if (by == null && (l.Denied || o.Made < t.Now.AddDays(-set.WishDays))) throw new Refuse(Refusals.TooLate, 409);
-        var e = new HoldEntry(id.ToString(), "wish", null, o.PartCents, by); await t.Journal("hold", e); await SetHold(t, e);
+        var e = new HoldEntry(id.ToString(), "wish", null, o.PartCents, by); await t.Journal("hold", e, request); await SetHold(t, e);
         await t.Do("update till.orders set ask_at = @Now, asks = 0 where id = @id", new { id, t.Now });
     }
     static async Task SetHold(Tx t, HoldEntry e)
@@ -154,11 +157,12 @@ public sealed class Books(TillSettings set)
         await t.Do("update till.lot set hold = @Hold, hold_why = @Why where id = @id and not gone", new { id, e.Hold, e.Why });
         await t.Do("update till.orders set part_cents = greatest(part_cents, @PartCents), ask_at = null where id = @id", new { id, e.PartCents });
     }
-    /// <summary>The shop said no for good: the coins are free again, and he cannot wish it a second time.</summary>
+    /// <summary>The shop said no for good: the coins are free again, and he cannot wish it a second time. If a part went back before, a person looks at it again.</summary>
     public async Task Deny(Tx t, long id)
     {
-        if (await Held(t, id) is null || await LotOf(t, id) is not { Hold: "wish" }) return;
+        if (await Held(t, id) is not { } o || await LotOf(t, id) is not { Hold: "wish" }) return;
         var e = new FreeEntry(id.ToString(), true, null); await t.Journal("free", e); await SetFree(t, e);
+        if (o.PartCents > 0) { var h = new HoldEntry(id.ToString(), "staff", "part-refund", o.PartCents, null); await t.Journal("hold", h); await SetHold(t, h); }
     }
     static async Task SetFree(Tx t, FreeEntry e)
     {
@@ -166,7 +170,7 @@ public sealed class Books(TillSettings set)
         await t.Do("update till.lot set hold = null, hold_why = null, denied = denied or @Denied where id = @id and not gone", new { id, e.Denied }); await Quiet(t, id);
     }
 
-    /// <summary>TILL-5, 10: the money went back at the shop. Too many of these in one hour, and a person looks first: the lot stays frozen meanwhile.</summary>
+    /// <summary>TILL-5, 10: the money went back at the shop. Too many of these in one hour, and a person looks first: the lot stays frozen until he says so, however long that takes.</summary>
     async Task Back(Tx t, Order o)
     {
         if (o.State == "back") return;
@@ -174,7 +178,7 @@ public sealed class Books(TillSettings set)
         if (lot is { Gone: false } && how == "shop")
         {
             await t.Do("select one from till.sales for update");           // counted one after the other
-            if (await t.One<bool>("select (let_until is null or let_until <= @Now) and (select count(*) from till.orders where back_how = 'shop' and back_at > @from) >= @MostBacks from till.sales", new { t.Now, from = t.Now.AddHours(-1), set.MostBacks }))
+            if (await t.One<bool>("select (let_until is null or let_until <= @Now) and (@waits or (select count(*) from till.orders where back_how = 'shop' and back_at > @from) >= @MostBacks) from till.sales", new { waits = lot.HoldWhy == "many-backs", t.Now, from = t.Now.AddHours(-1), set.MostBacks }))
             {
                 if (lot.HoldWhy != "many-backs") { var h = new HoldEntry(o.Id.ToString(), "staff", "many-backs", o.PartCents, null); await t.Journal("hold", h); await SetHold(t, h); }
                 return;
@@ -198,8 +202,9 @@ public sealed class Books(TillSettings set)
     public async Task<string> Gift(Tx t, Guid account, Guid request, long coins, string by, string reason, long life)
     {
         await Hold(t, account);
-        if (await t.Did(request, "gift", "account", account)) return "again";
+        if (await t.Did(request, "gift", "account", account)) return (await t.One<string>("select body ->> 'lot' from till.journal where id = @request", new { request }))!;
         if (coins is < 1 or > 1_000_000) throw new Refuse(Refusals.BadRequest);
+        if (await Has(t, account) + coins > set.MostCoins) throw new Refuse(Refusals.PurseFull);
         long id; do id = Fresh(t, life); while (await t.One<bool>("select exists (select from till.orders where id = @id) or exists (select from till.lot where id = @id)", new { id }));
         var e = new GiftEntry(id.ToString(), account, coins, by, reason); await t.Journal("gift", e, request); await SetGift(t, e, t.Now); return e.Lot;
     }
@@ -208,14 +213,21 @@ public sealed class Books(TillSettings set)
         await Hold(t, e.Account);
         await t.Do("insert into till.lot (id, account, bought, size, free, made) values (@id, @Account, false, @Coins, @Coins, @made)", new { id = long.Parse(e.Lot), e.Account, e.Coins, made });
     }
-    /// <summary>A person has looked at a frozen lot and lets it go on.</summary>
-    public async Task Release(Tx t, long id, string by)
+    /// <summary>A person has looked at a lot that was paid back in part and lets it go on. Money that went back whole is never released: "let" books it, or a give-back for this one.</summary>
+    public async Task Release(Tx t, long id, string by, Guid request)
     {
         if (await Held(t, id) is null || await LotOf(t, id) is not { } l) throw new Refuse(Refusals.NoSuchOrder, 404);
-        if (l.Hold == null) return;
-        if (l.Hold != "staff") throw new Refuse(Refusals.Frozen, 409);       // the shop was asked already: its answer decides
-        var e = new FreeEntry(id.ToString(), false, by); await t.Journal("free", e); await SetFree(t, e);
+        if (await t.Did(request, "free", "order", id.ToString())) return;          // sent late once more: it frees no later hold
+        if (l.Hold == "wish" || l.HoldWhy == "many-backs") throw new Refuse(Refusals.Frozen, 409);       // the shop was asked already: its answer decides
+        var e = new FreeEntry(id.ToString(), false, by); await t.Journal("free", e, request); await SetFree(t, e);
     }
+    /// <summary>Staff shut the sales, or open them (then the next check decides). In the journal: a restore must not open what a person shut.</summary>
+    public static async Task Sales(Tx t, bool open, string by, Guid request)
+    {
+        await t.Do("select one from till.sales for update"); if (await t.Did(request, "sales", "till", "till")) return;
+        var e = new SalesEntry("till", open, by); await t.Journal("sales", e, request); await SetSales(t, e);
+    }
+    static Task SetSales(Tx t, SalesEntry e) => t.Do("update till.sales set until = null, checked = null, why = case when @Open then 'opened' else 'staff' end", new { e.Open });
     /// <summary>For one hour more paybacks go through than usual, and those that waited are looked at again.</summary>
     public async Task Let(Tx t)
     {
@@ -237,8 +249,8 @@ public sealed class Books(TillSettings set)
 
     public async Task<PurseAnswer> Purse(Tx t, Guid account)
     {
-        var lots = await t.Many<Lot>(LotRow + " where account = @account and not gone order by made, id", new { account }); var orders = await t.Many<Order>(OrderRow + " where account = @account order by made desc, id limit 100", new { account });
-        var things = await t.Many<(Guid Id, string Sku, long Coins, DateTimeOffset Made)>("select id, sku, coins, made from till.spending where account = @account and ended is null order by made desc, id limit 1000", new { account });
+        var lots = await t.Many<Lot>(LotRow + " where account = @account and not gone order by made, id", new { account }); var orders = await t.Many<Order>(OrderRow + " where account = @account and (state <> 'failed' or made > @from) order by made desc, id", new { account, from = t.Now.AddDays(-30) });
+        var things = await t.Many<(Guid Id, string Sku, long Coins, DateTimeOffset Made)>("select id, sku, coins, made from till.spending where account = @account and ended is null order by made desc, id", new { account });
         return new(lots.Where(l => l.Hold == null).Sum(l => l.Free), lots.Where(l => l.Hold != null).Sum(l => l.Free), [.. things.Select(x => new PurseThing(x.Id.ToString(), x.Sku, x.Coins, x.Made))],
             [.. orders.Select(o => new PurseOrder(o.Id.ToString(), o.Pack, o.Coins, o.Cents, o.State, lots.FirstOrDefault(l => l.Id == o.Id)?.Hold, o.Made))]);
     }
@@ -256,7 +268,7 @@ public sealed class Books(TillSettings set)
             where case o.state when 'paid' then l.id is null or l.gone or not l.bought or l.size <> o.coins or l.account <> o.account when 'back' then l.id is not null and not l.gone else l.id is not null end
         union all select 'lot ' || l.id || ' has no order' from till.lot l where l.bought and not exists (select from till.orders o where o.id = l.id)
         limit 10) x
-        """);
+        """, null, 60);
 
     // ---------------------------------------------------------------- after a restore
 
@@ -273,10 +285,13 @@ public sealed class Books(TillSettings set)
         {
             case "asked": await SetAsked(t, Of<AskedEntry>(), a.At); break;
             case "paid": { var e = Of<PaidEntry>(); if (await Known(e.Order)) await SetPaid(t, e, a.At); break; }
-            case "spent": { var e = Of<SpentEntry>(); foreach (var p in e.Parts) if (!await Known(p.Lot, "lot")) return; await SetSpent(t, e, a.At); break; }
+            case "spent": { var e = Of<SpentEntry>(); foreach (var p in e.Parts) if (!await Known(p.Lot, "lot")) return;
+                foreach (var p in e.Parts) if (await LotOf(t, long.Parse(p.Lot)) is not { } l || l.Free < p.Coins) { await Strange(t, p.Lot, "journal: spent more than was there"); return; }
+                await SetSpent(t, e, a.At); break; }
             case "hold": { var e = Of<HoldEntry>(); if (await Known(e.Order)) await SetHold(t, e); break; }
             case "free": { var e = Of<FreeEntry>(); if (await Known(e.Order)) await SetFree(t, e); break; }
             case "back": { var e = Of<BackEntry>(); if (await Known(e.Order)) await SetBack(t, e, a.At); break; }
+            case "sales": await SetSales(t, Of<SalesEntry>()); break;
             case "gift": await SetGift(t, Of<GiftEntry>(), a.At); break;
             default: throw new InvalidOperationException($"the journal has an act this program does not know: {a.Kind}");
         }

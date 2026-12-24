@@ -86,8 +86,8 @@ namespace Online.Contract
     public sealed record PurseOrder(string Order, string Pack, long Coins, long Cents, string State, string? Hold, DateTimeOffset Made);
     public sealed record PurseAnswer(long Coins, long Frozen, PurseThing[] Things, PurseOrder[] Orders);
     public sealed record GiftAsk(string Request, string Account, long Coins, string By, string Reason);
-    public sealed record StaffOrderAsk(string Order, string By);
-    public sealed record SalesAsk(bool Open, string By);
+    public sealed record StaffOrderAsk(string Request, string Order, string By);
+    public sealed record SalesAsk(string Request, bool Open, string By);
     public sealed record HeldLot(string Order, string Account, string Hold, string? Why, long Size, int Asks);
     public sealed record StrangeWord(string Order, string Said, DateTimeOffset At);
     public sealed record TillAnswer(DateTimeOffset? SalesUntil, string? Why, long Waiting, HeldLot[] Held, StrangeWord[] Strange);
