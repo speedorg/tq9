@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
@@ -39,10 +40,9 @@ public sealed class TillLine : IDisposable
             catch (Exception e) when (e is HttpRequestException or TaskCanceledException or JsonException) { }
         throw new Refuse(Refusals.TryAgain, 503) { RetryAfter = 2 };
     }
-    /// <summary>What he has and still owns. Without a till nobody has anything.</summary>
+    /// <summary>What he has and still owns. Without a till nobody can say.</summary>
     public async Task<PurseThing[]> Things(Guid account)
     {
-        if (!There) return [];
         var (status, text, _) = await Ask("/v1/purse", "{}", account, "", 5);
         return status == 200 && JsonSerializer.Deserialize(text, typeof(PurseAnswer), Json.Default) is PurseAnswer p ? p.Things : throw new Refuse(Refusals.TryAgain, 503) { RetryAfter = 5 };
     }
@@ -71,10 +71,13 @@ static class Purse
             // the time first: what was taken back before it is in no statement with this number or a higher one
             var (person, now) = await Act(h, async t =>
             {
-                await h.Of<Accounts>().Hold(t, me); if (!(await h.Of<Passes>().As(t, community, [me.Account])).TryGetValue(me.Account, out var p)) throw new Refuse(Refusals.NotYours, 403); return (p, t.Now);
+                await h.Of<Accounts>().Hold(t, me); if (!(await h.Of<Passes>().As(t, community, [me.Account])).TryGetValue(me.Account, out var p)) throw new Refuse(Refusals.NotYours, 403);
+                await TripRequests.Time(h, t); return (p, t.Now);        // one clock for all copies of the door: a later one is never lower
             });
-            var rows = Rows(await h.Of<TillLine>().Things(me.Account), h.Of<KeyFolder>().Hash, community); var until = now + LooksLife;
-            var (keys, text) = h.Of<Signers>().Both(Kinds.Looks, JsonSerializer.SerializeToUtf8Bytes(new LooksBody(h.Of<DoorSettings>().World, community.ToString(), now.ToUnixTimeMilliseconds(), now.ToUnixTimeSeconds(), until.ToUnixTimeSeconds(), person.ToString(), rows), Json.Default.LooksBody));
+            var rows = Rows(await h.Of<TillLine>().Things(me.Account), h.Of<KeyFolder>().Hash, community); var day = new DateTimeOffset(now.UtcDateTime.Date, TimeSpan.Zero); var until = day + LooksLife;
+            // two cities that lay their statements side by side find no moment that is the same: only the day, and a number that starts elsewhere for each
+            var number = now.ToUnixTimeMilliseconds() + (long)(BinaryPrimitives.ReadUInt64BigEndian(HMACSHA256.HashData(h.Of<KeyFolder>().Hash, Encoding.UTF8.GetBytes($"looks-number:{community}:{person}"))) >> 24);
+            var (keys, text) = h.Of<Signers>().Both(Kinds.Looks, JsonSerializer.SerializeToUtf8Bytes(new LooksBody(h.Of<DoorSettings>().World, community.ToString(), number, day.ToUnixTimeSeconds(), until.ToUnixTimeSeconds(), person.ToString(), rows), Json.Default.LooksBody));
             return Say(new LooksAnswer(keys, text, until));
         }).WithMetadata(new May(Who.Player, "/v1/looks"));
 

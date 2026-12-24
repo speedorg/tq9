@@ -43,7 +43,7 @@ namespace Online.Contract
         [property: JsonPropertyName("iss")] string World, [property: JsonPropertyName("aud")] string Community, [property: JsonPropertyName("num")] long Number, [property: JsonPropertyName("iat")] long At,
         [property: JsonPropertyName("exp"), JsonRequired] long Until, [property: JsonRequired] string Who, [property: JsonPropertyName("pk"), JsonRequired] string PlayerKey, [property: JsonRequired] string Pc, [property: JsonRequired] string Life);
     /// <summary>What a person may wear and use in one community: brought by his own PC, true without us for 30 days (LOOKS).</summary>
-    /// <param name="Number">Our time in milliseconds before we looked. A lower one than the city has is older.</param>
+    /// <param name="Number">Rises with our time, taken before we looked; for each city and person it starts somewhere else. A lower one than the city has is older.</param>
     /// <param name="Until">In seconds. Later the city wants a fresh one; whether it takes the old one while none can be had, the city decides.</param>
     public sealed record LooksBody(
         [property: JsonPropertyName("iss")] string World, [property: JsonPropertyName("aud")] string Community, [property: JsonPropertyName("num")] long Number, [property: JsonPropertyName("iat")] long At,
@@ -76,6 +76,8 @@ namespace Online.Contract
         readonly HashSet<string> withdrawn;
         Dictionary<string, KeyRow> rows = new Dictionary<string, KeyRow>();
         public string Text { get; private set; } = "";
+        /// <summary>Rises with each new list and each key that we hear is withdrawn: what was checked before is checked again.</summary>
+        public int Changes { get; private set; }
         public long Number { get; private set; }
         public KeyRow[] Rows { get; private set; } = Array.Empty<KeyRow>();
 
@@ -94,13 +96,14 @@ namespace Online.Contract
             var body = Signed.Open(text, Kinds.Keys, Json.Default.KeysBody, world, null, kid => roots.TryGetValue(kid, out var r) ? r : null, out var why);
             if (body == null) return why;
             if (body.Keys == null || body.Keys.Any(k => k?.Kid == null || k.Kind == null || k.Public == null) || body.Keys.Select(k => k.Kid).Distinct().Count() != body.Keys.Length || body.Keys.Any(k => roots.ContainsKey(k.Kid) || roots.ContainsValue(k.Public) || !IsKey(k.Public)) || body.Keys.Select(k => k.Public).Distinct().Count() != body.Keys.Length) return Refusals.BrokenText;
-            foreach (var k in body.Keys.Where(k => k.Withdrawn)) withdrawn.Add(k.Kid);
+            foreach (var k in body.Keys.Where(k => k.Withdrawn)) Gone(k.Kid);
             if (body.Number <= Number) return Refusals.NotNewer;
-            Text = text; Number = body.Number; Rows = body.Keys; rows = body.Keys.ToDictionary(k => k.Kid); return null;
+            Changes++; Text = text; Number = body.Number; Rows = body.Keys; rows = body.Keys.ToDictionary(k => k.Kid); return null;
         }
+        void Gone(string kid) { if (withdrawn.Add(kid)) Changes++; }
         static bool IsKey(string open) { using var k = Paper.PublicKey(open); return k != null; }
         /// <summary>What another copy of the same program knows: only ever more.</summary>
-        public void Learn(KeysMemory other) { foreach (var k in other.Withdrawn) withdrawn.Add(k); if (other.Text != "") Take(other.Text); }
+        public void Learn(KeysMemory other) { foreach (var k in other.Withdrawn) Gone(k); if (other.Text != "") Take(other.Text); }
         public bool Withdrawn(string kid) => withdrawn.Contains(kid);
         /// <summary>null = no key of this name may sign this kind.</summary>
         public string? Of(string kind, string kid) => !withdrawn.Contains(kid) && rows.TryGetValue(kid, out var k) && k.Kind == kind ? k.Public : null;

@@ -70,6 +70,7 @@ namespace Online.Contract
             return "after=" + After + "&ask=" + asked;
         }
         /// <summary>The list of our keys, from whoever brings it: a player has it with his pass. So a city that cannot reach us learns of a new key and of a withdrawn one (KEY-6).</summary>
+        public int KeyChanges => keys.Changes;
         public string? TakeKeys(string text) => text == keys.Text ? null : keys.Take(text);
 
         /// <summary>Takes over an answer. The same one twice changes nothing, and neither does an older one that arrives late. null = taken over; else why not, and then nothing in it counts but the list of keys.</summary>
@@ -113,16 +114,20 @@ namespace Online.Contract
         }
         /// <summary>An order to all cities counts only by its text, signed with the second key; the words beside it are only for reading. The text is kept as it is and looked at whenever our keys change:
         /// its key may come to us after it, and may be withdrawn later. Without a good text the number is taken and nothing else: it must not stop the orders after it.</summary>
-        void Call(Order i) { if (i.Text != null && i.Text.Length <= Paper.MaxLength && !(m.Back ?? Array.Empty<string>()).Contains(i.Text)) m = m with { Back = (m.Back ?? Array.Empty<string>()).Append(i.Text).ToArray() }; }
-        (string[]? Texts, string Keys, BulkBody[] Good) looked = (null, "", Array.Empty<BulkBody>());
+        void Call(Order i)
+        {
+            var all = m.Back ?? Array.Empty<string>(); if (i.Text == null || i.Text.Length > Paper.MaxLength || all.Contains(i.Text)) return;
+            if (keys.Open(i.Text, Kinds.Bulk, Json.Default.BulkBody, null, out var why) is { } b ? b.Fits() : why == Refusals.WrongKey) m = m with { Back = all.Append(i.Text).ToArray() };
+        }
+        (string[]? Texts, int Keys, BulkBody[] Good) looked = (null, -1, Array.Empty<BulkBody>());
         /// <summary>All that count, also those whose time has not come: for the owner to see.</summary>
         public IReadOnlyList<BulkBody> Backs()
         {
-            if (m.Back != looked.Texts || keys.Text != looked.Keys) looked = (m.Back, keys.Text, (m.Back ?? Array.Empty<string>()).Select(t => keys.Open(t, Kinds.Bulk, Json.Default.BulkBody, null, out _)).Where(b => b != null && b.Fits()).Select(b => b!).ToArray());
+            if (m.Back != looked.Texts || keys.Changes != looked.Keys) looked = (m.Back, keys.Changes, (m.Back ?? Array.Empty<string>()).Select(t => keys.Open(t, Kinds.Bulk, Json.Default.BulkBody, null, out _)).Where(b => b != null && b.Fits()).Select(b => b!).GroupBy(b => (b.Kind, b.What)).Select(g => g.OrderBy(b => b.From).First()).ToArray());
             return looked.Good;
         }
-        /// <summary>Did we call this file (by its SHA-256) or this program (by its version) back, and has its time come? By our own time if we told it: a clock that is a little ahead must not shorten the wait.</summary>
-        public bool IsBack(string kind, string what) { var here = Now(); var now = (Said() is { } t && t < here ? t : here).ToUnixTimeSeconds(); return Backs().Any(c => c.Kind == kind && c.What == what && c.From <= now); }
+        /// <summary>Did we call this file (by its SHA-256) or this program (by its version) back, and has its time come? By our own time if we told it, else a little later than its clock says: one that is ahead must not shorten the wait.</summary>
+        public bool IsBack(string kind, string what) { var here = Now(); var now = (Said() is { } t ? t < here ? t : here : here - Slack).ToUnixTimeSeconds(); return Backs().Any(c => c.Kind == kind && c.What == what && c.From <= now); }
         /// <summary>Does it stand in our list, as far as we told it?</summary>
         public bool Listed => !(m.Unlisted > Now().ToUnixTimeSeconds());
         string[] With(string by) => m.By == null ? new[] { by } : m.By.Contains(by) ? m.By : m.By.Append(by).ToArray();
@@ -159,7 +164,7 @@ namespace Online.Contract
             var c = Paper.Text(b); open[c] = now + ChallengeLife; return c;
         }
 
-        /// <summary>What this person may wear here, or null and why not (LOOKS-2). The city keeps the newest text of each and asks again after a start or a new list of keys: one signed with a key that was withdrawn since counts no more.</summary>
+        /// <summary>What this person may wear here, or null and why not (LOOKS-2). The city keeps the newest text of each and asks again after a start and whenever KeyChanges has risen: one signed with a key that was withdrawn since counts no more.</summary>
         /// <param name="had">The text it has of him already: an older one does not take its place. One that counts no more is in nobody's way.</param>
         public LooksBody? Looks(string text, string person, string? had, out string why)
         {

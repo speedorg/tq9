@@ -72,6 +72,7 @@ public sealed partial class Trips
         if (e.Before == null && await t.Do("update travel.world set life = @Life where community = @Community and life is null and lives = 1", e) == 1) return;
         await t.Do("insert into travel.life (community, life) select @Community, x from (select life from travel.world where community = @Community union select @Before) as o(x) where x is not null and x <> @Life on conflict do nothing", e);
         await t.Do("update travel.world set life = @Life, lives = lives + 1, older = greatest(older, given), given = null where community = @Community and life is distinct from @Life", e);
+        await t.Do("update travel.call set old = true where by = @Community and not old", e);
     }
     static Task SetEnd(Tx t, EndEntry e) => t.Do("update travel.centre set ended = coalesce(ended, @Now), last = coalesce(last, @Last)", new { t.Now, e.Last });
     /// <summary>END-4: from now on no permission and no departure, for good; what brings people home still works. It waits for every permission that is being given, and only then looks at the clock: so the time it says is later than all of them.</summary>
@@ -151,6 +152,8 @@ public sealed partial class Trips
     {
         // and which life of a community is the newest nobody knows: each has to name its own again and to ask what we know
         if (lost) { await t.Do("update travel.centre set shut = @Now", new { t.Now }); await t.Do("insert into travel.world (community) select id from communities.community on conflict do nothing"); await t.Do("update travel.world set life = null, lives = lives + 1"); }
+        // which answers a city has on its disk already the copy does not know: they are told again, but they accuse nobody
+        await t.Do("update travel.call set old = true where not old");
         await AllNow(t);
         return await t.One<bool>("select shut is not null from travel.centre") ? "the trips stay shut until staff open them" : $"{await t.One<long>("select count(*) from travel.person where at <> home")} people are away";
     }

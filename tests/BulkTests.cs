@@ -24,7 +24,7 @@ public sealed class Calls
         {
             await city.Listen(); Assert.False(city.Gate.IsBack(NewsKinds.FileBack, File)); Assert.True(city.Gate.IsBack(NewsKinds.Build, "0.9.1")); Assert.False(city.Gate.IsBack(NewsKinds.Build, "0.9.2")); Assert.Equal(2, city.Gate.Backs().Count);
         }
-        await c.MoveClock(TimeSpan.FromMinutes(61)); await one.Listen(); Assert.True(one.Gate.IsBack(NewsKinds.FileBack, File)); Assert.False(one.Gate.IsBack(NewsKinds.FileBack, Other)); one.Restart(); Assert.True(one.Gate.IsBack(NewsKinds.FileBack, File));
+        await c.MoveClock(TimeSpan.FromMinutes(66)); await one.Listen(); Assert.True(one.Gate.IsBack(NewsKinds.FileBack, File)); Assert.False(one.Gate.IsBack(NewsKinds.FileBack, Other)); one.Restart(); Assert.True(one.Gate.IsBack(NewsKinds.FileBack, File));
         // the second key was stolen: nothing it signed counts, and another one may sign the same
         s.NewKey(Kinds.Bulk, "b2"); s.WithdrawKey("b1"); await Known(o); await one.Listen(); Assert.False(one.Gate.IsBack(NewsKinds.FileBack, File)); Assert.Empty(one.Gate.Backs()); Say.Is(Refusals.WrongKey, await Send(c, text));
         Say.Yes(await Send(c, s.SignBulk("b2", Body(s, NewsKinds.FileBack, File)))); await one.Listen(); Assert.True(one.Gate.IsBack(NewsKinds.FileBack, File));
@@ -53,11 +53,13 @@ public sealed class Calls
     [Fact] public async Task KeyComesLater()
     {
         await using var o = await Own.Make(); var (s, c) = (o.Stack, o.C); var city = await c.NewCity(await c.Enter("one")); var o1 = await city.Listen(); var before = s.KeysNow; s.NewKey(Kinds.Bulk, "b1"); var now = s.Now.ToUnixTimeSeconds();
-        var soon = s.SignBulk("b1", Body(s, NewsKinds.Build, "7", 200)); var good = s.SignBulk("b1", Body(s, NewsKinds.FileBack, File)); var n = o1.Next;
+        var soon = s.SignBulk("b1", Body(s, NewsKinds.Build, "7", 200)); var good = s.SignBulk("b1", Body(s, NewsKinds.FileBack, File) with { At = now - 600, From = now - 600 }); var n = o1.Next;
         Assert.Null(city.Gate.Take(new(before, s.SignWith("orders-o1.pem", Kinds.Orders, "o1", JsonSerializer.SerializeToUtf8Bytes(o1 with { After = n, Next = n + 2, Orders = [new(n + 1, NewsKinds.FileBack, null, 1, null, null, File, good), new(n + 2, NewsKinds.Build, null, 1, null, null, "7", soon)], Ask = null }, Json.Default.OrdersBody)))));
         Assert.False(city.Gate.IsBack(NewsKinds.FileBack, File)); city.Restart(); Assert.Null(city.Gate.TakeKeys(s.KeysNow)); Assert.True(city.Gate.IsBack(NewsKinds.FileBack, File));
         // its clock is four minutes fast, which it may be; what counts in three minutes does not count yet
-        var fast = new Fast(TimeSpan.FromMinutes(4)); var gate = new CityGate(city.Gate.Memory(), fast, city.Open, s.Roots); Assert.Null(gate.Take((await c.Get<NewsAnswer>("/v1/news?" + gate.Question(), city.Auth)).Ok)); Assert.True(gate.IsBack(NewsKinds.FileBack, File)); Assert.False(gate.IsBack(NewsKinds.Build, "7"));
+        var fast = new Fast(TimeSpan.FromMinutes(4)); var gate = new CityGate(city.Gate.Memory(), fast, city.Open, s.Roots); Assert.False(gate.IsBack(NewsKinds.Build, "7")); Assert.Null(gate.Take((await c.Get<NewsAnswer>("/v1/news?" + gate.Question(), city.Auth)).Ok)); Assert.True(gate.IsBack(NewsKinds.FileBack, File)); Assert.False(gate.IsBack(NewsKinds.Build, "7"));
+        // an older list, which somebody brings, says that the key was withdrawn: from then on it counts no more
+        var changes = gate.KeyChanges; Assert.Equal(Refusals.NotNewer, gate.TakeKeys(s.KeyList(1, s.Book.Rows.Select(k => k.Kid == "b1" ? k with { Withdrawn = true } : k)))); Assert.False(gate.IsBack(NewsKinds.FileBack, File)); Assert.Empty(gate.Backs()); Assert.True(gate.KeyChanges > changes);
     }
     sealed class Fast(TimeSpan by) : TimeProvider { public override DateTimeOffset GetUtcNow() => base.GetUtcNow() + by; }
     /// <summary>Hundreds of the longest texts there can be: page after page, none of them too long, none lost.</summary>
@@ -65,7 +67,7 @@ public sealed class Calls
     {
         await using var o = await Own.Make(); var (s, c) = (o.Stack, o.C); var city = await c.NewCity(await c.Enter("one")); var o1 = await city.Listen(); var entry = await s.Ask<Guid>("select id from shell.journal limit 1");
         await s.Sql($"insert into communities.bulk (id, kind, what, text, made) select gen_random_uuid(), 'build-dangerous', 'v' || i, rpad(i || '-', 2048, 'x'), now() from generate_series(1, 900) i; insert into communities.news (community, n, kind, entry, at, bulk) select '{city.Id}', {o1.Next} + row_number() over (order by b.id), b.kind, '{entry}', now(), b.id from communities.bulk b; update communities.community set news = {o1.Next + 900}");
-        for (var i = 0; i < 9 && city.Gate.Memory().Back?.Length != 900; i++) { var a = (await city.News()).Ok; Assert.InRange(a.Orders.Length, 1, Signed.MaxLength); Assert.Null(city.Gate.Take(a)); } Assert.Equal(900, city.Gate.Memory().Back!.Length); Assert.Empty(city.Gate.Backs());
+        for (var i = 0; i < 9 && city.Gate.After != $"{o1.Next + 900}"; i++) { var a = (await city.News()).Ok; Assert.InRange(a.Orders.Length, 1, Signed.MaxLength); Assert.Null(city.Gate.Take(a)); } Assert.Equal($"{o1.Next + 900}", city.Gate.After); Assert.Null(city.Gate.Memory().Back);
     }
     [Fact] public async Task WhoeverRegistersNow()
     {

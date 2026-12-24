@@ -57,12 +57,16 @@ public sealed class Words(Shared s) : Backend(s)
     /// <summary>WORD-4: the city falls over right after a departure, and a copy from before it is put back. One of two things says so before it opens.</summary>
     [Fact] public async Task PutBackAfterADeparture()
     {
-        var l = await Land.Make(C, Environment.TickCount, 2, 2); var home = l.Towns[0]; await home.Word(); var copy = home.D.Copy(); await home.Leave(l.Towns[1], [l.Person(0, 0)]); await l.Towns[1].Work(); await l.Towns[1].Work();
+        var l = await Land.Make(C, Environment.TickCount, 2, 4); var home = l.Towns[0]; await home.Word(); var copy = home.D.Copy(); await home.Leave(l.Towns[1], [l.Person(0, 0)]);
         Task<Said<WorkAnswer>> Work() => C.Post<WorkAnswer>("/v1/trips/work", new WorkAsk(copy.Life), l.Doors[0].Auth); Task<Said<Yes>> Old() => Word(l.Doors[0], copy.Life, 1, copy.Change, copy.Sum);
+        // nobody has decided yet, and the old word is still good: but there is a call that this disk does not know. The healthy one knows it, also when it has heard the answer
+        Say.Yes(await Old()); Assert.Empty((await Work()).Ok.Answers); Assert.Equal(home.D.Outs.Keys, (await Work()).Ok.Calls); Assert.Empty(copy.Outs); await l.Towns[1].Work(); await l.Towns[1].Work(); await home.Repeat(); Assert.Empty(home.D.Outs); Assert.Equal(home.D.Told, (await Work()).Ok.Calls);
         // the new word was not said yet: the old one is still good, but there is an answer to a call that this disk does not know
-        Say.Yes(await Old()); Assert.DoesNotContain((await Work()).Ok.Answers, x => copy.Outs.ContainsKey(x.Call)); Assert.Single((await Work()).Ok.Answers);
+        Say.Yes(await Old()); Assert.Single((await Work()).Ok.Answers);
         // it was said, and then done: nothing waits any more, but the old word is behind
-        await home.Word(); await home.Work(); await home.Work(); Assert.Empty((await Work()).Ok.Answers); Say.Is(Refusals.SetBack, await Old());
+        await home.Word(); await home.Work(); await home.Work(); Assert.Empty((await Work()).Ok.Calls); Say.Is(Refusals.SetBack, await Old());
+        // the next departure waits, and a copy is put back: its new life hears of no call of the older one
+        await home.Leave(l.Towns[1], [home.D.Own.First(p => p.Value.State == Town.At.Here).Key]); Assert.Single((await Work()).Ok.Calls); home.PutBack(copy); while (home.D.Know != null) await home.Asks(); Assert.Empty((await C.Post<WorkAnswer>("/v1/trips/work", new WorkAsk(home.D.Life), l.Doors[0].Auth)).Ok.Calls);
     }
     [Fact] public async Task HisOwnPcSaysIt()
     {

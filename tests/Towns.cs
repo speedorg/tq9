@@ -13,10 +13,10 @@ public sealed class Town(Client c, City door, Random dice, Func<bool> trouble)
     public sealed class Disk
     {
         public string Life = Lives.L1; public string? Know;
-        public Dictionary<string, One> Own = []; public Dictionary<(string Home, string Person), (long Number, string Call)> Guests = []; public HashSet<(string, string)> Rooms = []; public Dictionary<string, Out> Outs = [];
+        public Dictionary<string, One> Own = []; public Dictionary<(string Home, string Person), (long Number, string Call)> Guests = []; public HashSet<(string, string)> Rooms = []; public Dictionary<string, Out> Outs = []; public HashSet<string> Told = [];
         /// <summary>The hourly word: the number of the last one that got a yes, and the one that waits for it.</summary>
         public long N, Change; public string Sum = ""; public WordAsk? Waits;
-        public Disk Copy() => new() { N = N, Sum = Sum, Change = Change, Waits = Waits, Life = Life, Know = Know, Own = new(Own), Guests = new(Guests), Rooms = [.. Rooms], Outs = new(Outs) };
+        public Disk Copy() => new() { N = N, Sum = Sum, Change = Change, Waits = Waits, Life = Life, Know = Know, Own = new(Own), Guests = new(Guests), Rooms = [.. Rooms], Told = [.. Told], Outs = new(Outs) };
     }
     public string Id => door.Id;
     public Disk D = new();
@@ -77,7 +77,7 @@ public sealed class Town(Client c, City door, Random dice, Func<bool> trouble)
 
     void Hear(CallAnswer a)
     {
-        if (a.State == "open" || !D.Outs.Remove(a.Call, out var o)) return;
+        if (a.State == "open" || !D.Outs.Remove(a.Call, out var o)) return; if (o.Kind == "leave") D.Told.Add(a.Call);
         Note($"{o.Kind} {a.Call[..4]} is {a.State} {a.Why}");
         foreach (var s in a.People) if (o.Kind == "leave") Own(s); else Guest(s);
         // whom a no does not name the centre does not know: he has never left
@@ -96,7 +96,8 @@ public sealed class Town(Client c, City door, Random dice, Func<bool> trouble)
     }
     public async Task Work()
     {
-        if (D.Know != null) return; WorkAnswer? w = null; await Send<WorkAnswer>("work", new WorkAsk(D.Life), a => w = a); if (w == null) return;
+        if (D.Know != null) return; WorkAnswer? w = null; string[] knew = [.. D.Outs.Keys, .. D.Told]; await Send<WorkAnswer>("work", new WorkAsk(D.Life), a => w = a); if (w == null) return;
+        if (!Old && w.Calls.Except(knew).Except(D.Outs.Keys).Except(D.Told).FirstOrDefault() is { } strange) Assert.Fail($"{Id[..4]} is healthy and hears of a call {strange[..4]} that it does not know");
         foreach (var a in w.Answers) Hear(a);
         foreach (var s in w.Back) Own(s);
         var come = new List<Came>();
@@ -112,7 +113,7 @@ public sealed class Town(Client c, City door, Random dice, Func<bool> trouble)
             await Send<CallAnswer>("reserve", (room || dice.Next(2) == 0 ? new ReserveAsk(a.From, a.Call, D.Life, room, room ? null : TripWhy.Full) : new(a.From, a.Call, D.Life, false, null, [new(a.People[0].Person, "banned")])), r => { if (r.State == "no") D.Rooms.Remove((a.From, a.Call)); }, no => { if (no.Refusal == Refusals.NoSuchCall) D.Rooms.Remove((a.From, a.Call)); });
         }
         var done = new DoneAsk(D.Life, w.Answers.Select(a => a.Call).ToArray(), [.. come], w.Back.Select(s => new Mover(s.Person, s.Number)).ToArray());
-        if (done.Answers!.Length + done.Come!.Length + done.Back!.Length > 0) await Send<Yes>("done", done, _ => { });
+        if (done.Answers!.Length + done.Come!.Length + done.Back!.Length > 0) await Send<Yes>("done", done, _ => D.Told.ExceptWith(done.Answers));
         await Return(w.LetGo.Select(p => (p.Home!, p.Person)).ToArray());
     }
     public async Task Permission()

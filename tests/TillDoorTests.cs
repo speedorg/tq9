@@ -32,12 +32,14 @@ public sealed class TillDoor(TillShared s) : IClassFixture<TillShared>
         var (kim, lee) = (await C.Enter(Name()), await C.Enter(Name())); var a = await C.NewCity(lee); var b = await C.NewCity(await C.Enter(Name())); Say.Is(Refusals.NotYours, await Looks(C, kim, a)); Say.Is(Refusals.BadRequest, await C.As<LooksAnswer>(kim, "/v1/looks", new LooksAsk("x")));
         var me = (await C.Pass(kim, a.Id)).Ok.Person; var other = (await C.Pass(kim, b.Id)).Ok.Person; await a.Listen(); await b.Listen(); var none = (await Looks(C, kim, a)).Ok; Assert.Empty(a.Gate.Looks(none.Text, me, null, out _)!.May);
         await Rich(C, T, kim, "hat", "pin", "pin"); var x = (await Looks(C, kim, a)).Ok; var y = (await Looks(C, kim, b)).Ok; var body = a.Gate.Looks(x.Text, me, none.Text, out var why)!; Assert.Equal("", why);
-        Assert.Equal(["hat", "pin"], body.May.Select(r => r.What).OrderBy(w => w)); Assert.InRange(x.Until - s.Stack.Now, TimeSpan.FromDays(29.9), TimeSpan.FromDays(30.1));
+        Assert.Equal(["hat", "pin"], body.May.Select(r => r.What).OrderBy(w => w)); Assert.InRange(x.Until - s.Stack.Now, TimeSpan.FromDays(28.9), TimeSpan.FromDays(30.1));
         // the same row has the same name here each time, and another one in another city; and nothing else is in it
         Assert.Equal(body.May, a.Gate.Looks((await Looks(C, kim, a)).Ok.Text, me, null, out _)!.May); Assert.Empty(body.May.Select(r => r.Id).Intersect(b.Gate.Looks(y.Text, other, null, out _)!.May.Select(r => r.Id)));
         var plain = System.Text.Encoding.UTF8.GetString(Paper.Bytes(x.Text.Split('.')[1])!); foreach (var word in new[] { kim.Account, "coins", "since", "300" }) Assert.DoesNotContain(word, plain); foreach (var t in (await C.As<PurseAnswer>(kim, "/v1/purse")).Ok.Things) Assert.DoesNotContain(t.Id, plain);
         // for him, for this city, and an older one does not take the place of a newer one
         Assert.Null(a.Gate.Looks(x.Text, "somebody", null, out why)); Assert.Equal(Refusals.PassNotHolder, why); Assert.Null(b.Gate.Looks(x.Text, other, null, out why)); Assert.Equal(Refusals.OtherCity, why); Assert.Null(a.Gate.Looks(none.Text, me, x.Text, out why)); Assert.Equal(Refusals.NotNewer, why); Assert.NotNull(a.Gate.Looks(x.Text, me, x.Text, out _));
+        // no moment that two cities could compare
+        var (one, two) = (a.Gate.Looks(x.Text, me, null, out _)!, b.Gate.Looks(y.Text, other, null, out _)!); Assert.Equal(0, one.At % 86400); Assert.Equal(0, one.Until % 86400); Assert.True(Math.Abs(one.Number - two.Number) > 60_000);
         Assert.Null(a.Gate.Looks((await C.Pass(kim, a.Id)).Ok.Pass, me, null, out _)); Assert.NotNull(a.Gate.Looks(x.Text, me, "torn", out _)); Say.Yes(await C.Ban(kim.Account)); Say.Is(Refusals.Banned, await Looks(C, kim, a));
     }
     /// <summary>Nobody knows how long it is.</summary>
