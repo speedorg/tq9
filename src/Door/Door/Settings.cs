@@ -15,6 +15,7 @@ public sealed class DoorSettings : Settings
     public string Roots { get; set; } = "";                  // our two open root keys, with a comma: only a list of keys that one of them has signed counts
     public string Relays { get; set; } = "";                 // kinds of address besides ip that a city may name, with commas
     public string[] RootKeys => Roots.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+    public int DeletionDays { get; set; } = 7;               // so long he can take it back; 0 = he is gone at once
     public int NextAlive { get; set; } = 30;
 }
 

@@ -5,9 +5,10 @@ namespace Online.Contract
 {
     /// <summary>What a city keeps on its disk about us, so that it can go on alone after a restart.</summary>
     /// <param name="Floor">The latest time it ever knew, moved on by what the program ran.</param>
+    /// <param name="Locked">Who asked to be deleted and can still take it back, with the number of the deletion.</param>
     /// <param name="By">The names of our keys that signed what stands here.</param>
     public sealed record GateMemory(string World, string Community, string After, long Life, DateTimeOffset Floor, KeysMemory Keys,
-        Dictionary<string, DateTimeOffset?> Banned, List<string> Gone, string[]? By = null);
+        Dictionary<string, DateTimeOffset?> Banned, List<string> Gone, string[]? By = null, Dictionary<string, long>? Locked = null);
 
     /// <summary>The door of a city: decides without a network who comes in (PASS-2 to 10). One thread at a time.</summary>
     public sealed class CityGate
@@ -20,6 +21,7 @@ namespace Online.Contract
         readonly KeyBook keys;
         readonly string openKey;
         HashSet<string> gone;
+        Dictionary<string, long> locked;
         GateMemory m;
         string asked = "";                                         // the random word of the newest question
         long askedAt, floorAt, saidAt;
@@ -32,7 +34,7 @@ namespace Online.Contract
         CityGate(GateMemory memory, TimeProvider clock, string openKey, KeyBook keys)
         {
             this.openKey = openKey; this.keys = keys;
-            m = memory with { Banned = new Dictionary<string, DateTimeOffset?>(memory.Banned) }; pc = clock; floorAt = pc.GetTimestamp(); gone = new HashSet<string>(memory.Gone);
+            m = memory with { Banned = new Dictionary<string, DateTimeOffset?>(memory.Banned) }; pc = clock; floorAt = pc.GetTimestamp(); gone = new HashSet<string>(memory.Gone); locked = new Dictionary<string, long>(memory.Locked ?? new Dictionary<string, long>());
         }
         public static GateMemory Fresh(string world, string community) =>
             new GateMemory(world, community, "0", 0, DateTimeOffset.MinValue, KeysMemory.None, new Dictionary<string, DateTimeOffset?>(), new List<string>());
@@ -50,7 +52,7 @@ namespace Online.Contract
             return now;
         }
         DateTimeOffset? Said() => said is { } s ? s + pc.GetElapsedTime(saidAt) : (DateTimeOffset?)null;
-        public GateMemory Memory() { Now(); return m with { Keys = keys.Memory(), Gone = gone.ToList(), Banned = new Dictionary<string, DateTimeOffset?>(m.Banned) }; }
+        public GateMemory Memory() { Now(); return m with { Keys = keys.Memory(), Gone = gone.ToList(), Locked = new Dictionary<string, long>(locked), Banned = new Dictionary<string, DateTimeOffset?>(m.Banned) }; }
 
         /// <summary>After which number to ask. Was one of the keys withdrawn that signed what we know, somebody else may have written it: then everything is asked anew, and until the whole of it is here the old counts (KEY-6).</summary>
         public string After => Doubt ? anew == null || anew.Doubt ? "0" : anew.m.After : m.After;
@@ -78,7 +80,7 @@ namespace Online.Contract
             if (!fresh) return Refusals.NotNewer;
             if (anew == null || anew.Doubt) anew = new CityGate(Fresh(m.World, m.Community), pc, openKey, keys);
             if (anew.Put(o, by, true) is { } no) return no;
-            if (o.Next == o.After) { m = anew.m; gone = anew.gone; said = anew.said; saidAt = anew.saidAt; floorAt = anew.floorAt; anew = null; }      // nothing comes after it: this is the whole
+            if (o.Next == o.After) { m = anew.m; gone = anew.gone; locked = anew.locked; said = anew.said; saidAt = anew.saidAt; floorAt = anew.floorAt; anew = null; }      // nothing comes after it: this is the whole
             return null;
         }
         string? Put(OrdersBody o, string by, bool fresh)
@@ -94,10 +96,26 @@ namespace Online.Contract
                 {
                     case NewsKinds.Banned: m.Banned[i.Who] = i.Until is { } end && end < Last ? DateTimeOffset.FromUnixTimeSeconds(end) : (DateTimeOffset?)null; break;
                     case NewsKinds.Unbanned: m.Banned.Remove(i.Who); break;
-                    case NewsKinds.Gone: m.Banned.Remove(i.Who); gone.Add(i.Who); break;
+                    case NewsKinds.Locked: if (!gone.Contains(i.Who)) locked[i.Who] = i.Deletion ?? 0; break;
+                    case NewsKinds.Stays: Settle(i.Who, false, i.Deletion ?? 0); break;
+                    case NewsKinds.Gone: Settle(i.Who, true, 0); break;
                 }
-            m = m with { After = o.Next.ToString(), Life = o.Life, By = m.By == null ? new[] { by } : m.By.Contains(by) ? m.By : m.By.Append(by).ToArray() };
+            m = m with { After = o.Next.ToString(), Life = o.Life, By = With(by) };
             return null;
+        }
+        string[] With(string by) => m.By == null ? new[] { by } : m.By.Contains(by) ? m.By : m.By.Append(by).ToArray();
+        bool Settle(string who, bool isGone, long deletion)
+        {
+            if (isGone) { m.Banned.Remove(who); locked.Remove(who); gone.Add(who); return true; }
+            return locked.TryGetValue(who, out var n) && n == deletion && locked.Remove(who);      // an old word about another deletion opens nothing
+        }
+        /// <summary>Our last word on a deletion, brought as a file by the player himself or the owner: for a city that does not hear us any more (DEL-9).</summary>
+        public string? TakeFile(string text)
+        {
+            var d = keys.Open(text, Kinds.Deletion, Json.Default.DeletionBody, m.Community, out var why); if (d == null) return why;
+            if (d.What != NewsKinds.Gone && d.What != NewsKinds.Stays || d.Who == null) return Refusals.BrokenText;
+            if (!(gone.Contains(d.Who) && d.What == NewsKinds.Gone) && !(locked.TryGetValue(d.Who, out var n) && n == d.Deletion)) return Refusals.NoSuchDeletion;
+            Settle(d.Who, d.What == NewsKinds.Gone, d.Deletion); m = m with { By = With(Signed.KeyName(text)) }; return null;
         }
         /// <summary>The orders rise, lie after what was asked, and the last one is where it ends: so nothing can be passed over without a word.</summary>
         static bool Whole(OrdersBody o)
@@ -136,6 +154,7 @@ namespace Online.Contract
             var sig = Paper.Bytes(proof);
             if (!known || player == null || sig == null || !player.VerifyData(Paper.Proof(m.Community, challenge, openKey), sig, HashAlgorithmName.SHA256)) return Refusals.PassNotHolder;
             if (gone.Contains(body.Person)) return Refusals.Gone;
+            if (locked.ContainsKey(body.Person)) return Refusals.BeingSettled;
             if (m.Banned.TryGetValue(body.Person, out var end) && (end == null || end > (Said() ?? now - Slack))) return Refusals.Banned;   // a clock a little ahead of ours ends no ban early
             person = body.Person;
             return null;

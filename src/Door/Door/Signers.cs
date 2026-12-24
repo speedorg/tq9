@@ -10,7 +10,7 @@ public sealed class Signers(KeyFolder folder, DoorSettings set, ILogger<Signers>
 {
     public const string File = "keys.jws";
     const string Seen = "keys-seen.json";                            // the newest list and every withdrawn name we ever took: a start with an older file must not bring one back
-    static readonly string[] Needed = [Kinds.Pass, Kinds.Orders, Kinds.Cities];
+    static readonly string[] Needed = [Kinds.Pass, Kinds.Orders, Kinds.Cities, Kinds.Deletion];
     sealed record Ring(string Kid, string Public, ECDsa Key);
     /// <summary>The list and the keys that go with it, always changed together.</summary>
     sealed record Now(string Text, Dictionary<string, Ring> Rings);
@@ -20,6 +20,7 @@ public sealed class Signers(KeyFolder folder, DoorSettings set, ILogger<Signers>
     /// <summary>The signed list. Not read yet is not "there are none".</summary>
     public string Keys => now?.Text ?? throw new Refuse(Refusals.TryAgain, 503) { RetryAfter = 2 };
     public bool Ready => now is { } n && Needed.All(n.Rings.ContainsKey);
+    public bool Can(string kind) => now is { } n && n.Rings.ContainsKey(kind);
 
     /// <summary>Every few seconds, one caller: a new list, and for each kind the first key of it that is not withdrawn and whose other half lies here.</summary>
     public void Load()

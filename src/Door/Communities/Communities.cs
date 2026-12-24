@@ -11,7 +11,7 @@ namespace Online.Communities;
 public sealed record CommunityEntry(Guid Id, Guid Owner, Guid Request, string Name, byte[] Hash, string Open, DateTimeOffset Made);
 public sealed record KeyEntry(Guid Community, byte[] Hash, string? Open);
 
-public sealed class Places(TimeProvider clock, DoorSettings set, Signers signers)
+public sealed class Places(DoorSettings set, Signers signers)
 {
     public const int Most = 3, ListSeconds = 5;
     public static readonly TimeSpan Silent = TimeSpan.FromSeconds(90);
@@ -105,24 +105,37 @@ public sealed class Places(TimeProvider clock, DoorSettings set, Signers signers
     bool Relay(string s) => s.Split(':') is [var kind, var n] && set.Relays.Split(',').Contains(kind) && kind != "" && ulong.TryParse(n, out var v) && v > 0 && v.ToString() == n;
 
     /// <summary>COMM-7: the number is taken by changing the community's own row, which stays held until the commit. So no higher one is ever seen first.</summary>
-    public async Task Tell(Tx t, Guid community, string kind, Guid person, DateTimeOffset? until)
+    public async Task Tell(Tx t, Guid community, string kind, Guid person, DateTimeOffset? until, long? deletion = null)
     {
         var n = await t.One<long>("update communities.community set news = news + 1 where id = @community returning news", new { community });
         if (n == 0) return;                                        // the copy that was put back is older than the community
-        await t.Do("insert into communities.news (community, n, kind, person, until, entry, at) values (@community, @n, @kind, @person, @until, @Entry, @Now)", new { community, n, kind, person, until, t.Entry, t.Now });
+        await t.Do("insert into communities.news (community, n, kind, person, until, entry, at, deletion) values (@community, @n, @kind, @person, @until, @Entry, @Now, @deletion)", new { community, n, kind, person, until, t.Entry, t.Now, deletion });
     }
     /// <summary>COMM-10: never past a piece whose journal line is not written.</summary>
     public async Task<OrdersBody> News(Tx t, Guid community, string? after, string? ask, string world, long life)
     {
         if (!long.TryParse(after ?? "0", out var from) || from < 0 || ask is { Length: > 43 } || ask != null && !ask.All(x => char.IsAsciiLetterOrDigit(x) || x is '-' or '_')) throw new Refuse(Refusals.BadRequest);
-        var rows = await t.Many<(long N, string Kind, Guid Person, DateTimeOffset? Until, DateTimeOffset At)>("""
-            select n, kind, person, until, at from communities.news where community = @community and n > @from
+        var rows = await t.Many<(long N, string Kind, Guid Person, DateTimeOffset? Until, DateTimeOffset At, long? Deletion)>("""
+            select n, kind, person, until, at, deletion from communities.news where community = @community and n > @from
               and n < coalesce((select min(w.n) from communities.news w join shell.journal j on j.id = w.entry where w.community = @community and not j.written), 9223372036854775807)
             order by n limit 500
             """, new { community, from });
         var next = rows.Count == 0 ? from : rows[^1].N;
         // an end within a second counts to the end of that second: no ban ends early
-        return new(world, community.ToString(), Math.Max(next, 1), t.Now.ToUnixTimeSeconds(), life, from, next, t.Now.ToUnixTimeMilliseconds(), [.. rows.Select(r => new Order(r.N, r.Kind, r.Person.ToString(), r.At.ToUnixTimeSeconds(), r.Until is { } u ? (u.UtcTicks + TimeSpan.TicksPerSecond - 1) / TimeSpan.TicksPerSecond - DateTimeOffset.UnixEpoch.Ticks / TimeSpan.TicksPerSecond : null))], ask);
+        return new(world, community.ToString(), Math.Max(next, 1), t.Now.ToUnixTimeSeconds(), life, from, next, t.Now.ToUnixTimeMilliseconds(), [.. rows.Select(r => new Order(r.N, r.Kind, r.Person.ToString(), r.At.ToUnixTimeSeconds(), r.Until is { } u ? (u.UtcTicks + TimeSpan.TicksPerSecond - 1) / TimeSpan.TicksPerSecond - DateTimeOffset.UnixEpoch.Ticks / TimeSpan.TicksPerSecond : null, r.Deletion))], ask);
+    }
+    /// <summary>DEL-9: the last word this community was told about a deletion; like the news only when its journal line is written.</summary>
+    /// <summary>Have communities heard of this deletion about anybody but these?</summary>
+    public Task<bool> OfAnother(Tx t, long deletion, Guid[] persons) => t.One<bool>("select exists (select from communities.news where deletion = @deletion and not person = any(@persons))", new { deletion, persons });
+    public async Task<DeletionBody> LastWord(Tx t, Guid community, long deletion, string world)
+    {
+        var r = await t.One<(long N, string Kind, Guid Person, DateTimeOffset At)?>("""
+            select w.n, w.kind, w.person, w.at from communities.news w join shell.journal j on j.id = w.entry
+            where w.community = @community and w.deletion = @deletion and j.written order by w.n desc limit 1
+            """, new { community, deletion });
+        if (r is not { } x) throw new Refuse(Refusals.NoSuchDeletion, 404);
+        if (x.Kind == NewsKinds.Locked) throw new Refuse(Refusals.BeingSettled, 409);
+        return new(world, community.ToString(), x.N, t.Now.ToUnixTimeSeconds(), deletion, x.Person.ToString(), x.Kind, x.At.ToUnixTimeSeconds());
     }
     public Task NewLife(Tx t, long life) => t.Do("update communities.community set news = @first", new { first = life << 32 });
 
@@ -135,7 +148,7 @@ public sealed class Places(TimeProvider clock, DoorSettings set, Signers signers
             select c.id::text, c.name, c.open_key, array_to_string(a.addresses, ' '), a.players, a.places, a.version from communities.alive a join communities.community c on c.id = a.community
             left join door.account o on o."Id" = c.owner where a.at > @from and not c.closed and coalesce(o."ShutUntil" <= @Now, true)
               and not exists (select from door.buyer b join door.shut_by s on s.hash = b.hash where b.account = c.owner and s.until > @Now) order by a.players desc, c.id limit 1000
-            """, new { from = clock.GetUtcNow() - Silent, t.Now });
+            """, new { from = t.Now - Silent, t.Now });
         var (keys, text) = ("", ""); try { (keys, text) = signers.Both(Kinds.Cities, JsonSerializer.SerializeToUtf8Bytes(new CitiesBody(set.World, t.Now.ToUnixTimeMilliseconds(), t.Now.ToUnixTimeSeconds(), [.. rows.Select(r => new CityRow(r.Id, r.Name, r.Key, r.Addresses.Split(' '), r.Players, r.Places, r.Version))]), Json.Default.CitiesBody)); } catch (Refuse) { list = null; throw; }      // without a key that counts there is no list, also not the last one
         list = new(keys, text);
     }

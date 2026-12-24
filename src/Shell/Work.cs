@@ -16,7 +16,7 @@ public sealed class Refuse(string refusal, int status = 400) : Exception(refusal
     public string? Case { get; init; }
     public DateTimeOffset? Until { get; init; }
     public string[]? Which { get; init; }
-    public int? Life { get; init; }
+    public string? Life { get; init; }
     public No Say() => new(Message, RetryAfter, Case, Until, Which, Life);
 }
 

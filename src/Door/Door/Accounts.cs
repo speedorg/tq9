@@ -41,6 +41,17 @@ public sealed record Caller(Guid Account, string Stamp, string Session);
 
 public sealed record BuyerEntry(Guid Account, byte[] Hash);
 
+/// <summary>One who asked to be deleted. All that his going needs is in here: a restore may forget his account.</summary>
+public sealed class Leaving
+{
+    public Guid Account { get; init; }
+    public long Id { get; init; }
+    public DateTimeOffset Due { get; init; }
+    public byte[][] Hashes { get; init; } = [];
+    public Guid[] Communities { get; init; } = [];
+    public Guid[] Persons { get; init; } = [];
+}
+
 /// <summary>What the module Door does with accounts. Every other module reaches them only through here.</summary>
 public sealed class Accounts(KeyFolder keys)
 {
@@ -49,8 +60,10 @@ public sealed class Accounts(KeyFolder keys)
     public static readonly TimeSpan KeepAfterDeletion = TimeSpan.FromDays(30);
 
     /// <summary>DOOR-6: account there, not shut out, same stamp, session not ended. Its row stays held until the commit.</summary>
-    public async Task Hold(Tx t, Caller who, bool alone = false)
+    /// <param name="settling">Also for one who asked to be deleted: he may look, log out and take it back, nothing else (DEL-7).</param>
+    public async Task Hold(Tx t, Caller who, bool alone = false, bool settling = false)
     {
+        if (alone) await Take(t, who.Account);        // everybody takes the number before the row, so two of them never wait for each other
         var r = await t.One<Row>($"""
             select a."SecurityStamp" as stamp, a."ShutUntil" as shutuntil, a."ShutCase" as shutcase,
               (select s."Status" from door."OpenIddictAuthorizations" s where s."Id" = @Session) as session
@@ -58,13 +71,28 @@ public sealed class Accounts(KeyFolder keys)
             """, who);
         if (r != null && r.ShutUntil > t.Now) throw Shut(r.ShutUntil, r.ShutCase);
         if (r == null || r.Stamp != who.Stamp || r.Session != "valid") throw new Refuse(Refusals.SessionOver, 401);
+        // a question of its own: only now that he is held can no wish be on its way that we do not see
+        if (!settling && await t.One<(long Id, DateTimeOffset Due)?>("select id, due from door.deletion where account = @Account", who) is { } d) throw new Refuse(Refusals.BeingSettled, 403) { Case = d.Id.ToString(), Until = d.Due };
     }
     public static Refuse Shut(DateTimeOffset? until, Guid? c) =>
         new(Refusals.Banned, 403) { Case = c?.ToString(), Until = until == ForGood ? null : until };
 
     /// <summary>Held against deletion while a community acts for them; always in the same order.</summary>
-    public Task Share(Tx t, IEnumerable<Guid> accounts) => t.Do("""select 1 from door.account where "Id" = any(@ids) order by "Id" for share""", new { ids = accounts.ToArray() });
-    public Task<Guid?> Take(Tx t, Guid account) => t.One<Guid?>("""select "Id" from door.account where "Id" = @account for update""", new { account });
+    public async Task Share(Tx t, IEnumerable<Guid> accounts)
+    {
+        var ids = accounts.ToArray(); await t.Do("select pg_advisory_xact_lock_shared(hashtextextended(id::text, 5)) from (select unnest(@ids) as id order by 1) a", new { ids });
+        await t.Do("""select 1 from door.account where "Id" = any(@ids) order by "Id" for share""", new { ids });
+    }
+    /// <summary>Held by his number too: a restore may have forgotten his row, and he still travels.</summary>
+    public async Task<Guid?> Take(Tx t, Guid account)
+    {
+        await t.Do("select pg_advisory_xact_lock(hashtextextended(@account::text, 5))", new { account }); return await t.One<Guid?>("""select "Id" from door.account where "Id" = @account for update""", new { account });
+    }
+    /// <summary>Who of these may not go anywhere now, and why. They are held.</summary>
+    public async Task<Dictionary<Guid, string>> Barred(Tx t, Guid[] accounts) => (await t.Many<(Guid Account, string Why)>($"""
+        select account, '{Refusals.BeingSettled}' from door.deletion where account = any(@accounts) and not exists (select from door.account a where a."Id" = account and a."ShutUntil" > @Now)
+        union all select "Id", '{Refusals.Banned}' from door.account where "Id" = any(@accounts) and "ShutUntil" > @Now
+        """, new { accounts, t.Now })).ToDictionary(r => r.Account, r => r.Why);
 
     public Task EndSession(Tx t, Caller who) => t.Do("""update door."OpenIddictAuthorizations" set "Status" = 'revoked' where "Id" = @Session""", who);
     /// <summary>A new stamp ends every session, also one that is just being made (DOOR-7).</summary>
@@ -162,6 +190,16 @@ public sealed class Accounts(KeyFolder keys)
         await t.Do("""update door.account set "ShutUntil" = @until, "ShutCase" = @c where "Id" = @who""", new { who, until = last?.Until, c = last?.Case });
         return last?.Until;
     }
+    public Task<Leaving?> Leaving(Tx t, Guid account) => t.One<Leaving?>("select account, id, due, hashes, communities, persons from door.deletion where account = @account for update", new { account });
+    public Task Leaves(Tx t, Leaving who) => t.Do("""
+        insert into door.deletion (account, id, due, hashes, communities, persons) values (@Account, @Id, @Due, @Hashes, @Communities, @Persons)
+        on conflict (account) do update set id = @Id, due = @Due, hashes = @Hashes, communities = @Communities, persons = @Persons
+        """, who);
+    public Task Stays(Tx t, Guid account, long id) => t.Do("delete from door.deletion where account = @account and id = @id", new { account, id });
+    /// <summary>The journal is lost: whether somebody took it back nobody knows any more. All of them get their full time again.</summary>
+    public Task Longer(Tx t, DateTimeOffset due) => t.Do("update door.deletion set due = greatest(due, @due)", new { due });
+    /// <summary>Any one of those whose days are over.</summary>
+    public Task<Guid?> Over(Tx t) => t.One<Guid?>("select account from door.deletion where due <= @Now order by random() limit 1", new { t.Now });
     public Task<bool> Deleted(Tx t, Guid account) => t.One<bool>("select exists (select from door.gone_account where account = @account and kept_until > @Now)", new { account, t.Now });
     /// <summary>Removes the person; leaves the keyed hash for 30 days or as long as a ban lasts.</summary>
     public async Task Forget(Tx t, Guid account, IReadOnlyList<byte[]> hashes, DateTimeOffset keep)
@@ -171,7 +209,7 @@ public sealed class Accounts(KeyFolder keys)
             if (await Login(t, hash) == account) await t.Do("update door.login_hash set now_account = null where hash = @hash", new { hash });
             await t.Do("insert into door.gone_account (account, hash, kept_until) values (@account, @hash, @keep) on conflict do nothing", new { account, hash, keep });
         }
-        await t.Do("delete from door.buyer where account = @account", new { account }); await t.Do("delete from door.buying where account = @account", new { account });
+        await t.Do("delete from door.buyer where account = @account", new { account }); await t.Do("delete from door.buying where account = @account", new { account }); await t.Do("delete from door.deletion where account = @account", new { account });
         await t.Do("""delete from door."OpenIddictTokens" where "Subject" = @s""", new { s = account.ToString() });
         await t.Do("""delete from door."OpenIddictAuthorizations" where "Subject" = @s""", new { s = account.ToString() });
         await t.Do("""delete from door.account where "Id" = @account""", new { account });

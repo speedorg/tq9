@@ -1,5 +1,6 @@
 using Online.Contract;
 using Online.Kit;
+using static Online.Tests.Lives;
 
 namespace Online.Tests;
 
@@ -45,9 +46,16 @@ public sealed class TripsAlone
     {
         await using var o = await Own.Make(); var (s, c) = (o.Stack, new Client(o.Stack) { Patience = 20 }); s.KillAll(); await s.Backup(); foreach (var x in await s.StartAll()) Assert.StartsWith("READY", x);
         var l = await Land.Make(c, 1, 2, 4); await l.Towns[0].Leave(l.Towns[1], [l.Person(0, 0)]); await l.Towns[1].Work(); await PutBack(s);
-        Assert.Equal("open", (await c.Post<CallAnswer>("/v1/trips/leave", new LeaveAsk(Guid.NewGuid().ToString(), l.Doors[1].Id, 1, [new(l.Person(0, 0), 2)]), l.Doors[0].Auth)).Ok is { Why: TripWhy.NotHere } ? "open" : "it forgot where he is");
-        var call = Guid.NewGuid().ToString(); Assert.Equal("yes", (await c.Post<CallAnswer>("/v1/trips/return", new ReturnAsk(call, 1, [new(l.Person(0, 1), 2, l.Doors[0].Id)]), l.Doors[1].Auth)).Ok.State);
-        call = Guid.NewGuid().ToString(); Assert.Equal("open", (await c.Post<CallAnswer>("/v1/trips/leave", new LeaveAsk(call, l.Doors[1].Id, 1, [new(l.Person(0, 0), 3)]), l.Doors[0].Auth)).Ok.State); await l.Pass(TimeSpan.FromSeconds(61)); await Later.Until(async () => (await c.Post<WorkAnswer>("/v1/trips/work", new WorkAsk(1), l.Doors[0].Auth)).Ok.Answers.Any(a => a.Call == call && a.Why == TripWhy.NoAnswer));
+        // the first life of a city is in the journal too: no other one can take its place unasked
+        Say.Is(Refusals.OldLife, await c.Post<WorkAnswer>("/v1/trips/work", new WorkAsk(L2), l.Doors[1].Auth));
+        Assert.Equal("open", (await c.Post<CallAnswer>("/v1/trips/leave", new LeaveAsk(Guid.NewGuid().ToString(), l.Doors[1].Id, L1, [new(l.Person(0, 0), 2)]), l.Doors[0].Auth)).Ok is { Why: TripWhy.NotHere } ? "open" : "it forgot where he is");
+        var call = Guid.NewGuid().ToString(); Assert.Equal("yes", (await c.Post<CallAnswer>("/v1/trips/return", new ReturnAsk(call, L1, [new(l.Person(0, 1), 2, l.Doors[0].Id)]), l.Doors[1].Auth)).Ok.State);
+        call = Guid.NewGuid().ToString(); Assert.Equal("open", (await c.Post<CallAnswer>("/v1/trips/leave", new LeaveAsk(call, l.Doors[1].Id, L1, [new(l.Person(0, 0), 3)]), l.Doors[0].Auth)).Ok.State); await l.Pass(TimeSpan.FromSeconds(61)); await Later.Until(async () => (await c.Post<WorkAnswer>("/v1/trips/work", new WorkAsk(L1), l.Doors[0].Auth)).Ok.Answers.Any(a => a.Call == call && a.Why == TripWhy.NoAnswer));
+        // the number a trip gave him in a community he has never visited, and who was not welcome there, are kept too
+        Say.Yes(await c.TryEnter(l.Owner)); var third = await c.NewCity(l.Owner, "Third"); var asks = new LeaveAsk(Guid.NewGuid().ToString(), third.Id, L1, [new(l.Person(0, 0), 4)]); _ = (await c.Post<CallAnswer>("/v1/trips/leave", asks, l.Doors[0].Auth)).Ok; var there = Assert.Single(Assert.Single((await c.Post<WorkAnswer>("/v1/trips/work", new WorkAsk(L1), third.Auth)).Ok.Reserve).People).Person;
+        await PutBack(s); Say.Yes(await c.TryEnter(l.Players[0])); Assert.Equal(there, (await c.Pass(l.Players[0], third.Id)).Ok.Person);
+        asks = asks with { Call = Guid.NewGuid().ToString() }; Assert.Equal("open", (await c.Post<CallAnswer>("/v1/trips/leave", asks, l.Doors[0].Auth)).Ok.State); Assert.Equal(TripWhy.NotWelcome, (await c.Post<CallAnswer>("/v1/trips/reserve", new ReserveAsk(l.Doors[0].Id, asks.Call, L1, false, null, [new(there, "banned")]), third.Auth)).Ok.Why);
+        await PutBack(s); Say.Yes(await c.TryEnter(l.Players[0])); Assert.Equal(l.Person(0, 0), Assert.Single((await c.Post<CallAnswer>("/v1/trips/leave", asks, l.Doors[0].Auth)).Ok.NotWelcome!)); var turned = Assert.Single((await c.As<StaysAnswer>(l.Players[0], "/v1/trips/where")).Ok.Turned); Assert.Equal("banned", turned.Why); Assert.True(turned.At < o.Stack.Now - TimeSpan.FromSeconds(1.5), "asked " + turned.At);
         // one who has never travelled is not in the journal: the no does not name him, and he has never left
         await l.Towns[0].Leave(l.Towns[1], [l.Person(2, 0)]); Assert.Equal(new(1, Town.At.Here), l.Towns[0].D.Own[l.Person(2, 0)]);
         Say.Yes(await c.Ban(l.Players[0].Account)); for (var i = 0; i < 2; i++) Assert.Contains((await l.Doors[i].Read("0")).Orders, n => n.Kind == NewsKinds.Banned && n.Who == l.Person(0, i));
@@ -58,9 +66,9 @@ public sealed class TripsAlone
     [Fact] public async Task PassedOverAlsoAfterARestore()
     {
         await using var o = await Own.Make(); var (s, c) = (o.Stack, new Client(o.Stack) { Patience = 20 }); s.KillAll(); await s.Backup(); foreach (var x in await s.StartAll()) Assert.StartsWith("READY", x);
-        var l = await Land.Make(c, 1, 2, 4); await l.Towns[0].Leave(l.Towns[1], [l.Person(0, 0), l.Person(2, 0)]); var from = l.Doors[0].Id; var w = (await c.Post<WorkAnswer>("/v1/trips/work", new WorkAsk(1), l.Doors[1].Auth)).Ok;
-        Assert.Equal("yes", (await c.Post<CallAnswer>("/v1/trips/reserve", new ReserveAsk(from, w.Reserve[0].Call, 1, true), l.Doors[1].Auth)).Ok.State);
-        async Task<CallAnswer> Go(string call, params (int Player, long Number)[] who) => (await c.Post<CallAnswer>("/v1/trips/return", new ReturnAsk(call, 1, [.. who.Select(p => new Mover(l.Person(p.Player, 1), p.Number, from))]), l.Doors[1].Auth)).Ok;
+        var l = await Land.Make(c, 1, 2, 4); await l.Towns[0].Leave(l.Towns[1], [l.Person(0, 0), l.Person(2, 0)]); var from = l.Doors[0].Id; var w = (await c.Post<WorkAnswer>("/v1/trips/work", new WorkAsk(L1), l.Doors[1].Auth)).Ok;
+        Assert.Equal("yes", (await c.Post<CallAnswer>("/v1/trips/reserve", new ReserveAsk(from, w.Reserve[0].Call, L1, true), l.Doors[1].Auth)).Ok.State);
+        async Task<CallAnswer> Go(string call, params (int Player, long Number)[] who) => (await c.Post<CallAnswer>("/v1/trips/return", new ReturnAsk(call, L1, [.. who.Select(p => new Mover(l.Person(p.Player, 1), p.Number, from))]), l.Doors[1].Auth)).Ok;
         _ = await Go(Guid.NewGuid().ToString(), (0, 2)); var both = Guid.NewGuid().ToString(); (int, long)[] ask = [(0, 7), (2, 2)]; var was = (await Go(both, ask)).People; Assert.Equal(2, was.Length); Assert.All(was, p => Assert.Equal((2L, false), (p.Number, p.Here)));
         await PutBack(s); Assert.Equal(was, (await Go(both, ask)).People);
     }
@@ -70,15 +78,16 @@ public sealed class TripsAlone
     {
         await using var o = await Own.Make(); var (s, c) = (o.Stack, new Client(o.Stack)); var l = await Land.Make(c, 1, 3, 2); await l.Towns[0].Leave(l.Towns[1], [l.Person(0, 0)]); await l.Towns[1].Work(); s.KillAll(); await s.Backup("before"); File.Delete(s.File.Path);
         var (code, said) = await s.Open(journalIsLost: true); Assert.True(code == 0, said); foreach (var x in await s.StartAll()) Assert.StartsWith("READY", x); c = new Client(s) { Patience = 20 };
-        Say.Is(Refusals.TripsShut, await c.Post<WorkAnswer>("/v1/trips/work", new WorkAsk(1), l.Doors[0].Auth)); Say.Is(Refusals.TooEarly, await c.Post<Yes>("/staff/trips/open")); 
+        Say.Is(Refusals.TripsShut, await c.Post<WorkAnswer>("/v1/trips/work", new WorkAsk(L1), l.Doors[0].Auth)); Say.Is(Refusals.TooEarly, await c.Post<Yes>("/staff/trips/open")); 
         // our clock jumps two hours: that is not two hours
-        await c.MoveClock(TimeSpan.FromHours(2)); await Task.Delay(4500); Say.Is(Refusals.TooEarly, await c.Post<Yes>("/staff/trips/open")); await s.Sql("update travel.centre set shut = shut - interval '2 hours'"); Say.Yes(await c.Post<Yes>("/staff/trips/open")); Say.Is(Refusals.OldLife, await c.Post<WorkAnswer>("/v1/trips/work", new WorkAsk(1), l.Doors[0].Auth));
-        Say.Is(Refusals.OldLife, await c.Post<WorkAnswer>("/v1/trips/work", new WorkAsk(1), l.Doors[2].Auth));        // also one that had never travelled in the copy
-        var first = (await c.Post<KnowAnswer>("/v1/trips/know", new KnowAsk(Guid.NewGuid().ToString(), 1), l.Doors[2].Auth)).No!.Life!.Value; Assert.True(first > 1000);
+        await c.MoveClock(TimeSpan.FromHours(2)); await Task.Delay(4500); Say.Is(Refusals.TooEarly, await c.Post<Yes>("/staff/trips/open")); await s.Sql("update travel.centre set shut = shut - interval '2 hours'"); Say.Yes(await c.Post<Yes>("/staff/trips/open")); Say.Is(Refusals.OldLife, await c.Post<WorkAnswer>("/v1/trips/work", new WorkAsk(L1), l.Doors[0].Auth));
+        Say.Is(Refusals.OldLife, await c.Post<WorkAnswer>("/v1/trips/work", new WorkAsk(L1), l.Doors[2].Auth));        // also one that had never travelled in the copy
+        // which of its lives is the newest we do not know any more, and say so. It names the one it has; one that was put back since comes after it
+        Task<Said<KnowAnswer>> Know(int city, string life, string? before) => c.Post<KnowAnswer>("/v1/trips/know", new KnowAsk(life, before), l.Doors[city].Auth); Assert.Null((await c.Post<WorkAnswer>("/v1/trips/work", new WorkAsk(L1), l.Doors[2].Auth)).No!.Life);
+        Assert.Equal(L1, (await Know(2, L1, null)).Ok.Life); _ = (await c.Post<WorkAnswer>("/v1/trips/work", new WorkAsk(L1), l.Doors[2].Auth)).Ok; Assert.Equal(L1, (await Know(2, L2, null)).No!.Life); Assert.Equal(L2, (await Know(2, L2, L1)).Ok.Life); Say.Is(Refusals.OldLife, await Know(2, L1, L2));
         // the same old copy once more, now with the new journal: it misses the same trips, and says so
         s.KillAll(); await s.Restore("before"); (code, said) = await s.Open(); Assert.True(code == 0, said); Assert.Contains("until staff open", said); foreach (var x in await s.StartAll()) Assert.StartsWith("READY", x);
-        Say.Is(Refusals.TripsShut, await c.Post<WorkAnswer>("/v1/trips/work", new WorkAsk(1), l.Doors[0].Auth)); await Task.Delay(4500); await s.Sql("update travel.centre set shut = shut - interval '2 hours'"); Say.Yes(await c.Post<Yes>("/staff/trips/open"));
-        var newest = (await c.Post<KnowAnswer>("/v1/trips/know", new KnowAsk(Guid.NewGuid().ToString(), 1), l.Doors[0].Auth)).No!.Life!.Value; Assert.True(newest > first);
-        var k = (await c.Post<KnowAnswer>("/v1/trips/know", new KnowAsk(Guid.NewGuid().ToString(), newest), l.Doors[0].Auth)).Ok; Assert.Equal(newest + 1, k.Life); Assert.False(Assert.Single(k.Residents).Here);
+        Say.Is(Refusals.TripsShut, await c.Post<WorkAnswer>("/v1/trips/work", new WorkAsk(L1), l.Doors[0].Auth)); await Task.Delay(4500); await s.Sql("update travel.centre set shut = shut - interval '2 hours'"); Say.Yes(await c.Post<Yes>("/staff/trips/open"));
+        Assert.Null((await c.Post<WorkAnswer>("/v1/trips/work", new WorkAsk(L1), l.Doors[0].Auth)).No!.Life); var k = (await Know(0, L2, L1)).Ok; Say.Is(Refusals.OldLife, await Know(0, L1, L2)); Assert.False(Assert.Single(k.Whole([(await c.Post<KnowPart>("/v1/trips/know-part", new KnowPartAsk(L2, k.Revision, 0), l.Doors[0].Auth)).Ok])!.Residents).Here);
     }
 }

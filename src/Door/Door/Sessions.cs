@@ -116,7 +116,7 @@ public static class Sessions
             {
                 var old = (await http.AuthenticateAsync(OpenIddictServerAspNetCoreDefaults.AuthenticationScheme)).Principal!;
                 who = Read(old) ?? throw new Refuse(Refusals.SessionOver);
-                await accounts.Hold(tx, who);
+                await accounts.Hold(tx, who, settling: true);
             }
             else
             {

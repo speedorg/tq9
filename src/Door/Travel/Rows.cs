@@ -7,14 +7,18 @@ namespace Online.Travel;
 /// <param name="AsHome">The number his home knows him by; AsGuest the one of the other community.</param>
 public sealed record Mover1(Guid Home, Guid Account, long Number, Guid AsHome, Guid AsGuest);
 /// <param name="Over">Named in the call, but passed over: he does not stand there under that number any more, or an older life may still use him (TRIP-5).</param>
-public sealed record TripEntry(Guid By, Guid Call, string Kind, Guid Other, bool Yes, string? Why, Mover1[] People, Mover1[]? Over = null);
+public sealed record TripEntry(Guid By, Guid Call, string Kind, Guid Other, bool Yes, string? Why, Mover1[] People, Mover1[]? Over = null, Turned1[]? Turned = null, DateTimeOffset? Asked = null);
+/// <summary>Whom the target does not let in, and its word for the reason.</summary>
+public sealed record Turned1(Guid Account, string Why);
+/// <summary>His number in a community he has never visited, made for a trip.</summary>
+public sealed record NumberEntry(Guid Community, Guid Account, Guid Person);
 public sealed record Back1(Guid Home, Guid Account, long Number);
 /// <summary>We bring people home: Number is the new one.</summary>
 public sealed record HomeEntry(Back1[] People, string Why);
 public sealed record RecallEntry(Guid Home, Guid Account, long Number);
-public sealed record LifeEntry(Guid Community, int Life);
+public sealed record LifeEntry(Guid Community, Guid Life, Guid? Before);
 
-public sealed record World(Guid Community, int Life, DateTimeOffset? Given, DateTimeOffset? Older)
+public sealed record World(Guid Community, Guid? Life, int Lives, DateTimeOffset? Given, DateTimeOffset? Older)
 {
     /// <summary>TRIP-9: until then an older life of it may still use its guests.</summary>
     public DateTimeOffset? OlderUntil(DateTimeOffset now) => Older + Trips.Stay is { } u && u > now ? u : null;
@@ -29,7 +33,7 @@ public sealed record Call1(Guid By, Guid Id, string Kind, Guid Target, int Size,
 
 public sealed partial class Trips
 {
-    const string Worlds = "select community, life, given, older from travel.world";
+    const string Worlds = "select community, life, lives, given, older from travel.world";
     const string People = "select p.home, p.account, p.at, p.number, p.call, p.since, p.named, p.keep_until as keepuntil, p.recalled from travel.person p";
     const string Calls = "select by, id, kind, target, size, state, why, asked from travel.call";
     /// <summary>His time is over (TRIP-8).</summary>
@@ -39,12 +43,13 @@ public sealed partial class Trips
 
     async Task Set(Tx t, TripEntry e)
     {
-        await t.Do("insert into travel.call (by, id, kind, target, size, state, asked) values (@By, @Call, @Kind, @Other, @Size, 'open', @Now) on conflict do nothing", new { e.By, e.Call, e.Kind, e.Other, Size = e.People.Length + (e.Over?.Length ?? 0), t.Now });
+        await t.Do("insert into travel.call (by, id, kind, target, size, state, asked) values (@By, @Call, @Kind, @Other, @Size, 'open', @Asked) on conflict do nothing", new { e.By, e.Call, e.Kind, e.Other, Size = e.People.Length + (e.Over?.Length ?? 0), Asked = e.Asked ?? t.Now });
         await t.Do("update travel.call set state = @state, why = @Why, home_done = kind = 'return', target_done = kind = 'return' or not @Yes where by = @By and id = @Call", new { state = e.Yes ? "yes" : "no", e.Why, e.Yes, e.By, e.Call });
         foreach (var p in e.People.Concat(e.Over ?? []))
         {
             await Here(t, p.Home, p.Account);
             await t.Do("insert into travel.call_person (by, id, home, account, number) values (@By, @Call, @Home, @Account, @Number) on conflict do nothing", new { e.By, e.Call, p.Home, p.Account, p.Number });
+            if (e.Turned?.FirstOrDefault(x => x.Account == p.Account) is { } turned) await t.Do("update travel.call_person set why = @Why where by = @By and id = @Call and account = @Account", new { turned.Why, e.By, e.Call, p.Account });
             if (t.Replaying) { await passes.Keep(t, p.Home, p.Account, p.AsHome); await passes.Keep(t, p.Home == e.By ? e.Other : e.By, p.Account, p.AsGuest); }
             if (e.Over?.Contains(p) == true) continue;
             // a no raises the number too, for the one who asked and has him: he has written it down already (TRIP-2)
@@ -59,7 +64,10 @@ public sealed partial class Trips
     static async Task SetLife(Tx t, LifeEntry e)
     {
         await t.Do("insert into travel.world (community) values (@Community) on conflict do nothing", e);
-        await t.Do("update travel.world set life = @Life, older = greatest(older, given), given = null where community = @Community and life < @Life", e);
+        // its first life: no older one can still be using anybody
+        if (e.Before == null && await t.Do("update travel.world set life = @Life where community = @Community and life is null and lives = 1", e) == 1) return;
+        await t.Do("insert into travel.life (community, life) select @Community, x from (select life from travel.world where community = @Community union select @Before) as o(x) where x is not null and x <> @Life on conflict do nothing", e);
+        await t.Do("update travel.world set life = @Life, lives = lives + 1, older = greatest(older, given), given = null where community = @Community and life is distinct from @Life", e);
     }
     public async Task Again(Tx t, Entry a, Func<Type, object> of)
     {
@@ -67,6 +75,7 @@ public sealed partial class Trips
         {
             case "trip": await Set(t, (TripEntry)of(typeof(TripEntry))); break;
             case "home": foreach (var p in ((HomeEntry)of(typeof(HomeEntry))).People) { await Here(t, p.Home, p.Account); await Home(t, p); } break;
+            case "number": { var n = (NumberEntry)of(typeof(NumberEntry)); await passes.Keep(t, n.Community, n.Account, n.Person); break; }
             case "recall": await Recall(t, (RecallEntry)of(typeof(RecallEntry))); break;
             case "life": await SetLife(t, (LifeEntry)of(typeof(LifeEntry))); break;
         }
@@ -90,6 +99,11 @@ public sealed partial class Trips
         if (shut != null) throw new Refuse(Contract.Refusals.TripsShut, 503) { RetryAfter = 600 };
         if (home != here || Doubt(t, seen)) throw new Refuse(Contract.Refusals.TryAgain, 503) { RetryAfter = 2 };
     }
+    /// <summary>What a sign of life says about trips.</summary>
+    public static async Task<bool> Works(Tx t)
+    {
+        var (seen, home, shut, here) = await t.One<(DateTimeOffset? Seen, string? Home, DateTimeOffset? Shut, string Here)>($"select seen, home, shut, {Now1} from travel.centre"); return shut == null && home == here && !Doubt(t, seen);
+    }
     static bool Doubt(Tx t, DateTimeOffset? seen) => seen is not { } s || t.Now < s.AddSeconds(-5) || t.Now > s + MostAway;
     /// <summary>Every few seconds, in each copy: we are here. After a gap, a jump of the clock or another database everything counts as given now.</summary>
     /// <param name="jumped">This program saw its clock jump.</param>
@@ -104,18 +118,17 @@ public sealed partial class Trips
     {
         await t.Do("select one from travel.centre for update");
         await t.Do("insert into travel.world (community) select home from travel.person union select at from travel.person on conflict do nothing");
-        await t.Do("update travel.world set given = @Now, older = case when life > 1 then @Now end", new { t.Now });
-        await t.Do("update travel.person p set since = @Now, named = true, keep_until = case when w.life > 1 and not p.recalled then @longer end from travel.world w where w.community = p.at and p.at <> p.home", new { t.Now, longer = t.Now + Stay + Longer });
+        await t.Do("update travel.world set given = @Now, older = case when lives > 1 then @Now end", new { t.Now });
+        await t.Do("update travel.person p set since = @Now, named = true, keep_until = case when w.lives > 1 and not p.recalled then @longer end from travel.world w where w.community = p.at and p.at <> p.home", new { t.Now, longer = t.Now + Stay + Longer });
         // how long an open call has waited nobody can say: its minute is over (TRIP-3)
         await t.Do("update travel.call set asked = @old where state = 'open'", new { old = t.Now - Silence - TimeSpan.FromSeconds(1) });
         await t.Do("update travel.centre set era = @era, shut = case when shut is not null then @Now end", new { era = t.Chance.Id(), t.Now });
     }
-    /// <param name="life">Our own new life. After a lost journal it is a number no earlier one had, so the communities can take it too.</param>
     /// <param name="lost">The journal was lost: nobody knows who went where since the copy. A person has to open the trips by hand.</param>
-    public static async Task<string> Restored(Tx t, bool lost, long life)
+    public static async Task<string> Restored(Tx t, bool lost)
     {
-        // and no life a community may remember counts any more: each has to ask what we know
-        if (lost) { await t.Do("update travel.centre set shut = @Now", new { t.Now }); await t.Do("insert into travel.world (community) select id from communities.community on conflict do nothing"); await t.Do("update travel.world set life = greatest(life + 1, @life)", new { life = checked((int)life) }); }
+        // and which life of a community is the newest nobody knows: each has to name its own again and to ask what we know
+        if (lost) { await t.Do("update travel.centre set shut = @Now", new { t.Now }); await t.Do("insert into travel.world (community) select id from communities.community on conflict do nothing"); await t.Do("update travel.world set life = null, lives = lives + 1"); }
         await AllNow(t);
         return await t.One<bool>("select shut is not null from travel.centre") ? "the trips stay shut until staff open them" : $"{await t.One<long>("select count(*) from travel.person where at <> home")} people are away";
     }

@@ -26,12 +26,24 @@ public sealed partial class Trips(Accounts accounts, Places places, Passes passe
         await t.Do("insert into travel.world (community) select id from communities.community where id = any(@ids) order by id on conflict do nothing", new { ids });
         await t.Do("select 1 from travel.world where community = any(@ids) order by community for update", new { ids });
     }
+    /// <summary>Only its newest life counts (TRIP-9). The first one we hear from a community is its first.</summary>
+    static async Task Speaks(Tx t, Guid me, string life, Guid? now, int lives)
+    {
+        var said = Id(life);
+        if (now == null && lives == 1 && said != Guid.Empty)
+        {
+            // held and looked at again: two lives may say their first word in the same moment
+            await Lock(t, [me]); (now, lives) = await t.One<(Guid?, int)>("select life, lives from travel.world where community = @me", new { me });
+            if (now == null && lives == 1) { var e = new LifeEntry(me, said, null); await t.Journal("life", e); await SetLife(t, e); now = said; }
+        }
+        if (now != said) throw new Refuse(Refusals.OldLife, 409) { Life = now?.ToString() };
+    }
     /// <summary>The start of every act of a community: our time is certain, the rows are held, it speaks with its newest life, and whoever's time is over is home.</summary>
-    async Task<World> Begin(Tx t, Guid me, int life, params Guid[] others)
+    async Task<World> Begin(Tx t, Guid me, string life, params Guid[] others)
     {
         await Steady(t); await Lock(t, [me, .. others]);
         var w = (await t.One<World>(Worlds + " where community = @me", new { me }))!;
-        if (w.Life != life) throw new Refuse(Refusals.OldLife, 409) { Life = w.Life };
+        await Speaks(t, me, life, w.Life, w.Lives);
         await BringHome(t, "p.home = any(@who) or p.at = any(@who)", new { who = others.Append(me).ToArray(), t.Now }); return w;
     }
     /// <summary>TRIP-8: two hours after the last word that he may be used there, a guest is home.</summary>
@@ -50,7 +62,11 @@ public sealed partial class Trips(Accounts accounts, Places places, Passes passe
     static Task<List<(Guid Home, Guid Account, long Number)>> Of(Tx t, Guid by, Guid id) =>
         t.Many<(Guid, Guid, long)>("select home, account, number from travel.call_person where by = @by and id = @id order by home, account", new { by, id });
     /// <summary>What we say about a call, and where its people are now. For open, yes and no alike the same function, so a late second question hears the same (TRIP-2).</summary>
-    async Task<CallAnswer> Say(Tx t, Guid me, Call1 c) => new(c.Id.ToString(), c.State, c.Why, await Now(t, me, (await Of(t, c.By, c.Id)).Select(p => (p.Home, p.Account))), gate.Life);
+    async Task<CallAnswer> Say(Tx t, Guid me, Call1 c) => new(c.Id.ToString(), c.State, c.Why, await Now(t, me, (await Of(t, c.By, c.Id)).Select(p => (p.Home, p.Account))), gate.Life, c.Why == TripWhy.NotWelcome ? await Turned(t, me, c) : null);
+    async Task<string[]> Turned(Tx t, Guid me, Call1 c)
+    {
+        var who = await t.Many<Guid>("select account from travel.call_person where by = @By and id = @Id and why is not null order by account", c); return (await passes.As(t, me, [.. who])).Values.Select(p => p.ToString()).ToArray();
+    }
     async Task<Stands[]> Now(Tx t, Guid me, IEnumerable<(Guid Home, Guid Account)> who)
     {
         var ask = who.ToArray(); var names = await passes.As(t, me, ask.Select(a => a.Account).ToArray());
@@ -59,13 +75,13 @@ public sealed partial class Trips(Accounts accounts, Places places, Passes passe
     }
 
     /// <summary>TRIP-2: decided once, for good, and in the journal. Whoever travels keeps his number through a restore, like one who pays.</summary>
-    async Task<Call1> Decide(Tx t, Call1 c, string? no, HashSet<Guid>? over = null)
+    async Task<Call1> Decide(Tx t, Call1 c, string? no, HashSet<Guid>? over = null, Turned1[]? turned = null)
     {
         var people = await Of(t, c.By, c.Id); var all = people.Select(p => p.Account).ToArray();
         var (mine, theirs) = (await passes.As(t, c.By, all), await passes.As(t, c.Target, all)); var leaves = c.Kind == "leave";
-        // on a "no" for want of a card there is no second number to keep; an empty one says so
+        // a "no" at once may come before he has a number there; an empty one says so
         var named = people.Select(p => new Mover1(p.Home, p.Account, p.Number, (leaves ? mine : theirs).GetValueOrDefault(p.Account), (leaves ? theirs : mine).GetValueOrDefault(p.Account))).ToLookup(p => over?.Contains(p.Account) == true);
-        var e = new TripEntry(c.By, c.Id, c.Kind, c.Target, no == null, no, named[false].ToArray(), over == null ? null : named[true].ToArray());
+        var e = new TripEntry(c.By, c.Id, c.Kind, c.Target, no == null, no, named[false].ToArray(), over == null ? null : named[true].ToArray(), turned, c.Asked);
         foreach (var a in all) await accounts.Lasts(t, a);
         await t.Journal("trip", e); await Set(t, e); return (await Find(t, c.By, c.Id))!;
     }
@@ -92,25 +108,36 @@ public sealed partial class Trips(Accounts accounts, Places places, Passes passe
             : known.Any(k => rows[k.Account].Number + 1 != k.Number) ? TripWhy.OldHandOver
             : await t.One<bool>("select exists (select from travel.call c join travel.call_person p on p.by = c.by and p.id = c.id where c.state = 'open' and p.home = @me and p.account = any(@all))", new { me, all }) ? TripWhy.Busy
             : !await places.Open(t, to) ? TripWhy.NoSuchCommunity
-            : !await places.SameOwner(t, me, to) ? TripWhy.OtherOwner
-            : (await passes.As(t, to, all)).Count < all.Length ? TripWhy.NoCard : null;
+            : !await places.SameOwner(t, me, to) ? TripWhy.OtherOwner : null;
+        // TRIP-13: the target must know whom it is asked about, so whoever was never there gets his number now, for good
+        // whoever is banned or leaves for good is not even asked about: the target would never hear that he may not come
+        var turned = no == null ? await Barred(t, all) : []; if (turned.Length > 0) no = TripWhy.NotWelcome;
+        if (no == null) foreach (var a1 in all.Order()) if (await passes.Number(t, to, a1) is (var person, true)) { await accounts.Lasts(t, a1); await t.Journal("number", new NumberEntry(to, a1, person)); }
         await Open(t, me, id, "leave", to, known, ids.Length); var c = (await Find(t, me, id))!;
-        return await Say(t, me, no == null ? c : await Decide(t, c, no));
+        return await Say(t, me, no == null ? c : await Decide(t, c, no, turned: turned.Length > 0 ? turned : null));
     }
+    async Task<Turned1[]> Barred(Tx t, Guid[] who) => [.. (await accounts.Barred(t, who)).Select(b => new Turned1(b.Key, b.Value))];
     /// <summary>TRIP-3: the target has written places down for all of them, or has none. This is where a trip is decided.</summary>
     public async Task<CallAnswer> Reserve(Tx t, Guid me, ReserveAsk a)
     {
-        var (from, id) = (Id(a.From), Id(a.Call)); await accounts.Share(t, (await Of(t, from, id)).Select(p => p.Account));
+        var (from, id) = (Id(a.From), Id(a.Call)); var unwelcome = a.NotWelcome ?? [];
+        if (unwelcome.Length > MostTogether || unwelcome.Length > 0 && a.Room || unwelcome.Any(u => u?.Why is not { Length: > 0 and <= 40 } || u.Why.Any(x => x is not (>= 'a' and <= 'z' or '-')))) throw new Refuse(Refusals.BadRequest);
+        await accounts.Share(t, (await Of(t, from, id)).Select(p => p.Account));
         await Begin(t, me, a.Life, from);
         if (await Find(t, from, id) is not { Kind: "leave" } c || c.Target != me) throw new Refuse(Refusals.NoSuchCall, 404);
         if (c.State != "open") return await Say(t, me, c);
         var people = await Of(t, from, id); var rows = (await t.Many<Place1>(People + " where p.home = @from and p.account = any(@all) order by p.account for update", new { from, all = people.Select(p => p.Account).ToArray() })).ToDictionary(p => p.Account);
+        var names = await passes.Who(t, me, unwelcome.Select(u => Id(u.Person)).ToArray()); var turned = unwelcome.Where(u => names.TryGetValue(Id(u.Person), out var x) && rows.ContainsKey(x)).Select(u => new Turned1(names[Id(u.Person)], u.Why)).DistinctBy(u => u.Account).ToArray();
+        // whoever is gone since cannot be named any more; the others still are
+        if (turned.Length < unwelcome.Length && people.Count == c.Size) throw new Refuse(Refusals.BadRequest);
+        if (turned.Length == 0) turned = await Barred(t, [.. people.Select(p => p.Account)]);
         var no = c.Asked + Silence < t.Now ? TripWhy.NoAnswer
+            : turned.Length > 0 ? TripWhy.NotWelcome
             : !a.Room ? TripWhy.OfTheTarget.Contains(a.Why) ? a.Why : TripWhy.NotAllowed
             : people.Count < c.Size || people.Any(p => !rows.ContainsKey(p.Account)) ? TripWhy.GoneSince
             : people.Any(p => rows[p.Account].At != from || rows[p.Account].Number + 1 != p.Number) ? TripWhy.OldHandOver
             : !await places.Open(t, from) ? TripWhy.NoSuchCommunity : null;
-        return await Say(t, me, await Decide(t, c, no));
+        return await Say(t, me, await Decide(t, c, no, turned: no == TripWhy.NotWelcome ? turned : null));
     }
     /// <summary>TRIP-5: a community sends guests of one home back. Nobody has to agree, and each is judged by himself: who is home already holds up nobody. The answer says where everybody is.</summary>
     public async Task<CallAnswer> Return(Tx t, Guid me, ReturnAsk a)
@@ -133,7 +160,7 @@ public sealed partial class Trips(Accounts accounts, Places places, Passes passe
     /// <summary>TRIP-11: worked out of the tables each time, so no letter can be lost.</summary>
     public async Task<WorkAnswer> Work(Tx t, Guid me, WorkAsk a)
     {
-        await Steady(t); var life = await t.One<int?>("select life from travel.world where community = @me", new { me }) ?? 1; if (life != a.Life) throw new Refuse(Refusals.OldLife, 409) { Life = life };
+        await Steady(t); var w = await t.One<World>(Worlds + " where community = @me", new { me }); await Speaks(t, me, a.Life, w?.Life, w?.Lives ?? 1);
         await BringHome(t, "p.home = @me or p.at = @me", new { me, t.Now });
         var answers = new List<CallAnswer>(); var (reserve, come) = (new List<Arrival>(), new List<Arrival>());
         foreach (var c in await t.Many<Call1>(Calls + " where by = @me and not home_done and state <> 'open' order by asked, id limit 100", new { me })) answers.Add(await Say(t, me, c));

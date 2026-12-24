@@ -17,10 +17,12 @@ namespace Online.Contract
         public const string SalesShut = "sales-shut", ShopAway = "shop-away", PriceChanged = "price-changed", NoSuchWare = "no-such-ware", PurseFull = "purse-full", NotEnough = "not-enough",
             NoSuchOrder = "no-such-order", NotPaid = "not-paid", Frozen = "frozen", TooLate = "too-late", HasCoins = "has-coins", AmountChanged = "amount-changed";
         // about trips
-        public const string TripsShut = "trips-shut", OldLife = "old-life", OlderLifeRuns = "older-life-runs", NoSuchCall = "no-such-call", TooEarly = "too-early";
+        public const string TripsShut = "trips-shut", OldLife = "old-life", OlderLifeRuns = "older-life-runs", NoSuchCall = "no-such-call", NoSuchRevision = "no-such-revision", TooEarly = "too-early";
         // said by a city, without us
         public const string PassBad = "pass-bad", PassOld = "pass-old", PassEarly = "pass-early", PassOtherServer = "pass-other-server",
             PassKeyUnknown = "pass-key-unknown", PassKeyWithdrawn = "pass-key-withdrawn", PassNotHolder = "pass-not-holder", PassRenew = "pass-renew", Gone = "gone";
+        // he asked us to delete him, and the days in which he can still take it back are running. With the number of the deletion and its day
+        public const string BeingSettled = "being-settled", NoSuchDeletion = "no-such-deletion";
         // said by whoever opens a signed text
         public const string TooLarge = "too-large", BrokenText = "broken-text", UnknownKind = "unknown-kind", WrongKey = "wrong-key", OtherCity = "other-city", NotNewer = "not-newer", OrdersMissing = "orders-missing";
 
@@ -29,8 +31,8 @@ namespace Online.Contract
             BadRequest, SlowDown, TryAgain, Shut, TooOld, OtherWords, TicketBad, TicketOld, TicketUsed, WrongGame, Banned, SessionOver, OwnsCommunity, JournalAway,
             TooMany, BadName, NotYours, NoSuchCommunity, KeyUsedElsewhere, BadKey, NoSuchAccount,
             SalesShut, ShopAway, PriceChanged, NoSuchWare, PurseFull, NotEnough, NoSuchOrder, NotPaid, Frozen, TooLate, HasCoins, AmountChanged,
-            TripsShut, OldLife, OlderLifeRuns, NoSuchCall, TooEarly,
-            PassBad, PassOld, PassEarly, PassOtherServer, PassKeyUnknown, PassKeyWithdrawn, PassNotHolder, PassRenew, Gone,
+            TripsShut, OldLife, OlderLifeRuns, NoSuchCall, NoSuchRevision, TooEarly,
+            PassBad, PassOld, PassEarly, PassOtherServer, PassKeyUnknown, PassKeyWithdrawn, PassNotHolder, PassRenew, Gone, BeingSettled, NoSuchDeletion,
             TooLarge, BrokenText, UnknownKind, WrongKey, OtherCity, NotNewer, OrdersMissing,
         };
     }
@@ -44,7 +46,7 @@ namespace Online.Contract
     public static class Heads { public const string Words = "X-Words", Trace = "X-Trace", Account = "X-Account", Buyer = "X-Buyer"; public const int Newest = 1; }
 
     // Ids and numbers beyond 2^53 are text.
-    public sealed record No(string Refusal, int? RetryAfter = null, string? Case = null, DateTimeOffset? Until = null, string[]? Which = null, int? Life = null);
+    public sealed record No(string Refusal, int? RetryAfter = null, string? Case = null, DateTimeOffset? Until = null, string[]? Which = null, string? Life = null);
     public sealed record Yes(bool Done = true);
     public sealed record ChallengeAnswer(string Challenge, DateTimeOffset Until);
     public sealed record TokenAnswer(
@@ -65,7 +67,8 @@ namespace Online.Contract
     /// <param name="Port">0 = not to be reached by its network address, only by the relay.</param>
     /// <param name="Relay">A further address of a kind we know, as name:number.</param>
     public sealed record AliveAsk(int Port, int Players, int Places, string Version, string? Relay = null);
-    public sealed record AliveAnswer(int NextSeconds, string News, DateTimeOffset Now);
+    /// <param name="Passes">These three say which part of us works, each for itself. A player who is refused a pass is never a sign that passes do not work.</param>
+    public sealed record AliveAnswer(int NextSeconds, string News, DateTimeOffset Now, bool Passes = true, bool Trips = true, bool Orders = true);
     // signed texts, see Signed.cs: what they say counts only with a key that a root has signed
     public sealed record NewsAnswer(string Keys, string Orders);
     public sealed record KeysAnswer(string World, string Keys);
@@ -76,7 +79,16 @@ namespace Online.Contract
     public sealed record UnbanAsk(string Request, string Account, string By);
 
     /// <param name="EvenCoins">He knows that his coins and things go with him.</param>
-    public sealed record DeleteAsk(bool EvenCoins = false);
+    /// <param name="Request">A number of his program for this wish. A letter that comes late once more makes no second wish.</param>
+    public sealed record DeleteAsk(string Request, bool EvenCoins = false);
+    /// <param name="Number">The deletion he takes back. A letter that comes late ends no newer one.</param>
+    public sealed record StayAsk(string Number);
+    public sealed record StaffStayAsk(string Account, string Number, string By);
+    /// <param name="Number">The number of the deletion. With it he can fetch our signed last word later, when he has no account any more. Empty = he was gone already.</param>
+    /// <param name="On">The day he is gone. Until then me/stay takes it back.</param>
+    public sealed record DeleteAnswer(string? Number, DateTimeOffset? On);
+    /// <param name="Text">Signed, kind deletion: for a city that does not hear us any more.</param>
+    public sealed record DeletionAnswer(string Keys, string Text);
 
     // ---- the till. Coins and cents are whole numbers; order numbers are text
     public sealed record Pack(string Sku, long Coins, long Cents);
@@ -108,7 +120,7 @@ namespace Online.Contract
     public sealed record StrangeWord(string Order, string Said, DateTimeOffset At);
     public sealed record TillAnswer(DateTimeOffset? SalesUntil, string? Why, long Waiting, HeldLot[] Held, StrangeWord[] Strange);
 
-    public static class NewsKinds { public const string Banned = "banned", Unbanned = "unbanned", Gone = "gone"; }
+    public static class NewsKinds { public const string Banned = "banned", Unbanned = "unbanned", Gone = "gone", Locked = "locked", Stays = "deletion-cancelled"; }
 
     [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
     [JsonSerializable(typeof(No)), JsonSerializable(typeof(Yes)), JsonSerializable(typeof(ChallengeAnswer)), JsonSerializable(typeof(TokenAnswer))]
@@ -116,11 +128,11 @@ namespace Online.Contract
     [JsonSerializable(typeof(NewKeyAsk)), JsonSerializable(typeof(NewKeyAnswer)), JsonSerializable(typeof(PassAsk)), JsonSerializable(typeof(PassAnswer)), JsonSerializable(typeof(AliveAsk))]
     [JsonSerializable(typeof(AliveAnswer)), JsonSerializable(typeof(NewsAnswer)), JsonSerializable(typeof(KeysAnswer)), JsonSerializable(typeof(ServersAnswer))]
     [JsonSerializable(typeof(WellAnswer)), JsonSerializable(typeof(BanAsk)), JsonSerializable(typeof(StaffAsk)), JsonSerializable(typeof(UnbanAsk))]
-    [JsonSerializable(typeof(DeleteAsk)), JsonSerializable(typeof(WaresAnswer)), JsonSerializable(typeof(BuyAsk)), JsonSerializable(typeof(OrderAsk)), JsonSerializable(typeof(OrderAnswer)), JsonSerializable(typeof(SpendAsk)), JsonSerializable(typeof(SpendAnswer))]
+    [JsonSerializable(typeof(DeleteAsk)), JsonSerializable(typeof(StayAsk)), JsonSerializable(typeof(StaffStayAsk)), JsonSerializable(typeof(DeleteAnswer)), JsonSerializable(typeof(DeletionAnswer)), JsonSerializable(typeof(DeletionBody)), JsonSerializable(typeof(WaresAnswer)), JsonSerializable(typeof(BuyAsk)), JsonSerializable(typeof(OrderAsk)), JsonSerializable(typeof(OrderAnswer)), JsonSerializable(typeof(SpendAsk)), JsonSerializable(typeof(SpendAnswer))]
     [JsonSerializable(typeof(PurseAnswer)), JsonSerializable(typeof(GiftAsk)), JsonSerializable(typeof(StaffOrderAsk)), JsonSerializable(typeof(SalesAsk)), JsonSerializable(typeof(LetAsk)), JsonSerializable(typeof(ReleaseAsk)), JsonSerializable(typeof(TillAnswer))]
     [JsonSerializable(typeof(PassHead)), JsonSerializable(typeof(PassBody)), JsonSerializable(typeof(GateMemory)), JsonSerializable(typeof(KeysMemory)), JsonSerializable(typeof(KeysBody)), JsonSerializable(typeof(OrdersBody)), JsonSerializable(typeof(CitiesBody))]
     [JsonSerializable(typeof(LeaveAsk)), JsonSerializable(typeof(ReturnAsk)), JsonSerializable(typeof(CallAnswer)), JsonSerializable(typeof(ReserveAsk)), JsonSerializable(typeof(WorkAsk)), JsonSerializable(typeof(WorkAnswer))]
-    [JsonSerializable(typeof(DoneAsk)), JsonSerializable(typeof(PermissionAsk)), JsonSerializable(typeof(PermissionAnswer)), JsonSerializable(typeof(KnowAsk)), JsonSerializable(typeof(KnowAnswer)), JsonSerializable(typeof(CallHomeAsk)), JsonSerializable(typeof(StaysAnswer))]
+    [JsonSerializable(typeof(DoneAsk)), JsonSerializable(typeof(PermissionAsk)), JsonSerializable(typeof(PermissionAnswer)), JsonSerializable(typeof(KnowAsk)), JsonSerializable(typeof(KnowAnswer)), JsonSerializable(typeof(KnowBody)), JsonSerializable(typeof(KnowPartAsk)), JsonSerializable(typeof(KnowPart)), JsonSerializable(typeof(CallHomeAsk)), JsonSerializable(typeof(StaysAnswer))]
     public sealed partial class Json : JsonSerializerContext { }
 }
 

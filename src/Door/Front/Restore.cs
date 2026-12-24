@@ -15,7 +15,7 @@ public sealed class Restore(Accounts accounts, Places places, Cases cases, Forge
     long life;
     public string Acts => "bans, deletions, new communities and trips";
     public async Task NewLife(Tx t, long life) { this.life = life; await places.NewLife(t, life); }
-    public async Task<string> Done(Tx t, bool lost) { await accounts.EndEverybody(t); await t.OneClock(TimeSpan.Zero); return "everybody logs in again, " + await Trips.Restored(t, lost, life); }
+    public async Task<string> Done(Tx t, bool lost) { await accounts.EndEverybody(t); await t.OneClock(TimeSpan.Zero); if (lost) await forgetting.JournalLost(t); return "everybody logs in again, " + await Trips.Restored(t, lost); }
     public async Task Again(Tx t, Entry a)
     {
         T Of<T>() => a.Body.Deserialize<T>(JournalFile.Form)!;
@@ -23,12 +23,14 @@ public sealed class Restore(Accounts accounts, Places places, Cases cases, Forge
         {
             case "ban": await cases.Set(t, Of<BanEntry>()); break;
             case "free": await cases.Set(t, Of<FreeEntry>()); break;
+            case "lock": await forgetting.Set(t, Of<LockEntry>()); break;
+            case "stay": await forgetting.Set(t, Of<StayEntry>()); break;
             case "forget": await forgetting.Set(t, Of<ForgetEntry>()); break;
             case "key": await places.SetKey(t, Of<KeyEntry>()); break;
             case "close": await places.SetClosed(t, a.Body.GetProperty("community").GetGuid()); break;
             case "buyer": await accounts.SetBuyer(t, Of<BuyerEntry>()); break;
             case "community": await places.Set(t, Of<CommunityEntry>(), life); break;
-            case "trip" or "home" or "recall" or "life": await trips.Again(t, a, k => a.Body.Deserialize(k, JournalFile.Form)!); break;
+            case "trip" or "number" or "home" or "recall" or "life": await trips.Again(t, a, k => a.Body.Deserialize(k, JournalFile.Form)!); break;
             default: throw new InvalidOperationException($"the journal has an act this program does not know: {a.Kind}");
         }
     }

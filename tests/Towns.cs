@@ -12,18 +12,18 @@ public sealed class Town(Client c, City door, Random dice, Func<bool> trouble)
     /// <summary>Everything a backup of the community has. Written before anything is said to anybody.</summary>
     public sealed class Disk
     {
-        public int Life = 1; public string? Know;
+        public string Life = Lives.L1; public string? Know;
         public Dictionary<string, One> Own = []; public Dictionary<(string Home, string Person), (long Number, string Call)> Guests = []; public HashSet<(string, string)> Rooms = []; public Dictionary<string, Out> Outs = [];
         public Disk Copy() => new() { Life = Life, Know = Know, Own = new(Own), Guests = new(Guests), Rooms = [.. Rooms], Outs = new(Outs) };
     }
     public string Id => door.Id;
     public Disk D = new();
     public double Rate = 1; public bool Old, Dead;
-    int run, saw = 1; double ran = dice.Next(1_000_000); List<(string Stamp, double Ran)> heard = []; List<(long At, long Sum)> passed = [(0, 0)];
+    int run; string? saw = Lives.L1; KnowAnswer? head; readonly Dictionary<int, KnowPart> got = []; double ran = dice.Next(1_000_000); List<(string Stamp, double Ran)> heard = []; List<(long At, long Sum)> passed = [(0, 0)];
     (double Until, HashSet<(string, string, long)> Named) may = (0, []);
     readonly List<Func<Task>> late = [];
     public List<string> Log = [];
-    void Note(string s) => Log.Add($"{Id[..4]}{(Old ? " (old)" : "")} life {D.Life}: {s}");
+    void Note(string s) => Log.Add($"{Id[..4]}{(Old ? " (old)" : "")} life {D.Life[..8]}: {s}");
 
     public void Pass(TimeSpan t) { ran += t.TotalMilliseconds * Rate; passed.Add((DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), passed[^1].Sum + (long)t.TotalMilliseconds)); }
     /// <summary>Time passes here in jumps, which a stamp of ours cannot know: it is moved back by what was jumped since it was given.</summary>
@@ -101,7 +101,7 @@ public sealed class Town(Client c, City door, Random dice, Func<bool> trouble)
         foreach (var a in w.Reserve)
         {
             var room = dice.Next(8) != 0; if (room) D.Rooms.Add((a.From, a.Call)); Note($"reserve {a.Call[..4]} {room}");
-            await Send<CallAnswer>("reserve", new ReserveAsk(a.From, a.Call, D.Life, room, room ? null : TripWhy.Full), r => { if (r.State == "no") D.Rooms.Remove((a.From, a.Call)); }, no => { if (no.Refusal == Refusals.NoSuchCall) D.Rooms.Remove((a.From, a.Call)); });
+            await Send<CallAnswer>("reserve", (room || dice.Next(2) == 0 ? new ReserveAsk(a.From, a.Call, D.Life, room, room ? null : TripWhy.Full) : new(a.From, a.Call, D.Life, false, null, [new(a.People[0].Person, "banned")])), r => { if (r.State == "no") D.Rooms.Remove((a.From, a.Call)); }, no => { if (no.Refusal == Refusals.NoSuchCall) D.Rooms.Remove((a.From, a.Call)); });
         }
         var done = new DoneAsk(D.Life, w.Answers.Select(a => a.Call).ToArray(), [.. come], w.Back.Select(s => new Mover(s.Person, s.Number)).ToArray());
         if (done.Answers!.Length + done.Come!.Length + done.Back!.Length > 0) await Send<Yes>("done", done, _ => { });
@@ -131,12 +131,16 @@ public sealed class Town(Client c, City door, Random dice, Func<bool> trouble)
     public async Task Asks()
     {
         if (D.Know is not { } request) return;
-        await Send<KnowAnswer>("know", new KnowAsk(request, saw), k =>
-        {
-            if (D.Know != request) return;
-            D = new() { Life = k.Life, Own = D.Own.Keys.ToDictionary(p => p, _ => new One(0, At.Here)) };        // whom the centre does not name has never travelled
-            foreach (var s in k.Residents) D.Own[s.Person] = new(s.Number, s.Here ? At.Here : At.Away);
-            foreach (var g in k.Guests) D.Guests[(g.From, g.Person)] = (g.Number, g.Call); Note($"knows: {k.Residents.Length} own, {k.Guests.Length} guests");
-        }, no => { if (no is { Refusal: Refusals.OldLife, Life: { } life } && D.Know == request) { saw = life; D.Know = Guid.NewGuid().ToString(); } });
+        if (head?.Life != request) await Send<KnowAnswer>("know", new KnowAsk(request, saw), k => { if (D.Know == request && k.Life == request) { head = k; got.Clear(); } },
+            no => { if (no is { Refusal: Refusals.OldLife } && D.Know == request) { saw = no.Life; D.Know = Guid.NewGuid().ToString(); } });
+        if (head is not { } h || h.Life != D.Know) return;
+        for (var n = 0; n < h.Parts; n++) if (!got.ContainsKey(n)) await Send<KnowPart>("know-part", new KnowPartAsk(h.Life, h.Revision, n), p => { if (p.Revision == head?.Revision) got[p.Part] = p; }, no => { if (no.Refusal == Refusals.NoSuchRevision) head = null; });
+        if (head != h || D.Know != h.Life || got.Count < h.Parts || h.Whole([.. got.OrderBy(g => g.Key).Select(g => g.Value)]) is not { } all) return;
+        D = new() { Life = h.Life, Own = D.Own.Keys.ToDictionary(p => p, _ => new One(0, At.Here)) };        // whom the centre does not name has never travelled
+        foreach (var s in all.Residents) D.Own[s.Person] = new(s.Number, s.Here ? At.Here : At.Away);
+        foreach (var g in all.Guests) D.Guests[(g.From, g.Person)] = (g.Number, g.Call); Note($"knows: {all.Residents.Length} own, {all.Guests.Length} guests"); head = null;
     }
 }
+
+/// <summary>Names of lives that are easy to read.</summary>
+public static class Lives { public static string N(int n) => new Guid(n, 0, 0, new byte[8]).ToString(); public static readonly string L1 = N(1), L2 = N(2), L3 = N(3); }
