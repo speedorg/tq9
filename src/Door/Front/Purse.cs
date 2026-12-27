@@ -47,7 +47,7 @@ public sealed class TillLine : IDisposable
         var (status, text, _) = await Ask("/v1/purse", "{}", account, "", 5);
         return status == 200 && JsonSerializer.Deserialize(text, typeof(PurseAnswer), Json.Default) is PurseAnswer p ? p.Things : throw new Refuse(Refusals.TryAgain, 503) { RetryAfter = 5 };
     }
-    /// <summary>Would he lose something? Coins, free or frozen, or an order that may be paid already although nobody told us.</summary>
+    /// <summary>Would he lose something? Coins, free or frozen, or an order that may be paid already although nobody told us. Without the address of a till this is no answer: whoever deletes asks <see cref="Accounts.HadTill"/> too.</summary>
     public async Task<bool> Owes(Guid account)
     {
         if (!There) return false;

@@ -51,13 +51,15 @@ await Web.Serve(app, set);
 return 0;
 
 /// <summary>What every copy does again and again: list, keys. All of it can be thrown away and done anew.</summary>
-sealed class Rounds(Work work, Places places, Signers signers, Forgetting forgetting, Gate gate, TimeProvider clock, ILogger<Rounds> log) : BackgroundService
+sealed class Rounds(Work work, TillLine till, Accounts accounts, Places places, Signers signers, Forgetting forgetting, Gate gate, TimeProvider clock, ILogger<Rounds> log) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stop)
     {
         var said = "";
         while (!stop.IsCancellationRequested)
         {
+            // staff can give coins before anybody buys some
+            await Try(async () => { if (gate.Open && till.There) await work.In(async t => { await gate.Same(t); await accounts.HasTill(t); return 0; }, stop: stop); });
             // each by itself: whoever may go today does not wait for a list that cannot be signed
             await Try(async () => { for (var i = 0; i < 100 && gate.Open && await work.In(async t => { await gate.Same(t); await t.OneClock(((Clock)clock).Ahead); return await forgetting.Due(t); }, stop: stop); i++) { } });
             await Try(async () =>
