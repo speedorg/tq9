@@ -139,8 +139,8 @@ public sealed partial class Books(TillSettings set)
     /// <summary>For one hour more paybacks go through than usual, and those that waited are looked at again.</summary>
     public static async Task Let(Tx t, string by, Guid request)
     {
-        await t.Do("select one from till.sales for update"); if (await t.Did(request, "let", "till", "till")) return;         // sent late once more: no second hour
-        await t.Journal("let", new LetEntry("till", by), request);
+        await t.Do("select one from till.sales for update"); if (await t.Did(request, "hour", "till", "till")) return;         // sent late once more: no second hour
+        await t.Journal("hour", new LetEntry("till", by), request);
         await t.Do("update till.sales set let_until = @until", new { until = t.Now.AddHours(1) });
         await t.Do("update till.orders set ask_at = @Now, asks = 0 where id in (select id from till.lot where hold_why = 'many-backs')", new { t.Now });
     }

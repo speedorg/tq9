@@ -29,7 +29,7 @@ public sealed class Cases(Accounts accounts, Passes passes)
     /// <summary>BAN-1: dead sessions, news to all his communities, case: in the transaction of the journal row. Also called by the replay.</summary>
     public async Task Set(Tx t, BanEntry e)
     {
-        await t.Do("insert into bans.ban_case (id, account, reason, by_whom, until, made) values (@Case, @Account, @Reason, @By, @Until, @Made) on conflict do nothing", e);
+        await t.Do("insert into bans.ban_case (id, account, grounds, by_whom, until, made) values (@Case, @Account, @Reason, @By, @Until, @Made) on conflict do nothing", e);
         foreach (var (who, until) in await accounts.ShutOut(t, e.Account, e.Case, e.Until, e.Hashes)) await Tell(t, who, until);
     }
     /// <summary>The news say what holds now, not what was just done: of two bans the longer one.</summary>

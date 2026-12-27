@@ -70,7 +70,7 @@ public sealed partial class Books
             case "free": { var e = Of<FreeEntry>(); if (await Known(e.Order)) await SetFree(t, e); break; }
             case "back": { var e = Of<BackEntry>(); if (await Known(e.Order)) await SetBack(t, e, a.At); break; }
             case "sales": await SetSales(t, Of<SalesEntry>()); break;
-            case "let": break;                                                   // an hour that is over; whoever still wants it says so again
+            case "hour" or "let": break;                                                   // an hour that is over; whoever still wants it says so again
             case "gift": await SetGift(t, Of<GiftEntry>(), a.At); break;
             default: throw new InvalidOperationException($"the journal has an act this program does not know: {a.Kind}");
         }
