@@ -275,6 +275,7 @@ FAULTS = [  # line of SPEC, name, tests that must fail, [(file, old, new)]
  ('COMM-1', 'otherOwnerToo', ['Trips.WhoMayNot'], [(V+'Trips.cs', ': !await places.SameOwner(t, me, to) ? TripWhy.OtherOwner', '')]),
  ('DEL-1', 'tripsKeepHim', ['Trips.WhoMayNot'], [('src/Door/Deletion/Forgetting.cs', 'await trips.Forget(t, e.Account); ', '')]),
  ('DEL-6', 'deletesBesideAnOrder', ['TillDoor.CoinsDoNot'], [('src/Door/Front/Requests.cs', 'if (await h.Of<Accounts>().Buying(t, me.Account, then))', 'if (false)')]),
+ ('DEL-6', 'missingTillOwesNothing', ['TillDoorAlone.TillNot'], [('src/Door/Front/Requests.cs', 'if (!h.Of<TillLine>().There && await', 'if (false && await')]),
  ('DEL-6', 'oldCardForgetsBuyer', ['TillDoorAlone.Paying'], [('src/Door/Front/Requests.cs', 'await h.Of<Accounts>().Bought(t, me.Account) ? throw new Refuse(Refusals.SessionOver, 401) : (null, none)', '(null, none)')]),
  ('TILL-9', 'chargesWhileShut', ['TillTrouble.ShutTakes'], [(T+'Program.cs', 'if (state != "failed" && salesOpen && young) try', 'if (state != "failed" && young) try')]),
  ('TILL-4', 'believesNextYear', ['TillTrouble.BrokenLine'], [(T+'Program.cs', 'greatest(report_to, least(@seen, @Now))', 'greatest(report_to, @seen)')]),
