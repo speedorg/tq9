@@ -126,6 +126,33 @@ public sealed class TillTrouble
         Say.Yes(await t.Send<Yes>("/staff/till/sales", new SalesAsk(Guid.NewGuid().ToString(), false, "tester"))); await Task.Delay(2500, Stop); Say.Is(Refusals.SalesShut, await t.Buy(kim)); Say.Yes(await t.Send<Yes>("/staff/till/sales", new SalesAsk(Guid.NewGuid().ToString(), true, "tester"))); await TillShared.Until(async () => (await t.Buy(kim)).No == null, "opened");
         await o.Stack.Sql("update till.sales set until = now() - interval '1 second', checked = now() + interval '1 day'"); Say.Is(Refusals.SalesShut, await t.Buy(kim));
     }
+    /// <summary>TILL-9: only the shop's report falls silent, the checks go on. 36 hours after it was last read to its end nothing is sold and nobody is charged.</summary>
+    [Fact] public async Task SilentReportEndsTheSales()
+    {
+        await using var o = await OwnTill.Make(new() { ["CheckSeconds"] = "1" }); var t = o.T; var (kim, lee) = (Guid.NewGuid(), Guid.NewGuid()); await t.Mood(new { down = 1.0, only = "report" }); await Task.Delay(3000, Stop);      // one that was on its way is over
+        await Checked(o, TimeSpan.FromHours(20)); var id = (await t.Buy(kim)).Ok.Order; await t.Agree(id);
+        await Checked(o, TimeSpan.FromHours(17)); Say.Is(Refusals.SalesShut, await t.Buy(lee)); Say.Is(Refusals.SalesShut, await t.Finish(kim, id)); Assert.Equal("begun", (await t.Sales()).Single().State);
+        await t.Mood(new { }); await TillShared.Until(async () => (await t.Buy(lee)).No == null, "open again"); Assert.Equal("paid", (await t.Finish(kim, id)).Ok.State); await TillShared.Sound(t);
+    }
+    /// <summary>So much later, and the books were looked at since.</summary>
+    static async Task Checked(OwnTill o, TimeSpan later) { await o.T.MoveClock(later); var now = o.Stack.Now.UtcDateTime; await TillShared.Until(async () => await o.Stack.Ask<DateTime>("select checked from till.sales") > now, "the books are checked"); }
+    /// <summary>TILL-9: a check that runs into its time limit is no reason to ask again each second: one copy at a time, and each waits longer after each time.</summary>
+    [Fact] public async Task CheckThatTakesTooLong()
+    {
+        await using var o = await OwnTill.Make(new() { ["CheckSeconds"] = "1" }); var t = o.T; await using var x = new NpgsqlConnection(await o.Stack.AdminLine()); await x.OpenAsync(Stop); await using var held = await x.BeginTransactionAsync(Stop);
+        await using (var q = new NpgsqlCommand("lock table till.part", x, held)) await q.ExecuteNonQueryAsync(Stop);
+        int Tries() => Stack.Tills.Sum(copy => { using var r = new StreamReader(new FileStream(o.Stack.Log(copy), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)); return r.ReadToEnd().Split('\n').Count(l => l.Contains("check: 55P03")); });
+        async Task Tried(int times)
+        {
+            async Task Look() { Assert.True(await o.Stack.Ask<long>("select count(*) from pg_stat_activity where datname = current_database() and pid <> pg_backend_pid() and state = 'active' and query like '%does not add up%'") < 2, "both copies check at once"); await Task.Delay(200, Stop); }
+            for (var i = 0; i < 150 && Tries() < times; i++) await Look();
+            for (var i = 0; i < 25; i++) await Look();                  // and no further one comes
+            Assert.Equal(times, Tries());
+        }
+        await Tried(2); await t.MoveClock(TimeSpan.FromSeconds(61)); await Tried(4);          // each copy once, and once more after a minute
+        await t.MoveClock(TimeSpan.FromSeconds(61)); await Tried(4); await t.MoveClock(TimeSpan.FromSeconds(61)); await Tried(6);      // then after two
+        await held.RollbackAsync(Stop); await Checked(o, TimeSpan.FromMinutes(5)); Say.Yes(await t.Buy(Guid.NewGuid())); await TillShared.Sound(t);
+    }
     /// <summary>TILL-11: the largest numbers there are stop the act and change nothing.</summary>
     [Fact] public async Task SumsNeverWrap()
     {
