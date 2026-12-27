@@ -265,6 +265,28 @@ public sealed class Stack
     static bool Taken(int port) { try { using var c = new TcpClient(); return c.ConnectAsync(IPAddress.Loopback, port).Wait(200); } catch (AggregateException) { return false; } }
     public void KillAll() => Parallel.ForEach(Mine, Kill);
 
+    /// <summary>Keep the whole place stopped unless every journal was replayed.</summary>
+    public async Task<(int Code, string[] Started)> OpenAll(bool journalIsLost, bool tillJournalIsLost, Action<string> say)
+    {
+        KillAll();
+        try
+        {
+            if (Keeper && !Far)
+            {
+                var keeper = await Start("keeper"); say(keeper);
+                if (!keeper.StartsWith("READY")) return (1, []);
+            }
+            foreach (var till in Till ? new[] { false, true } : [false])
+            {
+                var (code, said) = await Open(till ? tillJournalIsLost : journalIsLost, till);
+                say((till ? "till: " : "door: ") + said);
+                if (code != 0) return (code, []);
+            }
+        }
+        finally { if (Keeper && !Far) Kill("keeper"); }
+        return (0, await StartAll());
+    }
+
     /// <summary>Opening after a restore (SHELL-5), with the program itself; no copy may run.</summary>
     public async Task<(int Code, string Said)> Open(bool journalIsLost = false, bool till = false)
     {

@@ -169,6 +169,27 @@ public sealed class RestoreQuiet : RestoreBase
 }
 public sealed class RestoreJournal : RestoreBase
 {
+    [Fact] public async Task BothJournalsBeforeRestart()
+    {
+        var s = await Own.New(start: false, till: true);
+        try
+        {
+            foreach (var file in new[] { s.File.Path, s.TillFile.Path })
+            {
+                var whole = File.ReadAllBytes(file); File.AppendAllText(file, "damaged\n");
+                var lines = new List<string>();
+                var (code, started) = await s.OpenAll(false, false, lines.Add);
+                Assert.StartsWith(file == s.File.Path ? "door: journal-damaged" : "till: journal-damaged", lines.Last());
+                Assert.Equal(4, code); Assert.Empty(started);
+                foreach (var copy in Stack.Copies.Concat(Stack.Tills)) Assert.False(File.Exists(s.Log(copy)), copy);
+                File.WriteAllBytes(file, whole);
+            }
+            var result = await s.OpenAll(false, false, Console.WriteLine);
+            Assert.Equal(0, result.Code); Assert.Equal(Stack.Copies.Length + Stack.Tills.Length + 1, result.Started.Length);
+            Assert.All(result.Started, line => { Assert.StartsWith("READY", line); Assert.EndsWith("open", line); });
+        }
+        finally { await Own.End(s); }
+    }
     [Fact] public async Task JournalGoneOrShort()
     {
         await using var o = await Own.Make(); var (c, s) = (o.C, o.Stack); var p = await c.Enter(N("kim")); var q = await c.Enter(N("lee")); Say.Yes(await c.Ban(p.Account)); var whole = Copy(); Say.Yes(await c.Ban(q.Account)); var all = Copy();

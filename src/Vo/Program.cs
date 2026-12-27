@@ -217,14 +217,14 @@ sealed class Commands
         }
         Console.WriteLine("done: " + what);
     }
-    /// <summary>Opens after a restore: replays the journals, ends all sessions. Whatever comes out, the place runs again afterwards.</summary>
+    /// <summary>Opens after a restore: replays the journals, ends all sessions. Only starts the place if every replay succeeds.</summary>
     /// <param name="journalIsLost">You know that bans and deletions since the copy are lost.</param>
     /// <param name="tillJournalIsLost">You know that orders and coins since the copy are lost.</param>
     public async Task Open(bool journalIsLost = false, bool tillJournalIsLost = false)
     {
-        var s = Here(); s.KillAll(); if (s.Keeper && !s.Far) Started(await s.Start("keeper"));
-        foreach (var till in s.Till ? new[] { false, true } : [false]) { var (code, said) = await s.Open(till ? tillJournalIsLost : journalIsLost, till); Console.WriteLine((till ? "till: " : "door: ") + said); if (code != 0) Environment.ExitCode = code; }
-        s.KillAll(); Started(await s.StartAll());          // the keeper too: it starts first and together with the others
+        var (code, started) = await Here().OpenAll(journalIsLost, tillJournalIsLost, Console.WriteLine);
+        if (code != 0) Environment.ExitCode = code;
+        else Started(started);
     }
     /// <summary>Makes a further signing key and a new list of keys, signed by the first root; it is used from the next round on, without a restart.</summary>
     /// <param name="kind">pass, orders, cities, deletion, seatpass, statement, ended for whoever takes over from us, or bulk for orders to all cities.</param>
