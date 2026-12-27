@@ -51,18 +51,18 @@ await Web.Serve(app, set);
 return 0;
 
 /// <summary>What every copy does again and again: list, keys, sweeping. All of it can be thrown away and done anew.</summary>
-sealed class Rounds(Work work, Places places, Signers signers, Accounts accounts, Forgetting forgetting, Gate gate, TimeProvider clock, ILogger<Rounds> log) : BackgroundService
+sealed class Rounds(Work work, Places places, Signers signers, Accounts accounts, Forgetting forgetting, Gate gate, DoorSettings set, TimeProvider clock, ILogger<Rounds> log) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stop)
     {
-        var said = "";
+        var said = ""; var rounds = set.SweepSeconds / Places.ListSeconds;
         for (var n = 0; !stop.IsCancellationRequested; n++)
         {
             // each by itself: whoever may go today does not wait for a list that cannot be signed
             await Try(async () => { for (var i = 0; i < 100 && gate.Open && await work.In(async t => { await gate.Same(t); await t.OneClock(((Clock)clock).Ahead); return await forgetting.Due(t); }, stop: stop); i++) { } });
             await Try(async () =>
             {
-                if (gate.Open) { signers.Load(); if (n % 600 == 60) await work.In(async t => { await accounts.Sweep(t); return 0; }, stop: stop); await work.In(async t => { await t.OneClock(((Clock)clock).Ahead); await places.MakeList(t); return 0; }, stop: stop); }
+                if (gate.Open) { signers.Load(); if (n % rounds == rounds / 10) await work.In(async t => { await accounts.Sweep(t); return 0; }, stop: stop); await work.In(async t => { await t.OneClock(((Clock)clock).Ahead); await places.MakeList(t); return 0; }, stop: stop); }
             });
             await Try(async () => { if (gate.Open) await Ended(); });
             try { await Task.Delay(gate.Open && signers.Ready ? Places.ListSeconds * 1000 : 200, stop); } catch (OperationCanceledException) { return; }
