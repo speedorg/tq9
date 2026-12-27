@@ -74,16 +74,30 @@ public sealed class TillTrouble
     /// <summary>TILL-7: the shop says no, and then something that does not fit: his coins stay frozen, the wish goes on.</summary>
     [Fact] public async Task NoWithAWrongWordFreesNothing()
     {
-        await using var o = await OwnTill.Make(new() { ["ShopSeconds"] = "3" }); var t = o.T; var kim = Guid.NewGuid(); var id = await t.Bought(kim); var was = (await t.Sales()).Single();
-        await t.Mood(new { denies = true, late = 1.0, lateBy = 1500, only = "pay-back" }); var ask = t.GiveBack(kim, id); await Task.Delay(700, Stop); await t.Lie(was with { Cents = 999 }); await ask; Assert.Equal(500, (await t.Purse(kim)).Frozen);
-        await t.Lie(was); await t.Mood(new { }); await TillShared.Until(async () => (await t.Purse(kim)).Orders.Single().State == "back", "the wish goes on"); await TillShared.Sound(t);
+        await using var o = await OwnTill.Make(new() { ["ShopSeconds"] = "15" }); var t = o.T; var kim = Guid.NewGuid(); var id = await t.Bought(kim); var was = (await t.Sales()).Single();
+        await WhilePayingBack(t, kim, id, () => t.Lie(was with { Cents = 999 }));
+        Assert.Contains((await t.State()).Strange, x => x.Order == id);
+        await t.Lie(was); await t.Mood(new { }); await t.MoveClock(TimeSpan.FromMinutes(2));
+        await TillShared.Until(async () => (await t.Purse(kim)).Orders.Single().State == "back", "the wish goes on"); await TillShared.Sound(t);
     }
     /// <summary>TILL-7: staff ask once more while the shop still thinks about his own wish: its no to the first ends the second not.</summary>
     [Fact] public async Task LateNoEndsNoNewerWish()
     {
-        await using var o = await OwnTill.Make(new() { ["ShopSeconds"] = "3" }); var t = o.T; var kim = Guid.NewGuid(); var id = await t.Bought(kim);
-        await t.Mood(new { denies = true, late = 1.0, lateBy = 1500, only = "pay-back" }); var ask = t.GiveBack(kim, id); await Task.Delay(700, Stop); Say.Yes(await t.Send<Yes>("/staff/till/give-back", new StaffOrderAsk(Guid.NewGuid().ToString(), id, "tester"))); await ask; Assert.Equal(500, (await t.Purse(kim)).Frozen);
-        await t.Mood(new { }); await TillShared.Until(async () => (await t.Purse(kim)).Orders.Single().State == "back", "the wish of staff goes on"); await TillShared.Sound(t);
+        await using var o = await OwnTill.Make(new() { ["ShopSeconds"] = "15" }); var t = o.T; var kim = Guid.NewGuid(); var id = await t.Bought(kim);
+        await WhilePayingBack(t, kim, id, async () => Say.Yes(await t.Send<Yes>("/staff/till/give-back", new StaffOrderAsk(Guid.NewGuid().ToString(), id, "tester"))));
+        await t.Mood(new { }); await t.MoveClock(TimeSpan.FromMinutes(2));
+        await TillShared.Until(async () => (await t.Purse(kim)).Orders.Single().State == "back", "the wish of staff goes on"); await TillShared.Sound(t);
+    }
+    static async Task WhilePayingBack(Shopping t, Guid kim, string id, Func<Task> meanwhile)
+    {
+        await t.Mood(new { denies = true, pausePayBack = true });
+        var ask = t.GiveBack(kim, id);
+        await t.PayBackArrived();
+        try { await meanwhile(); Assert.False(ask.IsCompleted); }
+        finally { await t.ReleasePayBack(); }
+        Assert.Equal("paid", (await ask).Ok.State);
+        Assert.Equal(500, (await t.Purse(kim)).Frozen);
+        Assert.Equal("wish", Assert.Single((await t.State()).Held).Hold);
     }
     /// <summary>TILL-9: the sales shut while somebody stands before the shop's window: his money is not taken. Open again, it goes on.</summary>
     [Fact] public async Task ShutTakesNoMoney()

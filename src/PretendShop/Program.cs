@@ -39,6 +39,8 @@ app.MapPost("/pretend/refuse", (OrderAsk a) => Change(a.Order, s => s is { State
 app.MapPost("/pretend/bank", (BankAsk a) => Change(a.Order, s => s is { State: "charged" or "part" } ? s with { BackCents = Math.Min(s.Cents, a.Cents), ByBank = a.Cents >= s.Cents, State = a.Cents >= s.Cents ? "back" : "part", Paybacks = s.Paybacks + (a.Cents >= s.Cents ? 1 : 0) } : s));
 app.MapPost("/pretend/lie", (Sale a) => Change(a.Order, _ => a));
 app.MapPost("/pretend/mood", (Mood m) => { mood = m; return true; });
+app.MapPost("/pretend/pay-back-arrived", async (CancellationToken stop) => { await mood.Arrived.Task.WaitAsync(TimeSpan.FromSeconds(15), stop); return true; });
+app.MapPost("/pretend/release-pay-back", () => mood.Release.TrySetResult() ? Results.Ok() : Results.Conflict());
 app.MapGet("/pretend/all", () => all.Values.OrderBy(s => s.At).ToArray());
 await app.StartAsync(); Console.WriteLine($"READY {port} open"); await app.WaitForShutdownAsync();
 
@@ -57,6 +59,13 @@ bool Change(string order, Func<Sale?, Sale?> how)
 async Task<IResult> Day<T>(HttpContext h, string what, Func<T> act)
 {
     var m = mood; if (m.Only != "" && !m.Only.Split(',').Contains(what)) m = new Mood();
+    if (what == "pay-back" && m.PausePayBack)
+    {
+        // Only the buyer gets this answer. A staff wish can already be in the retry queue.
+        if (!m.Arrived.TrySetResult()) return Results.StatusCode(503);
+        try { await m.Release.Task.WaitAsync(TimeSpan.FromSeconds(15), h.RequestAborted); }
+        finally { m.Release.TrySetCanceled(); } // A late release must fail the test if the caller gave up.
+    }
     bool Now(double share) => share > 0 && Random.Shared.NextDouble() < share;
     if (Now(m.Never)) { try { await Task.Delay(30_000, h.RequestAborted); } catch (OperationCanceledException) { } h.Abort(); return Results.Empty; }
     if (Now(m.Late)) await Task.Delay(m.LateBy);                   // also when nobody waits any more: it is still done
@@ -73,4 +82,8 @@ sealed record BeginAsk(string Order, string Buyer, string Pack, long Cents);
 sealed record OrderAsk(string Order);
 sealed record BankAsk(string Order, long Cents);
 /// <summary>Shares between 0 and 1 of the calls that go wrong in this way. Only = begin,charge,pay-back,order,report; empty = all.</summary>
-sealed record Mood(double Never = 0, double Late = 0, int LateBy = 1500, double Lost = 0, double Twice = 0, double Down = 0, bool Denies = false, int ReportLate = 0, string Only = "");
+sealed record Mood(double Never = 0, double Late = 0, int LateBy = 1500, double Lost = 0, double Twice = 0, double Down = 0, bool Denies = false, int ReportLate = 0, string Only = "", bool PausePayBack = false)
+{
+    internal readonly TaskCompletionSource Arrived = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    internal readonly TaskCompletionSource Release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+}
