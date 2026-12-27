@@ -55,7 +55,7 @@ static class Requests
 
     public static void Map(WebApplication app, TillSettings set)
     {
-        app.MapGet("/v1/well", (Gate g) => Say(new WellAnswer(g.Open, g.Life, set.Copy)));
+        app.MapGet("/v1/well", (Gate g) => Say(new WellAnswer(g.Open, g.Life, set.Copy))); Ready.Map(app);
         app.Door<Yes, WaresAnswer>("/v1/purse/wares", (h, _, _) => Act(h, t => h.Of<Books>().Wares(t)));
         app.Door<Yes, PurseAnswer>("/v1/purse", (h, who, _) => Safely(h, t => h.Of<Books>().Purse(t, who)));
         app.Door<BuyAsk, OrderAnswer>("/v1/purse/buy", async (h, who, a) =>

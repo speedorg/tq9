@@ -26,7 +26,8 @@ Class dangerous. **Not here:** backups themselves (hosting).
 | SHELL-9 | The program never changes the database's form; steps are files, run by a command, each once. Its database user cannot change or delete the journal rows | | `Shape.*` |
 | SHELL-10 | It refuses to start with a missing, short or example key, and when nobody said whether this is the real place. In the real place there are no test logins | | `Start.*` |
 | SHELL-11 | Every request leaves a trace from the call to the commit, without tokens, tickets or store numbers in it | | `Trace.*` |
-| SHELL-12 | Every "no" has a name from the list in the contract. The database being away is `try-again` with seconds, never a naked error | | `Contract.*`, `Crash.DatabaseAway` |
+| SHELL-12 | Every "no" has a name from the list in the contract. The database being away, or only reading, is `try-again` with seconds, never a naked error, and never a yes for something that is not in it | fault `readOnlyIsNaked` | `Contract.*`, `Crash.DatabaseAway`, `Health.DatabaseTakesNothing` |
+| SHELL-17 | Door and till say by themselves whether somebody may be sent to them. `live` = the program answers. `ready` = the gate is open and the database, asked as every request asks it (SHELL-4), answers and takes something in; else 503 with `shut` or `try-again`, within 5 seconds, and yes again without a restart. Nobody hears more than that name. The database is looked at at most once a second, one look at a time, and nobody waits longer than 2 seconds for it. `well` stays as it was: always 200 | faults `readyWhileShut`, `readyWithoutLooking`, `trustsTheOldLook`, `looksPileUp`, `looksBesideTheOld`, `looksEachTime`, `keepsItsConnection`, `waitsForTheFrozen` | `Health.*` |
 
 ### DOOR: who you are, and that you still are
 Class dangerous: a hole here opens every account.
@@ -232,7 +233,7 @@ Class dangerous: a false word would cut every city off for ever. `src/Contract/E
 
 ## 4. Requests
 
-Everything is `POST` with JSON under `/v1/`. Two exceptions: what only reads is `GET` (`servers`, `keys`, `well`, `news`), and `token` is a form in the usual OAuth language (grant types `urn:game:ticket`, `urn:game:test`, `refresh_token`), because OpenIddict speaks it. Words are only added. Numbers and ids are text. Each may be sent twice.
+Everything is `POST` with JSON under `/v1/`. Two exceptions: what only reads is `GET` (`servers`, `keys`, `well`, `live`, `ready`, `news`), and `token` is a form in the usual OAuth language (grant types `urn:game:ticket`, `urn:game:test`, `refresh_token`), because OpenIddict speaks it. Words are only added. Numbers and ids are text. Each may be sent twice.
 
 | Request | Who may | Refusals besides `bad-request`, `slow-down`, `try-again`, `shut`, `other-words` (update the program; nothing is decided) |
 |---|---|---|
@@ -262,7 +263,7 @@ Everything is `POST` with JSON under `/v1/`. Two exceptions: what only reads is 
 | `trips/home`, `trips/where` | player | `session-over`, `banned`, `trips-shut`, `journal-away` |
 | `staff/trips/open` | staff port with staff key | `too-early`, `journal-away` |
 | `staff/end` | staff port with staff key | `journal-away` |
-| `servers`, `keys`, `well` | anybody | |
+| `servers`, `keys`, `well`, `live`, `ready` | anybody | |
 | `staff/ban`, `staff/unban`, `staff/delete`, `staff/stay` | staff port with staff key | `no-such-account`, `no-such-deletion`, `journal-away` |
 | at the till: `staff/till`, `staff/till/gift`, `staff/till/give-back`, `staff/till/release`, `staff/till/let`, `staff/till/sales` | staff port of the till with its own staff key | `no-such-order`, `purse-full`, `frozen`, `amount-changed`, `shop-away`, `journal-away` |
 
