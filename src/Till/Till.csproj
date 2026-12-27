@@ -8,6 +8,7 @@
     <CheckForOverflowUnderflow>true</CheckForOverflowUnderflow>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="Online.Tests" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <ProjectReference Include="../Contract/Contract.csproj" />
     <ProjectReference Include="../Shell/Shell.csproj" />

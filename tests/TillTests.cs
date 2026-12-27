@@ -34,6 +34,27 @@ public sealed class OwnTill : IAsyncDisposable
     public async ValueTask DisposeAsync() => await Own.End(Stack);
 }
 
+public sealed class TillHistory
+{
+    [Theory, InlineData(4), InlineData(400)]
+    public void LotsAreReadOnce(int count)
+    {
+        var seen = 0;
+        IEnumerable<Books.Lot> Lots()
+        {
+            for (var i = 2; i <= count; i += 2)
+            {
+                seen++;
+                yield return new(i, default, true, 500, 500, i % 4 == 0 ? "wish" : null, null, false, false, default);
+            }
+        }
+        var orders = Enumerable.Range(1, count).Reverse().Select(i => new Books.Order(i, default, default, "small", 500, 499, i % 2 == 0 ? "paid" : "back", default, 0)).ToArray();
+        var history = Books.History(orders, Lots());
+        Assert.Equal(count / 2, seen);
+        Assert.Equal(orders.Select(o => new PurseOrder(o.Id.ToString(), "small", 500, 499, o.State, o.Id % 4 == 0 ? "wish" : null, default)), history);
+    }
+}
+
 public sealed class TillBuy(TillShared s) : IClassFixture<TillShared>
 {
     readonly Shopping T = s.T;
