@@ -24,6 +24,10 @@ public sealed class Stack
     sealed record Child(int Id, DateTime Born);
     sealed record Saved(int[] Ports, Dictionary<string, string> More, Dictionary<string, Child> Pids, double Ahead, bool Till, bool Keeper, string? KeeperAt = null);
 
+    /// <summary>ONLINE_YESTERDAY: the folder with the built programs of the commit this one is based on (SHELL-19).</summary>
+    public static readonly string? Yesterday = Environment.GetEnvironmentVariable("ONLINE_YESTERDAY");
+    /// <summary>The copies that are started with the program of yesterday.</summary>
+    public string[] Older { get; set; } = [];
     public string Name { get; }
     public string Folder => Path.Combine(Pg.Run, Name);
     public string Keys => Path.Combine(Folder, "keys");
@@ -76,7 +80,7 @@ public sealed class Stack
     void Save() => System.IO.File.WriteAllText(Settings(Name), JsonSerializer.Serialize(new Saved(Ports, More, pids, ahead.TotalSeconds, Till, Keeper, KeeperAt)));
 
     /// <summary>Made by hand, once: database, keys, first pass key, journal; then the gate is opened.</summary>
-    public static async Task<Stack> Make(string name, int port = 0, Dictionary<string, string>? more = null, bool till = false, bool keeper = false)
+    public static async Task<Stack> Make(string name, int port = 0, Dictionary<string, string>? more = null, bool till = false, bool keeper = false, bool yesterday = false)
     {
         if (Find(name) != null) throw new InvalidOperationException(name + " is there already");
         if (new Stack(name).File.There) throw new InvalidOperationException(name + " has a journal but no settings: vo reset throws all of it away");
@@ -88,6 +92,8 @@ public sealed class Stack
         s.MakeRoots(); System.IO.File.Delete(s.ListFile); foreach (var (kind, kid) in new[] { (Kinds.Pass, "k1"), (Kinds.Orders, "o1"), (Kinds.Cities, "c1"), (Kinds.Deletion, "d1"), (Kinds.Seat, "s1"), (Kinds.Looks, "l1") }) s.NewKey(kind, kid);
         Directory.CreateDirectory(s.KeeperKeys); System.IO.File.WriteAllText(Path.Combine(s.KeeperKeys, "keeper.key"), (keeper ? Environment.GetEnvironmentVariable("ONLINE_KEEPER_KEY") : null) ?? Convert.ToHexString(RandomNumberGenerator.GetBytes(32)));
         s.KeeperKey("journal", s.Keys); s.File.Create(); System.IO.File.WriteAllText(s.Made, Pg.Steps);
+        // the whole place as it was yesterday: its form is made by yesterday's program too
+        if (yesterday) { s.Older = [.. Copies, .. Tills]; await Pg.Empty(s.Database); if (await s.Migrate() is { Code: not 0 } no) throw new InvalidOperationException("the steps of yesterday: " + no.Said); }
         await s.Sql("update shell.gate set open = true, why = null");
         if (till)
         {
@@ -199,7 +205,8 @@ public sealed class Stack
     async Task<Process> Launch(string copy, string log, string[] args, bool owner = false, string? user = null)
     {
         var i = Array.IndexOf(Everything, copy); var a = await Pg.Admin(); var kind = Kind(copy);
-        var dll = kind switch { "door" => Program.Value, "till" => Program.Value.Replace("Online.Door.dll", "Online.Till.dll"), "keeper" => Program.Value.Replace("Online.Door.dll", "Online.Keeper.dll"), _ => Program.Value.Replace("Online.Door.dll", "Online.PretendShop.dll") };
+        var door = Older.Contains(copy) ? Path.Combine(Yesterday ?? throw new InvalidOperationException("ONLINE_YESTERDAY is not set"), "Online.Door.dll") : Program.Value;
+        var dll = kind switch { "door" => door, "till" => door.Replace("Online.Door.dll", "Online.Till.dll"), "keeper" => Program.Value.Replace("Online.Door.dll", "Online.Keeper.dll"), _ => Program.Value.Replace("Online.Door.dll", "Online.PretendShop.dll") };
         if (kind == "shop") args = [Ports[i].ToString(), $"\"{Path.Combine(Folder, "shop.jsonl")}\"", TillKey("shop")];
         // through the shell, so that its lines go to a file and it lives on when we end
         if (kind == "keeper") args = [Address("keeper"), $"\"{Folder}\"", $"\"{KeeperKeys}\""];
