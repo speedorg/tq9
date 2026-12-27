@@ -84,8 +84,9 @@ public static class Pg
     /// <summary>Changes whenever a file in db/ does.</summary>
     public static string Steps { get; } = Convert.ToHexStringLower(SHA256.HashData(typeof(Pg).Assembly.GetManifestResourceNames().Order().SelectMany(n => { using var s = typeof(Pg).Assembly.GetManifestResourceStream(n)!; var b = new byte[s.Length]; s.ReadExactly(b); return b; }).ToArray()))[..10];
     /// <summary>A new database. The steps run once into a template; every further one is a copy of it.</summary>
-    public static async Task Create(string name)
+    internal static async Task Create(Guid mark)
     {
+        var name = Database(mark);
         var a = await Admin(); await One.WaitAsync();
         try
         {
@@ -96,11 +97,16 @@ public static class Pg
             foreach (var who in new[] { "door", "till" }) await Do($"do $$ begin create role {who} login; exception when duplicate_object then null; end $$; alter role {who} password '{Password(who)}'");
             if (!(bool)(await Ask($"select exists (select from pg_database where datname = '{template}' and datistemplate)"))!)
             {
-                await Do($"drop database if exists {template} with (force)"); await Do($"create database {template}");
-                Migrate(With(a, template));
-                await Do($"alter database {template} is_template true allow_connections false");
+                if ((bool)(await Ask($"select exists (select from pg_database where datname = '{template}')"))!)
+                    throw new InvalidOperationException($"Another database occupies {template}");
+                var building = name + "_template";
+                await Do($"create database {building}");
+                Migrate(With(a, building));
+                await Do($"alter database {building} is_template true allow_connections false");
+                await Do($"alter database {building} rename to {template}");
             }
             await Do($"create database {name} template {template}");
+            await Do($"comment on database {name} is '{name}'");
             async Task Do(string sql) { await using var q = new NpgsqlCommand(sql, c) { CommandTimeout = 60 }; await q.ExecuteNonQueryAsync(); }
             async Task<object?> Ask(string sql) { await using var q = new NpgsqlCommand(sql, c); return await q.ExecuteScalarAsync(); }
         }
@@ -112,16 +118,41 @@ public static class Pg
         await using var c = new NpgsqlConnection(With(await Admin(), "postgres")); await c.OpenAsync(); await using var q = new NpgsqlCommand(sql, c); await using var r = await q.ExecuteReaderAsync();
         var all = new List<string>(); while (await r.ReadAsync()) all.Add(r.GetString(0)); return all;
     }
-    public static async Task Drop(string name) => await Sql(await Admin(), $"drop database if exists {name} with (force)");
-    /// <summary>A copy as it is this moment (stands for the backup of the host). Nobody may be connected. The old one goes only when the new one stands.</summary>
-    public static async Task Copy(string from, string to)
+    internal static string Database(Guid mark) => $"online_{mark:N}";
+    // PostgreSQL keeps the comment through a rename. A matching name alone never proves we created it.
+    static string Owned(Guid mark) => $"select datname from pg_database where shobj_description(oid, 'pg_database') = '{Database(mark)}'";
+    internal static async Task Remove(Guid mark)
     {
+        foreach (var name in await Names(Owned(mark))) await Drop(mark, name);
+    }
+    static async Task Drop(Guid mark, string name)
+    {
+        var main = Database(mark);
+        if (name != main && (!name.StartsWith(main + "_", StringComparison.Ordinal) || name.Length > 63 || name.Any(c => !char.IsAsciiLetterLower(c) && !char.IsAsciiDigit(c) && c != '_'))) return;
+        await using var c = new NpgsqlConnection(With(await Admin(), "postgres")); await c.OpenAsync();
+        await using var q = new NpgsqlCommand("select coalesce(shobj_description(oid, 'pg_database'), '') from pg_database where datname = $1", c);
+        q.Parameters.AddWithValue(name);
+        if (await q.ExecuteScalarAsync() is not string owner) return;
+        if (owner != main) throw new InvalidOperationException("Foreign database " + name);
+        await using var drop = new NpgsqlCommand($"drop database {name} with (force)", c) { CommandTimeout = 60 };
+        await drop.ExecuteNonQueryAsync();
+    }
+    /// <summary>A copy as it is this moment (stands for the backup of the host). Nobody may be connected. The old one goes only when the new one stands.</summary>
+    internal static async Task Copy(Guid mark, string copy, bool restore)
+    {
+        var main = Database(mark);
+        var backup = main + "_" + copy;
+        if (string.IsNullOrEmpty(copy) || copy.Any(c => !char.IsAsciiLetterLower(c) && !char.IsAsciiDigit(c)) || backup.Length + 4 > 63 || copy == "new")
+            throw new ArgumentException("Invalid backup name", nameof(copy));
+        var (from, to) = restore ? (backup, main) : (main, backup);
         var a = await Admin();
-        await Drop(to + "_new");
+        if ((await Names($"{Owned(mark)} and datname = '{from}'")).Count != 1) throw new InvalidOperationException("Missing or foreign database " + from);
+        await Drop(mark, to + "_new");
         // a program that still runs comes back each second, sometimes just between the two
         for (var i = 0; ; i++)
             try { await Sql(a, $"select pg_terminate_backend(pid) from pg_stat_activity where datname = '{from}'"); await Sql(a, $"create database {to}_new template {from}"); break; }
             catch (PostgresException e) when (e.SqlState == PostgresErrorCodes.ObjectInUse && i < 5) { }
-        await Drop(to); await Sql(a, $"alter database {to}_new rename to {to}");
+        await Sql(a, $"comment on database {to}_new is '{main}'");
+        await Drop(mark, to); await Sql(a, $"alter database {to}_new rename to {to}");
     }
 }

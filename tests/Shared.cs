@@ -50,3 +50,54 @@ public static class Say
     public static void Is<T>(string? refusal, Said<T> a) => Assert.True(refusal == a.Refusal, $"wanted {refusal ?? "yes"}, got {a.Refusal ?? "yes"} (trace {a.Trace})");
     public static void Yes<T>(Said<T> a) => Is(null, a);
 }
+
+public sealed class DatabaseCleanup
+{
+    [Fact] public async Task ReusingAPlaceGetsAFreshDatabaseName()
+    {
+        var first = await Own.New(start: false);
+        await first.Remove();
+        var next = await Stack.Make(first.Name);
+        try { Assert.NotEqual(first.Database, next.Database); }
+        finally { await next.Remove(); }
+    }
+
+    [Fact] public async Task ResetRemovesEveryBackupAfterReload()
+    {
+        var s = await Own.New(start: false);
+        foreach (var copy in new[] { "before", "copy", "copyvo" }) await s.Backup(copy);
+        await s.Restore("before");
+        await s.Backup();
+        await Stack.Rest(s.Name)!.Remove();
+        var left = await Pg.Names("select datname from pg_database");
+        foreach (var suffix in new[] { "", "_before", "_copy", "_copyvo" }) Assert.DoesNotContain(s.Database + suffix, left);
+    }
+
+    [Theory]
+    [InlineData("_copy_notes", false)]
+    [InlineData("_copy", false)]
+    [InlineData("_copy_new", false)]
+    [InlineData("_copy", true)]
+    [InlineData("_copy_new", true)]
+    public async Task AnotherDatabaseSurvives(string suffix, bool backup)
+    {
+        var s = await Own.New(start: false);
+        await using var other = await Own.Make(start: false);
+        var foreign = s.Database + suffix;
+        var admin = await Pg.Admin();
+        var oid = await other.Stack.Ask<uint>("select oid from pg_database where datname = current_database()");
+        await Pg.Sql(admin, $"alter database {other.Stack.Database} rename to {foreign}");
+        try
+        {
+            if (backup) await Assert.ThrowsAsync<InvalidOperationException>(() => s.Backup());
+            else await Stack.Rest(s.Name)!.Remove();
+            Assert.Contains(foreign, await Pg.Names($"select datname from pg_database where oid = {oid}"));
+        }
+        finally
+        {
+            if ((await Pg.Names("select datname from pg_database")).Contains(foreign))
+                await Pg.Sql(admin, $"alter database {foreign} rename to {other.Stack.Database}");
+            if (backup) await s.Remove();
+        }
+    }
+}

@@ -22,7 +22,7 @@ public sealed class Stack
     static string Kind(string copy) => copy.Split('-')[0] is "till" or "shop" or "keeper" ? copy.Split('-')[0] : "door";
     /// <summary>A process number alone is not enough: after a restart of the PC it belongs to somebody else.</summary>
     sealed record Child(int Id, DateTime Born);
-    sealed record Saved(int[] Ports, Dictionary<string, string> More, Dictionary<string, Child> Pids, double Ahead, bool Till, bool Keeper, string? KeeperAt = null);
+    sealed record Saved(int[] Ports, Dictionary<string, string> More, Dictionary<string, Child> Pids, double Ahead, bool Till, bool Keeper, string? KeeperAt = null, Guid? Mark = null);
 
     public string Name { get; }
     public string Folder => Path.Combine(Pg.Run, Name);
@@ -32,7 +32,8 @@ public sealed class Stack
     public bool Old => !System.IO.File.Exists(Made) || System.IO.File.ReadAllText(Made) != Pg.Steps;
     public string Journal => Path.Combine(Folder, "journal");
     public string Traces => Path.Combine(Folder, "traces");
-    public string Database => "online_" + Name.Replace('-', '_');
+    Guid? Mark { get; init; }
+    public string Database => Mark is Guid mark ? Pg.Database(mark) : "online_" + Name.Replace('-', '_');
     public string World { get; }
     public string TillKeysFolder => Path.Combine(Folder, "till-keys");
     public string TillJournal => Path.Combine(Folder, "till-journal");
@@ -69,20 +70,20 @@ public sealed class Stack
     {
         if (!System.IO.File.Exists(Settings(name))) return null;
         var s = JsonSerializer.Deserialize<Saved>(System.IO.File.ReadAllText(Settings(name)))!;
-        return new(name) { Ports = s.Ports, More = s.More, Till = s.Till, Keeper = s.Keeper, KeeperAt = s.KeeperAt, pids = s.Pids, ahead = TimeSpan.FromSeconds(s.Ahead) };
+        return new(name) { Mark = s.Mark, Ports = s.Ports, More = s.More, Till = s.Till, Keeper = s.Keeper, KeeperAt = s.KeeperAt, pids = s.Pids, ahead = TimeSpan.FromSeconds(s.Ahead) };
     }
     /// <summary>What is left of a place whose settings are gone or were never written; only to be removed.</summary>
     public static Stack? Rest(string name) => Find(name) ?? (Directory.Exists(Path.Combine(Pg.Run, name)) ? new(name) : null);
-    void Save() => System.IO.File.WriteAllText(Settings(Name), JsonSerializer.Serialize(new Saved(Ports, More, pids, ahead.TotalSeconds, Till, Keeper, KeeperAt)));
+    void Save() => System.IO.File.WriteAllText(Settings(Name), JsonSerializer.Serialize(new Saved(Ports, More, pids, ahead.TotalSeconds, Till, Keeper, KeeperAt, Mark)));
 
     /// <summary>Made by hand, once: database, keys, first pass key, journal; then the gate is opened.</summary>
     public static async Task<Stack> Make(string name, int port = 0, Dictionary<string, string>? more = null, bool till = false, bool keeper = false)
     {
         if (Find(name) != null) throw new InvalidOperationException(name + " is there already");
         if (new Stack(name).File.There) throw new InvalidOperationException(name + " has a journal but no settings: vo reset throws all of it away");
-        var s = new Stack(name) { Ports = port == 0 ? Free(10) : [.. Enumerable.Range(port, 10)], More = more ?? [], Till = till, Keeper = keeper, KeeperAt = keeper && Elsewhere != null ? $"{Elsewhere}/{name}-{Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(3))}-" : null };
+        var s = new Stack(name) { Mark = Guid.NewGuid(), Ports = port == 0 ? Free(10) : [.. Enumerable.Range(port, 10)], More = more ?? [], Till = till, Keeper = keeper, KeeperAt = keeper && Elsewhere != null ? $"{Elsewhere}/{name}-{Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(3))}-" : null };
         Directory.CreateDirectory(s.Keys); Directory.CreateDirectory(s.Traces);
-        await Pg.Drop(s.Database); await Pg.Create(s.Database);        // what a broken first try left behind
+        await Pg.Create(s.Mark.Value);
         foreach (var k in KeyFolder.Names) System.IO.File.WriteAllText(Path.Combine(s.Keys, k), Convert.ToHexString(RandomNumberGenerator.GetBytes(32)));
         using (var e = ECDsa.Create(ECCurve.NamedCurves.nistP256)) System.IO.File.WriteAllText(Path.Combine(s.Keys, "token.pem"), e.ExportPkcs8PrivateKeyPem());
         s.MakeRoots(); System.IO.File.Delete(s.ListFile); foreach (var (kind, kid) in new[] { (Kinds.Pass, "k1"), (Kinds.Orders, "o1"), (Kinds.Cities, "c1"), (Kinds.Deletion, "d1"), (Kinds.Seat, "s1"), (Kinds.Looks, "l1") }) s.NewKey(kind, kid);
@@ -282,14 +283,15 @@ public sealed class Stack
     /// <summary>The place of the journal can be read but not written.</summary>
     public void JournalAway(bool away) => new FileInfo(File.Path) { IsReadOnly = away }.Refresh();
 
-    public Task Backup(string name = "copy") => Pg.Copy(Database, Database + "_" + name);
+    Guid RequiredMark => Mark ?? throw new InvalidOperationException("This place predates database ownership marks. Use vo reset to make a new one.");
+    public Task Backup(string name = "copy") => Pg.Copy(RequiredMark, name, restore: false);
     /// <summary>Puts the copy in the place of the database, as a tired person would. The programs may even run.</summary>
-    public Task Restore(string name = "copy") => Pg.Copy(Database + "_" + name, Database);
+    public Task Restore(string name = "copy") => Pg.Copy(RequiredMark, name, restore: true);
 
     public async Task Remove()
     {
         KillAll();
-        foreach (var d in await Pg.Names($"select datname from pg_database where datname = '{Database}' or datname like '{Database}\\_copy%'")) await Pg.Drop(d);
+        if (Mark is Guid mark) await Pg.Remove(mark);
         for (var i = 0; ; i++) try { Directory.Delete(Folder, true); return; } catch (Exception e) when (e is IOException or UnauthorizedAccessException && i < 50) { await Task.Delay(100); }
     }
 }
