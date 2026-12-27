@@ -57,13 +57,14 @@ public sealed class Health
 
         static async Task Hears(Look look, string no)
         {
-            var w = Stopwatch.StartNew(); Assert.All(await Task.WhenAll(Enumerable.Range(0, 200).Select(_ => look.No())), a => Assert.Equal(no, a)); Assert.True(w.Elapsed.TotalSeconds < 3, "waited " + w.Elapsed);
+            // the second time while the first look may still be out
+            for (var i = 0; i < 2; i++) { var w = Stopwatch.StartNew(); Assert.All(await Task.WhenAll(Enumerable.Range(0, 200).Select(_ => look.No())), a => Assert.Equal(no, a)); Assert.True(w.Elapsed.TotalSeconds < 3, "waited " + w.Elapsed); }
         }
     }
     /// <summary>As when this PostgreSQL is suddenly the second one, that only follows. Whoever hears yes finds it there afterwards; here nobody may hear it.</summary>
     [Fact] public async Task DatabaseTakesNothing()
     {
-        await using var o = await OwnTill.Make(); var (s, c, t) = (o.Stack, new Client(o.Stack), new Shopping(o.Stack) { Patience = 0 }); var kim = await o.Enter(); var rows = await Rows();
+        await using var o = await OwnTill.Make(); var (s, c, t) = (o.Stack, new Client(o.Stack), new Shopping(o.Stack) { Patience = 0 }); var kim = await o.Enter(); var rows = await Rows(); await Becomes(s, 200);
         await ReadOnly(true);
         foreach (var _ in Enumerable.Range(0, 5))
         {
@@ -77,7 +78,7 @@ public sealed class Health
         async Task<string> Rows() => $"{await s.Ask<long>("select count(*) from door.account")} accounts, {await s.Ask<long>("select count(*) from bans.ban_case")} bans, {await s.Ask<long>("select count(*) from till.orders")} orders, {await s.Ask<long>("select count(*) from shell.journal where kind <> 'buyer'")} acts";
         async Task ReadOnly(bool on)
         {
-            var a = await Pg.Admin(); await Pg.Sql(a, $"alter database {s.Database} {(on ? "set default_transaction_read_only = on" : "reset default_transaction_read_only")}"); await Pg.Sql(a, $"select pg_terminate_backend(pid) from pg_stat_activity where datname = '{s.Database}'");
+            var a = await Pg.Admin(); await Pg.Sql(a, $"alter database {s.Database} {(on ? "set default_transaction_read_only = on" : "reset default_transaction_read_only")}"); await Pg.Sql(a, $"select pg_terminate_backend(pid) from pg_stat_activity where datname = '{s.Database}' and application_name not like 'ready-%'");        // ready must notice by itself
         }
     }
 }

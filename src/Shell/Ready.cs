@@ -38,7 +38,7 @@ public sealed class Ready(Gate gate, Look look) : IHealthCheck
 public sealed class Look(string database, string copy, Func<NpgsqlConnection, NpgsqlTransaction, Task> ask, TimeProvider clock, ILogger log)
 {
     static readonly TimeSpan Most = TimeSpan.FromSeconds(2), Fresh = TimeSpan.FromSeconds(1);
-    readonly string line = new NpgsqlConnectionStringBuilder(database) { Pooling = false, Timeout = 2, CommandTimeout = 2, CancellationTimeout = 500, ApplicationName = "ready-" + copy }.ToString();
+    readonly string line = new NpgsqlConnectionStringBuilder(database) { Pooling = false, Timeout = 2, CommandTimeout = 2, CancellationTimeout = 500, Options = "-c statement_timeout=2000 -c lock_timeout=1000", ApplicationName = "ready-" + copy }.ToString();
     readonly Lock one = new();
     Task<string?>? last; long began; string said = "";
 

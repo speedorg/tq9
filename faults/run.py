@@ -124,6 +124,8 @@ FAULTS = [  # line of SPEC, name, tests that must fail, [(file, old, new)]
  ('SHELL-17', 'looksPileUp', ['Health.Frozen'], [('src/Shell/Ready.cs', 'if (last == null || last.IsCompleted && clock.GetElapsedTime(began) > Fresh)', 'if (true)')]),
  ('SHELL-17', 'waitsForTheFrozen', ['Health.Frozen'], [('src/Shell/Ready.cs', 'await look.WaitAsync(Most)', 'await look')]),
  ('SHELL-17', 'trustsTheOldLook', ['Health.GateShut'], [('src/Shell/Ready.cs', 'if (no == null) await ask(c, t);', '')]),
+ ('SHELL-17', 'looksBesideTheOld', ['Health.Frozen'], [('src/Shell/Ready.cs', 'last.IsCompleted && clock', 'clock')]),
+ ('SHELL-17', 'keepsItsConnection', ['Health.DatabaseTakes'], [('src/Shell/Ready.cs', 'Pooling = false, ', 'Pooling = true, ')]),
  ('SHELL-17', 'looksEachTime', ['Health.Frozen'], [('src/Shell/Ready.cs', ' && clock.GetElapsedTime(began) > Fresh', '')]),
  ('SHELL-13', 'noBeat', ['RestoreQuiet.'], [('src/Shell/Journal.cs', 'if (lives > row.Life || beat > row.Beat)', 'if (lives > row.Life)'), ('src/Shell/Journal.cs', 'if (row.Beat > beat + 1 || row.Life > lives)', 'if (row.Life > lives)')]),
  ('SHELL-14', 'wrongOrder', ['Restore.WholeStory'], [('src/Shell/Opening.cs', '.OrderBy(a => a.No))', '.OrderByDescending(a => a.No))')]),
