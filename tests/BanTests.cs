@@ -177,7 +177,7 @@ public sealed class Rights(Shared s) : Backend(s)
             {
                 Person? p = asker is "player" or "banned" ? await Somebody() : null; if (asker == "banned") Say.Yes(await C.Ban(p!.Account));
                 var auth = asker switch { "nobody" => "", "player" or "banned" => Client.Bearer(p!), "city" => city.Auth, "shutcity" => shut.Auth, "wrongkey" => $"Server {city.Id}.{shut.Key}", _ => "Staff " + Stack.StaffKey };
-                var get = path is "/v1/servers" or "/v1/keys" or "/v1/well" or "/v1/deletion" or "/v1/news" or "/staff/requests";
+                var get = path is "/v1/servers" or "/v1/keys" or "/v1/well" or "/v1/live" or "/v1/ready" or "/v1/deletion" or "/v1/news" or "/staff/requests";
                 var a = get ? await C.Get<string>(path, auth) : await C.Post<string>(path, Body(path), auth); cells++;
                 var may = who switch { "Anybody" => true, "Player" => asker is "player" or "banned", "Server" => asker == "city", _ => asker == "staff" };
                 var no = a.Refusal is Refusals.SessionOver or Refusals.BadKey; Assert.True(may != no, $"{asker} {path}: {a.Refusal ?? "yes"}, but it is for {who}");
