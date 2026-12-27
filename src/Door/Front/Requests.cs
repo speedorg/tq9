@@ -61,6 +61,7 @@ public static class Requests
         app.MapGet("/v1/servers", (Places p) => Say(p.List)).WithMetadata(new May(Who.Anybody, "/v1/servers"));
         app.MapGet("/v1/keys", (Signers s) => Say(new KeysAnswer(set.World, s.Keys, s.Told))).WithMetadata(new May(Who.Anybody, "/v1/keys"));
         app.MapGet("/v1/well", (Gate g) => Say(new WellAnswer(g.Open, g.Life, set.Copy))).WithMetadata(new May(Who.Anybody, "/v1/well"));
+        foreach (var (path, r) in Ready.Map(app)) r.WithMetadata(new May(Who.Anybody, path));
 
         app.Player<Yes, MeAnswer>("/v1/me", (_, _, me, _) => Task.FromResult(new MeAnswer(me.Account.ToString())), settling: true);
         app.Player<StayAsk, Yes>("/v1/me/stay", async (h, t, me, a) => { await h.Of<Forgetting>().Stay(t, me.Account, a.Number); return new(); }, alone: true, journal: true, often: false, settling: true);
@@ -121,6 +122,8 @@ public static class Requests
             {
                 if (await h.Of<Accounts>().Take(t, me.Account) == null) return new DeleteAnswer(null, null);
                 await h.Of<Accounts>().Hold(t, me, alone: true, settling: true); if (await h.Of<Forgetting>().Asked(t, me.Account, request) is { } d) return d;
+                // "there is no till" is only believed where nobody ever used one: else a setting is wrong, and nobody can say what he has
+                if (!h.Of<TillLine>().There && await h.Of<Accounts>().TillUsed(t)) throw new Refuse(Refusals.TryAgain, 503) { RetryAfter = 60 };
                 if (await h.Of<Accounts>().Buying(t, me.Account, then)) throw new Refuse(Refusals.TryAgain, 503) { RetryAfter = 5 };
                 return await h.Of<Forgetting>().Lock(t, me.Account, request);
             }));
