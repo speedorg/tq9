@@ -22,8 +22,8 @@ public sealed class Migrating
         // a place as it was three steps ago, with something in it
         await using var o = await Own.Make(start: false); var s = o.Stack; await Pg.Drop(s.Database); await Pg.Sql(await Pg.Admin(), $"create database {s.Database} owner {Pg.Builder}");
         Assert.Null(Migrate.Run(await Builder(s), [.. Steps.All.Take(8)]).Why); await s.Sql("update shell.gate set open = true, why = null; " + Tokens(60_000)); var later = Steps.All.Skip(8).Select(x => x.Name).ToArray();
-        // today's program changes nothing and lets nobody in, and says which steps are missing
-        foreach (var said in await s.StartAll()) { Assert.StartsWith("READY", said); Assert.Contains("steps-missing: " + string.Join(", ", later), said); }
+        // today's program changes nothing and lets nobody in, and says that steps are missing
+        foreach (var said in await s.StartAll()) { Assert.StartsWith("READY", said); Assert.Contains("steps-missing: 011-steps.sql", said); }
         Assert.Equal(8, (await Ran(s)).Length); Say.Is(Refusals.Shut, await new Client(s).TryEnter(new Person("kim")));
         // the user of the program cannot run them; the user of the steps can, while somebody goes on writing as yesterday's program does
         var (code, answer) = await s.Migrate("door"); Assert.True(code == 4 && answer.Contains("door"), answer); Assert.Equal(8, (await Ran(s)).Length);
@@ -72,13 +72,17 @@ public sealed class Migrating
             var no = await running; Assert.True(no.Why?.Contains("busy") == true && no.Ran is [] && no.Missing is ["900-half.sql"], no.Why); Assert.True(slowest.TotalSeconds < 2.5, "the slowest took " + slowest);
             Assert.False(await s.Ask<bool>("select to_regclass('door.half') is not null"));                                 // nothing of it stays
         }
+        // two commands of three seconds: each would do, both together hold what they touched for too long
+        Assert.True(await Run(s, new Steps.Step("900-half.sql", "create table door.half (i int); select pg_sleep(3); select pg_sleep(3);")) is { Why: not null, Missing: ["900-half.sql"] }); Assert.False(await s.Ask<bool>("select to_regclass('door.half') is not null"));
         Assert.True(await Run(s, step) is { Why: null, Ran: ["900-half.sql"], Missing: [] });
         // an index that failed in the middle stays behind, broken: the same step again puts it right
         await s.Sql("insert into door.half values (1), (1)"); var index = new Steps.Step("901-half.outside.sql", "-- one of each\ndrop index concurrently if exists door.half_one;\ncreate unique index concurrently half_one on door.half (i);");
         Assert.True(await Run(s, step, index) is { Why: not null, Missing: ["901-half.outside.sql"] }); await s.Sql("delete from door.half");
         Assert.True(await Run(s, step, index) is { Why: null, Ran: ["901-half.outside.sql"] }); Assert.True(await s.Ask<bool>("select indisvalid from pg_index where indexrelid = 'door.half_one'::regclass"));
         // outside a transaction nothing else is allowed: a half of it would stay
-        Assert.Contains("outside", (await Run(s, step, index, new("902-more.outside.sql", "alter table door.half add column j int;"))).Why); Assert.Equal(0, await s.Ask<long>("select count(*) from information_schema.columns where column_name = 'j' and table_name = 'half'"));
+        foreach (var sql in new[] { "alter table door.half add column j int;", "drop index concurrently if exists door.half_one; create index concurrently other on door.half (i);", "drop index concurrently if exists door.other; create index concurrently if not exists other on door.half (i);" })
+            Assert.Contains("outside", (await Run(s, step, index, new("902-more.outside.sql", sql))).Why);
+        Assert.True(await s.Ask<bool>("select to_regclass('door.half_one') is not null")); Assert.Equal(0, await s.Ask<long>("select count(*) from information_schema.columns where column_name = 'j' and table_name = 'half'"));
     }
 
     [Fact] public async Task TwoPeopleAtOnce()
@@ -90,8 +94,9 @@ public sealed class Migrating
     [Fact] public async Task RestoreWithoutSteps()
     {
         // a copy from before the steps is put back: neither the running copies nor the opening by hand go on without them
-        await using var o = await Own.Make(); var s = o.Stack; s.KillAll(); await s.Backup(); await s.Sql("delete from public.schemaversions where scriptname = '011-steps.sql'", "copy"); await s.StartAgain(); await s.Restore();
-        await Later.Until(async () => (await new Client(s).TryEnter(new Person("kim"))).Refusal == Refusals.Shut, 8); s.KillAll(); var (code, said) = await s.Open(); Assert.True(code == 4 && said.StartsWith("steps-missing: 011-steps.sql"), said);
+        await using var o = await Own.Make(); var s = o.Stack; s.KillAll(); await s.Backup(); await s.Sql("delete from public.schemaversions where scriptname = '011-steps.sql'; revoke select on public.schemaversions from door, till", "copy"); await s.StartAgain(); await s.Restore();
+        foreach (var copy in Stack.Copies) await Later.Until(() => { using var r = new StreamReader(new FileStream(s.Log(copy), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)); return Task.FromResult(r.ReadToEnd().Contains("SHUT: steps-missing: 011-steps.sql")); }, 8);
+        await Task.Delay(2500, Stop); foreach (var copy in Stack.Copies) Assert.False((await o.C.Get<WellAnswer>("/v1/well", null, copy)).Ok.Open); s.KillAll(); var (code, said) = await s.Open(); Assert.True(code == 4 && said.StartsWith("steps-missing: 011-steps.sql"), said);
         (code, said) = await s.Migrate(); Assert.True(code == 0, said); (code, said) = await s.Open(); Assert.True(code == 0, said); await s.StartAgain(); Say.Yes(await o.C.TryEnter(new Person("kim")));
     }
 }

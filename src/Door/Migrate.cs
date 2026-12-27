@@ -12,12 +12,12 @@ public static class Migrate
     /// <summary>What ran, what is still missing, and why it stopped (null = nothing is missing).</summary>
     public sealed record Report(string[] Ran, string[] Missing, string? Why);
 
-    /// <summary>One index, first removed: one that failed in the middle stays behind broken, and the same step again puts it right.</summary>
-    const string Large = @"^\s*(--[^\n]*\n\s*)*drop index concurrently if exists [\w.""]+;\s*create (unique )?index concurrently [^;]+;\s*$";
-    /// <summary>A step waits a second for a table: whoever asks after it waits as long. An index beside the players holds up nobody, but it waits for all who are in the middle of something.</summary>
+    /// <summary>One index and no other, first removed: one that failed in the middle stays behind broken, and the same step again puts it right.</summary>
+    const string Large = @"^\s*(--[^\n]*\n\s*)*drop index concurrently if exists (?<of>\w+)\.(?<name>\w+);\s*create (unique )?index concurrently \k<name> on \k<of>\.[^;]+;\s*$";
+    /// <summary>A step waits a second for a table: whoever asks after it waits as long. All of it may take five, for it keeps what it has touched until its end. An index beside the players holds up nobody, but it waits for all who are in the middle of something.</summary>
     static string Line(string line, bool outside = false) => new NpgsqlConnectionStringBuilder(line)
     {
-        Pooling = false, CommandTimeout = 0, KeepAlive = 10, ApplicationName = "migrate", Options = outside ? "-c lock_timeout=60000 -c statement_timeout=0" : "-c lock_timeout=1000 -c statement_timeout=5000",
+        Pooling = false, SearchPath = "public", CommandTimeout = 0, KeepAlive = 10, ApplicationName = "migrate", Options = outside ? "-c lock_timeout=60000 -c statement_timeout=0" : "-c lock_timeout=1000 -c transaction_timeout=5000",
     }.ToString();
     static UpgradeEngine Engine(string line, IEnumerable<Steps.Step> steps, bool outside = false)
     {
@@ -35,6 +35,7 @@ public static class Migrate
         var missing = Engine(line, steps).GetScriptsToExecute().Select(s => s.Name).ToList(); var ran = new List<string>();
         foreach (var s in steps.Where(s => missing.Contains(s.Name)))
         {
+            Ask<bool>("select true");                             // still the same database, and still ours alone: else this throws
             var why = s.Outside && !Regex.IsMatch(s.Sql, Large) ? "a step outside a transaction removes and makes one index, and nothing else" : Engine(line, [s], s.Outside).PerformUpgrade() is { Successful: false } r ? Why(r.Error) : null;
             if (why != null) return new([.. ran], [.. missing.Except(ran)], why); ran.Add(s.Name);
         }

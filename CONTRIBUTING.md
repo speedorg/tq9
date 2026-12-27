@@ -13,7 +13,7 @@ One command checks a change: `bash tools/check.sh` (needs the .NET SDK of `globa
 
 - A new file with the next number; what is on main never changes. Only additions: yesterday's program goes on running on the new database. The order is: add, write both, read the new, remove 30 days later.
 - `Online__Database=<the user of the steps> Door migrate` runs what is missing, before the new program starts. The database belongs to that user (here `steps`); the users `door` and `till` are there before the first step, and a step says what they may do.
-- It runs while people play. So no command in it may take long: a table of any size is filled by the program in batches, not by a step. An index on a table that grows is a file `012-words.outside.sql` with exactly these two commands:
+- It runs while people play. So all of it together may take 5 seconds, then it is undone: a table of any size is filled by the program in batches, not by a step. An index on a table that grows is a file `012-words.outside.sql` with exactly these two commands:
 
 ```sql
 drop index concurrently if exists door.words;

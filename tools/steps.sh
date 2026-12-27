@@ -5,6 +5,6 @@ while read -r how file; do
   [ -n "$how" ] || continue
   if [ "$how" != A ]; then echo "$file is on main and must stay as it is: write a new step"; bad=1
   elif ! [[ $file =~ ^db/[0-9]{3}-[a-z-]+(\.outside)?\.sql$ ]]; then echo "$file: a step is called db/012-words.sql or db/012-words.outside.sql"; bad=1
-  elif [[ ${file:3:3} < ${last:3:3} || ${file:3:3} == "${last:3:3}" ]]; then echo "$file must have a higher number than $last"; bad=1; fi
+  elif [[ ${file:3:3} < ${last:3:3} || ${file:3:3} == "${last:3:3}" ]]; then echo "$file must have a higher number than $last"; bad=1; fi; last=$file
 done <<< "$(git diff --name-status --no-renames "$1" HEAD -- db)"
 [ $bad = 0 ] && echo "steps: those of main are as they were" || exit 1
