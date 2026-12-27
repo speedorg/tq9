@@ -53,10 +53,12 @@ public sealed class Migrating
                 if ((await c.Me(p)) is { No: not null } me) wrong.Enqueue("me: " + me.Refusal); lock (wrong) { done++; if (w.Elapsed > slowest) slowest = w.Elapsed; }
             }
         }, Stop)).ToArray();
+        // the first ones wait for a program that has just started: they are not counted
+        await Later.Until(() => { lock (wrong) return Task.FromResult(done >= 60 || !wrong.IsEmpty); }, 60); var before = 0; lock (wrong) (slowest, before) = (TimeSpan.Zero, done);
         var took = Stopwatch.StartNew();
         var r = await Run(s, new("900-wider.sql", "alter table door.account add column later text; create table door.later (i int); grant select on door.later to door;"),
             new("901-large.outside.sql", """drop index concurrently if exists door.token_slow; create index concurrently token_slow on door."OpenIddictTokens" (door.slow("Status"));"""));
-        var during = done; var time = took.Elapsed; await over.CancelAsync(); await Task.WhenAll(players);
+        var during = done - before; var time = took.Elapsed; await over.CancelAsync(); await Task.WhenAll(players);
         Assert.True(r.Why == null && r.Ran is ["900-wider.sql", "901-large.outside.sql"], r.Why); Assert.True(await s.Ask<bool>("select indisvalid from pg_index where indexrelid = 'door.token_slow'::regclass"));
         Assert.True(wrong.IsEmpty && time.TotalSeconds > 3 && during > 30 && slowest.TotalSeconds < 3, $"{during} players came in {time}, the slowest took {slowest}; {string.Join(", ", wrong.Distinct())}"); Assert.Equal("open", await s.StateOf());
     }
