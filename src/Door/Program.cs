@@ -15,12 +15,14 @@ using Online.Travel;
 
 // Door                     serves
 // Door tables              prints the SQL of the login tables (db/001 is made from it)
+// Door migrate              runs the steps of db/ that are missing; Online__Database names the user of the steps
 // Door open [--journal-is-lost]   opens after a restore
 if (args is ["tables"])
 {
     using var m = new Tables(new DbContextOptionsBuilder<Tables>().UseNpgsql("Host=nowhere").Options);
     Console.Write(m.Database.GenerateCreateScript().Replace("\r", "")); return 0;
 }
+if (args is ["migrate"]) return Online.Migrate.Command(Environment.GetEnvironmentVariable("Online__Database"));
 
 KeyFolder keys = null!;
 if (Web.Begin<DoorSettings>((_, x) => { keys = new KeyFolder(x.Keys); if (x.SweepSeconds < 1) throw new InvalidOperationException("SweepSeconds is less than one"); if (x.RootKeys is not [var r1, var r2] || r1 == r2 || Paper.PublicKey(r1) == null || Paper.PublicKey(r2) == null) throw new InvalidOperationException("Roots are not two open keys on P-256"); if (x.Till != "") KeyFile.Read(x.Keys, "till.key"); if (x.Till.Split(',', StringSplitOptions.RemoveEmptyEntries).Any(a => !Uri.TryCreate(a, UriKind.Absolute, out var u) || u.Scheme is not ("http" or "https"))) throw new InvalidOperationException("Till is not a list of http addresses"); }) is not var (b, set)) return 3;
