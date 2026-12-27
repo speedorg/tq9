@@ -100,6 +100,8 @@ public static class Pg
         }
         finally { One.Release(); }
     }
+    /// <summary>A database without a single step, as at a new place.</summary>
+    public static async Task Empty(string name) { await Drop(name); await Sql(await Admin(), $"create database {name} owner {Builder}"); }
     /// <summary>Asked of the server itself, so it works also when our own database is gone.</summary>
     public static async Task<List<string>> Names(string sql)
     {

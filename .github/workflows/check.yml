@@ -7,16 +7,17 @@ permissions: { contents: read }
 concurrency: { group: "check-${{ github.ref }}", cancel-in-progress: true }
 jobs:
   part:
-    strategy: { fail-fast: false, matrix: { part: [till, trips, rest, models, pass] } }
+    strategy: { fail-fast: false, matrix: { part: [till, trips, rest, models, pass, yesterday] } }
     runs-on: ubuntu-latest
-    timeout-minutes: 25     # the models take 7 to 12, as fast as the machine is
+    timeout-minutes: ${{ matrix.part == 'yesterday' && 10 || 25 }}     # the models take 7 to 12, as fast as the machine is
+    env: { BASE: "${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha || github.event.before }}" }
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-dotnet@v6
         with: { dotnet-version: 10.0.x }
-      - run: git fetch -q --depth=1 origin $BASE && bash tools/steps.sh $BASE
+      - run: git fetch -q --depth=1 origin $BASE
+      - run: bash tools/steps.sh $BASE
         if: matrix.part == 'rest'
-        env: { BASE: "${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha || github.event.before }}" }
       - run: bash tools/check.sh ${{ matrix.part }}
   # the one name that the rules of this repository wait for: green only if every part is
   check:
