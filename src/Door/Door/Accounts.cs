@@ -146,6 +146,8 @@ public sealed class Accounts(KeyFolder keys)
     /// <summary>Could the till, asked at this moment, have missed an order of his? (DEL-6)</summary>
     public Task<bool> Buying(Tx t, Guid account, DateTimeOffset asked) =>
         t.One<bool>("select exists (select from door.buying where account = @account and (ended >= @asked or ended is null and began > @from))", new { account, asked, from = asked.AddSeconds(-40) });
+    /// <summary>Did anybody ever have a purse at a till? Asked of the database, so that a door without the address of the till knows it too (DEL-6).</summary>
+    public Task<bool> TillUsed(Tx t) => t.One<bool>("select door.till_used()");
     public Task SetBuyer(Tx t, BuyerEntry e) => t.Do("insert into door.buyer (account, hash) values (@Account, @Hash) on conflict do nothing", e);
     /// <summary>The number this login paid under, if that account is gone since a restore.</summary>
     public Task<Guid?> Paid(Tx t, byte[] hash) => t.One<Guid?>("""select b.account from door.buyer b where b.hash = @hash and not exists (select from door.account a where a."Id" = b.account) limit 1""", new { hash });

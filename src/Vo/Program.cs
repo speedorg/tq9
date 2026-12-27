@@ -92,7 +92,7 @@ sealed class Commands
     {
         var c = new Client(Here()); var n = Read(); var auth = @as != "" ? Client.Bearer(Who(n, @as)) : city != "" ? Town(n, c, city).Auth : null;
         if (!path.StartsWith("/")) path = "/" + path;                  // git bash turns /v1/me into a folder
-        var get = path.Split('?')[0] is "/v1/servers" or "/v1/keys" or "/v1/well" or "/v1/news" or "/staff/requests";
+        var get = path.Split('?')[0] is "/v1/servers" or "/v1/keys" or "/v1/well" or "/v1/live" or "/v1/ready" or "/v1/news" or "/staff/requests";
         var a = get ? await c.Get<JsonElement>(path, auth, copy) : await c.Post<JsonElement>(path, body, auth, copy); Show(a); if (a.No != null) Environment.ExitCode = 1;
     }
 

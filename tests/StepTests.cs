@@ -23,7 +23,7 @@ public sealed class Migrating
         await using var o = await Own.Make(start: false); var s = o.Stack; await Pg.Drop(s.Database); await Pg.Sql(await Pg.Admin(), $"create database {s.Database} owner {Pg.Builder}");
         Assert.Null(Migrate.Run(await Builder(s), [.. Steps.All.Take(8)]).Why); await s.Sql("update shell.gate set open = true, why = null; " + Tokens(60_000)); var later = Steps.All.Skip(8).Select(x => x.Name).ToArray();
         // today's program changes nothing and lets nobody in, and says that steps are missing
-        foreach (var said in await s.StartAll()) { Assert.StartsWith("READY", said); Assert.Contains("steps-missing: 011-steps.sql", said); }
+        foreach (var said in await s.StartAll()) { Assert.StartsWith("READY", said); Assert.Contains("steps-missing: 013-steps.sql", said); }
         Assert.Equal(8, (await Ran(s)).Length); Say.Is(Refusals.Shut, await new Client(s).TryEnter(new Person("kim")));
         // the user of the program cannot run them; the user of the steps can, while somebody goes on writing as yesterday's program does
         var (code, answer) = await s.Migrate("door"); Assert.True(code == 4 && answer.Contains("door"), answer); Assert.Equal(8, (await Ran(s)).Length);
@@ -96,9 +96,9 @@ public sealed class Migrating
     [Fact] public async Task RestoreWithoutSteps()
     {
         // a copy from before the steps is put back: neither the running copies nor the opening by hand go on without them
-        await using var o = await Own.Make(); var s = o.Stack; s.KillAll(); await s.Backup(); await s.Sql("delete from public.schemaversions where scriptname = '011-steps.sql'; revoke select on public.schemaversions from door, till", "copy"); await s.StartAgain(); await s.Restore();
-        foreach (var copy in Stack.Copies) await Later.Until(() => { using var r = new StreamReader(new FileStream(s.Log(copy), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)); return Task.FromResult(r.ReadToEnd().Contains("SHUT: steps-missing: 011-steps.sql")); }, 8);
-        await Task.Delay(2500, Stop); foreach (var copy in Stack.Copies) Assert.False((await o.C.Get<WellAnswer>("/v1/well", null, copy)).Ok.Open); s.KillAll(); var (code, said) = await s.Open(); Assert.True(code == 4 && said.StartsWith("steps-missing: 011-steps.sql"), said);
+        await using var o = await Own.Make(); var s = o.Stack; s.KillAll(); await s.Backup(); await s.Sql("delete from public.schemaversions where scriptname = '013-steps.sql'; revoke select on public.schemaversions from door, till", "copy"); await s.StartAgain(); await s.Restore();
+        foreach (var copy in Stack.Copies) await Later.Until(() => { using var r = new StreamReader(new FileStream(s.Log(copy), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)); return Task.FromResult(r.ReadToEnd().Contains("SHUT: steps-missing: 013-steps.sql")); }, 8);
+        await Task.Delay(2500, Stop); foreach (var copy in Stack.Copies) Assert.False((await o.C.Get<WellAnswer>("/v1/well", null, copy)).Ok.Open); s.KillAll(); var (code, said) = await s.Open(); Assert.True(code == 4 && said.StartsWith("steps-missing: 013-steps.sql"), said);
         (code, said) = await s.Migrate(); Assert.True(code == 0, said); (code, said) = await s.Open(); Assert.True(code == 0, said); await s.StartAgain(); Say.Yes(await o.C.TryEnter(new Person("kim")));
     }
 }
