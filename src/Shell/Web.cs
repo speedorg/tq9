@@ -43,7 +43,8 @@ public static class Web
     {
         b.Logging.ClearProviders().AddSimpleConsole(o => { o.SingleLine = true; o.UseUtcTimestamp = true; o.TimestampFormat = "HH:mm:ss.fff "; });
         b.Logging.SetMinimumLevel(LogLevel.Warning).AddFilter("Online", LogLevel.Information).AddFilter("OpenIddict", LogLevel.Error)
-            .AddFilter("Microsoft.EntityFrameworkCore", LogLevel.None).AddFilter("Microsoft.AspNetCore.Diagnostics", LogLevel.Critical);
+            .AddFilter("Microsoft.EntityFrameworkCore", LogLevel.None).AddFilter("Microsoft.AspNetCore.Diagnostics", LogLevel.Critical)
+            .AddFilter("Microsoft.Extensions.Diagnostics.HealthChecks", LogLevel.None);        // a line at each question; ours come when something changes
         b.WebHost.UseKestrelCore().ConfigureKestrel(k =>
         {
             k.AddServerHeader = false; k.Limits.MaxRequestBodySize = 16 * 1024; k.Limits.RequestHeadersTimeout = TimeSpan.FromSeconds(5);
@@ -57,7 +58,7 @@ public static class Web
         };
         var s = b.Services;
         s.AddSingleton(set).AddSingleton<Chance>().AddSingleton<TimeProvider, Clock>().AddSingleton(NpgsqlDataSource.Create(line)).AddSingleton<Work>().AddSingleton(JournalFile.At(set));
-        s.AddSingleton<Gate>().AddHostedService(p => p.GetRequiredService<Gate>()).AddRouting();
+        s.AddSingleton<Gate>().AddHostedService(p => p.GetRequiredService<Gate>()).AddRouting(); Ready.Add(s, set);
         if (set.Traces != "")
             s.AddOpenTelemetry().ConfigureResource(r => r.AddService(name, serviceInstanceId: set.Copy)).WithTracing(t =>
             {
@@ -110,7 +111,7 @@ public static class Web
         try
         {
             var g = h.Of<Gate>();
-            if (!g.Open && h.Request.Path != "/v1/well" && h.Request.Path != "/staff/requests") throw new Refuse(Refusals.Shut, 503) { RetryAfter = 10 };
+            if (!g.Open && h.Request.Path.Value?.ToLowerInvariant() is not ("/v1/well" or "/v1/live" or "/v1/ready" or "/staff/requests")) throw new Refuse(Refusals.Shut, 503) { RetryAfter = 10 };
             if (h.Request.Headers[Heads.Words] is { Count: > 0 } w && int.TryParse(w, out var n) && n < h.Of<Settings>().OldestWords) throw new Refuse(Refusals.OtherWords, 426);
             await next(h);
             if (h.Response is { HasStarted: false, StatusCode: 404 or 405 or 415, ContentLength: null, ContentType: null }) throw new Refuse(Refusals.BadRequest, h.Response.StatusCode);
@@ -124,9 +125,9 @@ public static class Web
             var why = e.GetBaseException().Message; Activity.Current?.AddEvent(new(why)); h.Of<ILogger<Refuse>>().LogWarning("try-again: {Path} {Why}", h.Request.Path, why); await Refused(h, new Refuse(Refusals.TryAgain, 503) { RetryAfter = 2 });
         }
     }
-    /// <summary>The database is not there, is starting, is full, or a wait was too long. Everything else is our mistake and stays loud.</summary>
+    /// <summary>The database is not there, is starting, is full, only reads (it was the second one until now, or is again), or a wait was too long. Everything else is our mistake and stays loud.</summary>
     static bool Away(Exception e) => e.GetBaseException() is TimeoutException or IOException or System.Net.Sockets.SocketException || Chain(e).OfType<NpgsqlException>().Any(n =>
-        n is not PostgresException p || p.SqlState is ['5', '7' or '3' or '5' or '8', ..] or ['0', '8', ..] or PostgresErrorCodes.DeadlockDetected or PostgresErrorCodes.SerializationFailure);
+        n is not PostgresException p || p.SqlState is ['5', '7' or '3' or '5' or '8', ..] or ['0', '8', ..] or PostgresErrorCodes.DeadlockDetected or PostgresErrorCodes.SerializationFailure or PostgresErrorCodes.ReadOnlySqlTransaction);
     static IEnumerable<Exception> Chain(Exception? e) { for (; e != null; e = e.InnerException) yield return e; }
 
     public static Task Refused(HttpContext h, Refuse no)

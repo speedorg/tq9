@@ -1,7 +1,11 @@
 using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
 using System.Text.Json;
+using Microsoft.Extensions.Logging.Abstractions;
 using Online.Contract;
 using Online.Kit;
+using Online.Shell;
 
 namespace Online.Tests;
 
@@ -34,6 +38,17 @@ public sealed class Health
     [Fact] public async Task ShutIsNotReady()
     {
         await using var o = await OwnTill.Make(); var s = o.Stack; await s.Sql("update shell.gate set open = false, why = 'tested'; update till.gate set open = false, why = 'tested'"); await Becomes(s, 503, Refusals.Shut);
+    }
+    /// <summary>It takes the call and then says nothing. All who ask hear no in time, and it is called once, not once for each of them.</summary>
+    [Fact] public async Task FrozenDatabaseKeepsNobodyWaiting()
+    {
+        using var l = new TcpListener(IPAddress.Loopback, 0); l.Start(); var calls = 0; var held = new List<TcpClient>();
+        var taking = Task.Run(async () => { try { for (; ; ) { held.Add(await l.AcceptTcpClientAsync()); Interlocked.Increment(ref calls); } } catch (Exception e) when (e is SocketException or ObjectDisposedException) { } });
+        await using (var look = new Look($"Host=127.0.0.1;Port={((IPEndPoint)l.LocalEndpoint).Port};Username=x;Password=x;Database=x", "x", TimeProvider.System, NullLogger.Instance))
+        {
+            var w = Stopwatch.StartNew(); Assert.All(await Task.WhenAll(Enumerable.Range(0, 200).Select(_ => look.Answers())), a => Assert.False(a)); Assert.True(w.Elapsed.TotalSeconds < 4, "waited " + w.Elapsed); Assert.InRange(Volatile.Read(ref calls), 1, 2);
+        }
+        l.Stop(); await taking; held.ForEach(x => x.Dispose());
     }
     /// <summary>As when this PostgreSQL is suddenly the second one, that only follows. Whoever hears yes finds it there afterwards; here nobody may hear it.</summary>
     [Fact] public async Task DatabaseTakesNothing()

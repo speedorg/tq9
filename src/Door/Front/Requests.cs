@@ -61,6 +61,7 @@ public static class Requests
         app.MapGet("/v1/servers", (Places p) => Say(p.List)).WithMetadata(new May(Who.Anybody, "/v1/servers"));
         app.MapGet("/v1/keys", (Signers s) => Say(new KeysAnswer(set.World, s.Keys, s.Told))).WithMetadata(new May(Who.Anybody, "/v1/keys"));
         app.MapGet("/v1/well", (Gate g) => Say(new WellAnswer(g.Open, g.Life, set.Copy))).WithMetadata(new May(Who.Anybody, "/v1/well"));
+        foreach (var (path, r) in Ready.Map(app)) r.WithMetadata(new May(Who.Anybody, path));
 
         app.Player<Yes, MeAnswer>("/v1/me", (_, _, me, _) => Task.FromResult(new MeAnswer(me.Account.ToString())), settling: true);
         app.Player<StayAsk, Yes>("/v1/me/stay", async (h, t, me, a) => { await h.Of<Forgetting>().Stay(t, me.Account, a.Number); return new(); }, alone: true, journal: true, often: false, settling: true);
