@@ -7,6 +7,7 @@
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <ProjectReference Include="../Contract/Contract.csproj" />
+    <EmbeddedResource Include="../../db/*.sql" LogicalName="%(Filename)%(Extension)" />
     <PackageReference Include="Npgsql" />
     <PackageReference Include="Npgsql.OpenTelemetry" />
     <PackageReference Include="Dapper" />

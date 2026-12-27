@@ -196,7 +196,7 @@ public sealed class Stack
     /// <summary>door, staff or shop.</summary>
     public string TillKey(string which) => System.IO.File.ReadAllText(Path.Combine(TillKeysFolder, which + ".key"));
 
-    async Task<Process> Launch(string copy, string log, string[] args, bool owner = false)
+    async Task<Process> Launch(string copy, string log, string[] args, bool owner = false, string? user = null)
     {
         var i = Array.IndexOf(Everything, copy); var a = await Pg.Admin(); var kind = Kind(copy);
         var dll = kind switch { "door" => Program.Value, "till" => Program.Value.Replace("Online.Door.dll", "Online.Till.dll"), "keeper" => Program.Value.Replace("Online.Door.dll", "Online.Keeper.dll"), _ => Program.Value.Replace("Online.Door.dll", "Online.PretendShop.dll") };
@@ -207,7 +207,7 @@ public sealed class Stack
         var p = OperatingSystem.IsWindows() ? new ProcessStartInfo("cmd.exe", $"/d /s /c \"{line}\"") : new ProcessStartInfo("/bin/sh", ["-c", "exec " + line]);
         // on Windows only "through the shell" gives the child none of our open pipes, so whoever waits for us is not kept waiting by it
         p.UseShellExecute = OperatingSystem.IsWindows(); p.CreateNoWindow = true; p.WindowStyle = ProcessWindowStyle.Hidden; p.WorkingDirectory = Folder;
-        var set = new Dictionary<string, string> { ["World"] = World, ["Copy"] = copy, ["Traces"] = Traces, ["Real"] = "false", ["Database"] = owner ? Pg.With(a, Database) : Pg.With(a, Database, kind, kind is "shop" or "keeper" ? "" : Pg.Password(kind)) };
+        var set = new Dictionary<string, string> { ["World"] = World, ["Copy"] = copy, ["Traces"] = Traces, ["Real"] = "false", ["Database"] = owner ? Pg.With(a, Database) : Pg.With(a, Database, user ?? kind, kind is "shop" or "keeper" ? "" : Pg.Password(user ?? kind)) };
         if (kind is "door" or "till") (set["Port"], set["StaffPort"]) = (Ports[i].ToString(), Ports[i + 6].ToString());
         if (kind == "door") (set["Keys"], set["Journal"], set["PerMinute"], set["TripsPerMinute"]) = (Keys, Kept("journal"), "1000000", "1000000");
         if (kind == "door") (set["Roots"], set["Relays"]) = (string.Join(',', Roots), "relay"); if (kind == "door") (set["DeletionDays"], set["WordSeconds"]) = ("0", "0");      // most tests want him gone at once; those about the days say so
@@ -271,6 +271,14 @@ public sealed class Stack
         var log = Path.Combine(Folder, till ? "log-open-till.txt" : "log-open.txt");
         using var p = await Launch(till ? "till-a" : "a", log, journalIsLost ? ["open", "--journal-is-lost"] : ["open"], owner: true);
         await p.WaitForExitAsync(); return (p.ExitCode, ReadShared(log).Trim());
+    }
+    /// <summary>The missing steps, with the program itself (SHELL-9); the copies may run.</summary>
+    public async Task<(int Code, string Said)> Migrate(string user = Pg.Builder)
+    {
+        var log = Path.Combine(Folder, "log-migrate.txt"); using var p = await Launch("a", log, ["migrate"], user: user);
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        try { await p.WaitForExitAsync(limit.Token); } catch (OperationCanceledException) { p.Kill(true); return (-1, "did not end: " + ReadShared(log).Trim()); }
+        return (p.ExitCode, ReadShared(log).Trim());
     }
     public async Task<string> StateOf() => await Ask<bool>("select open from shell.gate") ? "open" : "shut, " + await Ask<string>("select why from shell.gate");
     /// <summary>The database lets nobody in and throws everybody out, as at a restart of it.</summary>

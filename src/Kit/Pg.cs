@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Security.Cryptography;
-using DbUp;
 using Npgsql;
 
 namespace Online.Kit;
@@ -74,15 +73,10 @@ public static class Pg
         await using var q = new NpgsqlCommand(sql, c) { CommandTimeout = 60 }; await q.ExecuteNonQueryAsync();
     }
 
-    /// <summary>All steps of db/, each once (SHELL-9).</summary>
-    public static void Migrate(string line)
-    {
-        var r = DeployChanges.To.PostgresqlDatabase(line).WithScriptsEmbeddedInAssembly(typeof(Pg).Assembly).WithVariablesDisabled().WithTransactionPerScript().LogToNowhere().Build().PerformUpgrade();
-        if (!r.Successful) throw new InvalidOperationException("step " + r.ErrorScript?.Name + ": " + r.Error.Message, r.Error);
-    }
-
+    /// <summary>The user of the steps: the database is his, and no program that serves has his password.</summary>
+    public const string Builder = "steps";
     /// <summary>Changes whenever a file in db/ does.</summary>
-    public static string Steps { get; } = Convert.ToHexStringLower(SHA256.HashData(typeof(Pg).Assembly.GetManifestResourceNames().Order().SelectMany(n => { using var s = typeof(Pg).Assembly.GetManifestResourceStream(n)!; var b = new byte[s.Length]; s.ReadExactly(b); return b; }).ToArray()))[..10];
+    public static string Steps { get; } = Convert.ToHexStringLower(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(string.Concat(Shell.Steps.All.Select(x => x.Name + x.Sql)))))[..10];
     /// <summary>A new database. The steps run once into a template; every further one is a copy of it.</summary>
     public static async Task Create(string name)
     {
@@ -93,14 +87,14 @@ public static class Pg
             var template = "online_template_" + sum;
             await using var c = new NpgsqlConnection(With(a, "postgres")); await c.OpenAsync();
             await Do("select pg_advisory_lock(7100)");
-            foreach (var who in new[] { "door", "till" }) await Do($"do $$ begin create role {who} login; exception when duplicate_object then null; end $$; alter role {who} password '{Password(who)}'");
+            foreach (var who in new[] { "door", "till", Builder }) await Do($"do $$ begin create role {who} login; exception when duplicate_object then null; end $$; alter role {who} password '{Password(who)}'");
             if (!(bool)(await Ask($"select exists (select from pg_database where datname = '{template}' and datistemplate)"))!)
             {
-                await Do($"drop database if exists {template} with (force)"); await Do($"create database {template}");
-                Migrate(With(a, template));
+                await Do($"drop database if exists {template} with (force)"); await Do($"create database {template} owner {Builder}");
+                if (Online.Migrate.Run(With(a, template, Builder, Password(Builder))) is { Why: { } why } r) throw new InvalidOperationException($"step {r.Missing.FirstOrDefault()}: {why}");
                 await Do($"alter database {template} is_template true allow_connections false");
             }
-            await Do($"create database {name} template {template}");
+            await Do($"create database {name} template {template} owner {Builder}");
             async Task Do(string sql) { await using var q = new NpgsqlCommand(sql, c) { CommandTimeout = 60 }; await q.ExecuteNonQueryAsync(); }
             async Task<object?> Ask(string sql) { await using var q = new NpgsqlCommand(sql, c); return await q.ExecuteScalarAsync(); }
         }
@@ -120,7 +114,7 @@ public static class Pg
         await Drop(to + "_new");
         // a program that still runs comes back each second, sometimes just between the two
         for (var i = 0; ; i++)
-            try { await Sql(a, $"select pg_terminate_backend(pid) from pg_stat_activity where datname = '{from}'"); await Sql(a, $"create database {to}_new template {from}"); break; }
+            try { await Sql(a, $"select pg_terminate_backend(pid) from pg_stat_activity where datname = '{from}'"); await Sql(a, $"create database {to}_new template {from} owner {Builder}"); break; }
             catch (PostgresException e) when (e.SqlState == PostgresErrorCodes.ObjectInUse && i < 5) { }
         await Drop(to); await Sql(a, $"alter database {to}_new rename to {to}");
     }
