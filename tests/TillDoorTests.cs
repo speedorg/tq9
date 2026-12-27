@@ -83,6 +83,24 @@ public sealed class TillDoorAlone
         s.KillAll(); await s.Restore(); (code, said) = await s.Open(); Assert.True(code == 0, said); (code, said) = await s.Open(till: true); Assert.True(code == 0, said); foreach (var l in await s.StartAll()) Assert.StartsWith("READY", l);
         Say.Is(Refusals.SessionOver, await c.Delete(again, true)); Say.Yes(await c.Ban(kim.Account)); Say.Is(Refusals.Banned, await c.TryEnter(new Person("76561"))); Say.Yes(await c.Unban(kim.Account)); var back = await c.Enter("76561"); Assert.Equal(kim.Account, back.Account); Say.Is(Refusals.HasCoins, await c.Delete(back)); Say.Yes(await c.Delete(back, true)); Assert.NotEqual(kim.Account, (await c.Enter("76561")).Account);
     }
+    static async Task DoorsAgain(Stack s, bool named) { if (named) s.More.Remove("Till"); else s.More["Till"] = ""; foreach (var x in Stack.Copies) { s.Kill(x); Assert.StartsWith("READY", await s.Start(x)); } }
+    /// <summary>DEL-6: a door that was not told where its till is does not say that he has nothing, whether he paid or was given coins.</summary>
+    [Theory, InlineData(true), InlineData(false)] public async Task TillNotNamed(bool paid)
+    {
+        await using var o = await OwnTill.Make(); var (t, s, c) = (o.T, o.Stack, new Client(o.Stack) { Patience = 0 }); var kim = await o.Enter();
+        if (paid) await t.Agree((await c.As<OrderAnswer>(kim, "/v1/purse/buy", new BuyAsk(Guid.NewGuid().ToString(), "small", 499))).Ok.Order);
+        else { Say.Yes(await t.Send<OrderAnswer>("/staff/till/gift", new GiftAsk(Guid.NewGuid().ToString(), kim.Account, 50, "sam", "sorry"))); await Task.Delay(1500, TestContext.Current.CancellationToken); }
+        await DoorsAgain(s, named: false); foreach (var x in Stack.Copies) foreach (var even in new[] { false, true }) Say.Is(Refusals.TryAgain, await c.As<DeleteAnswer>(kim, "/v1/me/delete", new DeleteAsk(Guid.NewGuid().ToString(), even), x));
+        Say.Yes(await c.Me(kim)); await DoorsAgain(s, named: true); Say.Is(Refusals.HasCoins, await c.Delete(kim)); Say.Yes(await c.Delete(kim, true));
+    }
+    /// <summary>The same when the copy that was put back is older than the till.</summary>
+    [Fact] public async Task TillNotNamedAfterARestore()
+    {
+        var s = await Own.New(start: false, till: true); await using var o = new OwnTill { Stack = s, T = new(s) }; await s.Backup(); await s.StartAgain(); await TillShared.Ready(o.T); var c = new Client(s) { Patience = 0 }; var kim = await o.Enter();
+        await o.T.Agree((await c.As<OrderAnswer>(kim, "/v1/purse/buy", new BuyAsk(Guid.NewGuid().ToString(), "small", 499))).Ok.Order);
+        s.KillAll(); await s.Restore(); var (code, said) = await s.Open(); Assert.True(code == 0, said); (code, said) = await s.Open(till: true); Assert.True(code == 0, said);
+        await DoorsAgain(s, named: false); var again = await o.Enter(); Assert.Equal(kim.Account, again.Account); Say.Is(Refusals.TryAgain, await c.Delete(again));
+    }
     /// <summary>One copy of the till away: nobody notices. Both away: the purse asks for patience, the rest of the door goes on, nobody is deleted unasked.</summary>
     [Fact] public async Task TillAway()
     {
