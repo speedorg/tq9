@@ -108,7 +108,7 @@ public sealed class TillDoorAlone
         var s = await Own.New(start: false, till: true); await using var o = new OwnTill { Stack = s, T = new(s) }; await s.Backup(); await s.StartAgain(); await TillShared.Ready(o.T); var c = new Client(s) { Patience = 0 }; var kim = await o.Enter();
         await Pays(c, o.T, kim);
         s.KillAll(); await s.Restore(); var (code, said) = await s.Open(); Assert.True(code == 0, said); (code, said) = await s.Open(till: true); Assert.True(code == 0, said);
-        await DoorsAgain(s, named: false); var again = await o.Enter(); Assert.Equal(kim.Account, again.Account); Say.Is(Refusals.TryAgain, await c.Delete(again)); await DoorsAgain(s, named: true); Assert.Equal(500, (await c.As<PurseAnswer>(again, "/v1/purse")).Ok.Coins); Say.Is(Refusals.HasCoins, await c.Delete(again));
+        await DoorsAgain(s, named: false); var again = await o.Enter(); Assert.Equal(kim.Account, again.Account); Say.Is(Refusals.TryAgain, await c.Delete(again)); s.More.Remove("Till"); await s.StartAgain(); Assert.Equal(500, (await c.As<PurseAnswer>(again, "/v1/purse")).Ok.Coins); Say.Is(Refusals.HasCoins, await c.Delete(again));
     }
     /// <summary>One copy of the till away: nobody notices. Both away: the purse asks for patience, the rest of the door goes on, nobody is deleted unasked.</summary>
     [Fact] public async Task TillAway()
