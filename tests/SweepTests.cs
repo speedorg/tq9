@@ -28,7 +28,7 @@ public sealed class Sweeping
             (select count(*) from door.gone_account where get_byte(hash, 0) = ascii('{of}')), (select count(*) from door.shut_by where get_byte(hash, 0) = ascii('{of}')), (select count(*) from door.used_challenge where get_byte(hash, 0) = ascii('{of}')),
             (select count(*) from door.buying where id::text like '{(of == 'a' ? 'a' : 'f')}%'))
         """))!;
-    static string Said(Stack s) => string.Join("\n", Stack.Copies.SelectMany(copy => { using var r = new StreamReader(new FileStream(s.Log(copy), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)); return r.ReadToEnd().Split('\n').Where(l => l.Contains("round: ")).Distinct(); }));
+    static string Said(Stack s) => string.Join("\n", Stack.Copies.SelectMany(copy => { using var r = new StreamReader(new FileStream(s.Log(copy), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)); return r.ReadToEnd().Split('\n').Where(l => l.Contains("round: ") || l.Contains("sweep: ")).Distinct(); }));
 
     [Fact] public async Task EndsHoweverMuchThereIs()
     {
@@ -41,8 +41,8 @@ public sealed class Sweeping
         {
             foreach (var copy in Stack.Copies)
             {
-                var text = (await o.C.Get<ServersAnswer>("/v1/servers", null, copy)).Ok.Cities; if (text != lists[copy].Text) lists[copy] = (text, w.Elapsed);
-                if (w.Elapsed - lists[copy].Since is var age && age > oldest) oldest = age;
+                var text = (await o.C.Get<ServersAnswer>("/v1/servers", null, copy)).Ok.Cities; if (w.Elapsed - lists[copy].Since is var age && age > oldest) oldest = age;
+                if (text != lists[copy].Text) lists[copy] = (text, w.Elapsed);
             }
             await Task.Delay(300, Stop);
         }
