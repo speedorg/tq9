@@ -17,7 +17,7 @@ public sealed class Opening(Work work, JournalFile file, Settings set, IReplay o
 {
     public async Task<string> Open(bool journalIsLost)
     {
-        var b = set.Books; await using (var c = await work.Db.OpenConnectionAsync()) if (await Steps.Missing(c) is { } steps) return $"steps-missing: {steps}; run them first (Door migrate), nothing was changed";
+        var b = set.Books;
         if (journalIsLost) try { file.Create(); } catch (IOException) when (file.There) { }         // one that is there is never touched; this also makes a folder that went with its disk
         if (!file.There) { return $"journal-gone: say --journal-is-lost if you know that {own.Acts} since the copy are lost"; }
         var (here, counted, shut) = await work.In(t => t.One<(long, long, string?)>($"select life, beat, why from {b}.gate"));
