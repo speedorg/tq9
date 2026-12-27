@@ -11,10 +11,12 @@ public sealed partial class Books
 
     public static async Task<string> StateOf(Tx t, long id, Guid account) =>
         await t.One<string>("select state from till.orders where id = @id and account = @account", new { id, account }) ?? throw new Refuse(Refusals.NoSuchOrder, 404);
-    public static Task<bool> SalesOpen(Tx t) => t.One<bool>("select coalesce(until > @Now, false) from till.sales", new { t.Now });
+    /// <summary>TILL-9: the end of the permission. No longer than the shop was heard, whoever wrote the row and whenever.</summary>
+    const string Until = "case when until is not null and heard is not null then least(until, heard + interval '36 hours') end";
+    public static Task<bool> SalesOpen(Tx t) => t.One<bool>($"select coalesce({Until} > @Now, false) from till.sales", new { t.Now });
     public static async Task<TillAnswer> State(Tx t)
     {
-        var (until, why) = await t.One<(DateTimeOffset?, string?)>("select until, why from till.sales");
+        var (until, why) = await t.One<(DateTimeOffset?, string?)>($"select {Until}, why from till.sales");
         var held = await t.Many<(long Id, Guid Account, string Hold, string? Why, long Size, long Cents, long Back, int Asks)>("select l.id, l.account, l.hold, l.hold_why, l.size, o.cents, o.part_cents, o.asks from till.lot l join till.orders o on o.id = l.id where l.hold is not null order by l.made limit 200");
         var odd = (await t.Many<(long Id, string Word)>("select order_id, word from till.doubt where not judged and order_id = any(@ids)", new { ids = held.Select(l => l.Id).ToArray() })).ToLookup(x => x.Id, x => x.Word);
         return new(until, why, await t.One<long>("select count(*) from till.orders where ask_at is not null"), [.. held.Select(l => new HeldLot(l.Id.ToString(), l.Account.ToString(), l.Hold, l.Why, l.Size, l.Cents, l.Back, l.Asks, [.. odd[l.Id]]))],
@@ -43,7 +45,7 @@ public sealed partial class Books
             where case o.state when 'paid' then l.id is null or l.gone or not l.bought or l.size <> o.coins or l.account <> o.account when 'back' then l.id is not null and not l.gone else l.id is not null end
         union all select 'lot ' || l.id || ' has no order' from till.lot l where l.bought and not exists (select from till.orders o where o.id = l.id)
         limit 10) x
-        """, null, 60);
+        """, null, 65);      // the limit of the database (60 s) comes first and says what it was
 
     // ---------------------------------------------------------------- after a restore
 
