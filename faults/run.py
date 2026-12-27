@@ -288,10 +288,10 @@ FAULTS = [  # line of SPEC, name, tests that must fail, [(file, old, new)]
  ('SHELL-15', 'onePieceOnly', ['Keeper.OnlyGrows'], [('src/Shell/Place.cs', 'if (a.Body.Length < want || all.Length >= most) return', 'return')]),
  ('SHELL-9', 'opensWithoutSteps', ['Migrating.OldPlace'], [('src/Shell/Journal.cs', 'if (await Lacks(c)) return; }', '}'), ('src/Shell/Journal.cs', 'if (!open && await Lacks(c)) return true;', '')]),
  ('SHELL-9', 'restoreWithoutSteps', ['Migrating.RestoreWithout'], [('src/Shell/Opening.cs', 'if (await Steps.Missing(c) is { } steps) return', 'if (await Steps.Missing(c) is { } steps && steps == "") return')]),
- ('SHELL-17', 'waitsForEver', ['Migrating.BusyTable'], [('src/Door/Migrate.cs', '-c lock_timeout=1000', '-c lock_timeout=0')]),
- ('SHELL-17', 'longStepGoesOn', ['Migrating.BusyTable'], [('src/Door/Migrate.cs', ' -c transaction_timeout=5000', '')]),
- ('SHELL-17', 'halfAStepStays', ['Migrating.BusyTable'], [('src/Door/Migrate.cs', 'b.WithTransactionPerScript()', 'b.WithoutTransaction()')]),
- ('SHELL-17', 'anythingOutside', ['Migrating.BusyTable'], [('src/Door/Migrate.cs', 's.Outside && !Regex.IsMatch(s.Sql, Large) ?', 's.Outside && s.Sql == "" ?')]),
+ ('SHELL-18', 'waitsForEver', ['Migrating.BusyTable'], [('src/Door/Migrate.cs', '-c lock_timeout=1000', '-c lock_timeout=0')]),
+ ('SHELL-18', 'longStepGoesOn', ['Migrating.BusyTable'], [('src/Door/Migrate.cs', ' -c transaction_timeout=5000', '')]),
+ ('SHELL-18', 'halfAStepStays', ['Migrating.BusyTable'], [('src/Door/Migrate.cs', 'b.WithTransactionPerScript()', 'b.WithoutTransaction()')]),
+ ('SHELL-18', 'anythingOutside', ['Migrating.BusyTable'], [('src/Door/Migrate.cs', 's.Outside && !Regex.IsMatch(s.Sql, Large) ?', 's.Outside && s.Sql == "" ?')]),
  ('DEL-6', 'orderIsNothing', ['TillDoor.CoinsDo'], [('src/Door/Front/Purse.cs', ' || p.Orders.Any(o => o.State == "asked")', '')]),
 ]
 

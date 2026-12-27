@@ -7,7 +7,7 @@ using Online.Shell;
 
 namespace Online.Tests;
 
-/// <summary>SHELL-9 and SHELL-17: a living database is brought up to date.</summary>
+/// <summary>SHELL-9 and SHELL-18: a living database is brought up to date.</summary>
 public sealed class Migrating
 {
     static CancellationToken Stop => TestContext.Current.CancellationToken;

@@ -6,7 +6,7 @@ using Online.Shell;
 
 namespace Online;
 
-/// <summary>Runs the steps of db/ that a database has not seen, each once (SHELL-9, SHELL-17). Only by hand, never at a start.</summary>
+/// <summary>Runs the steps of db/ that a database has not seen, each once (SHELL-9, SHELL-18). Only by hand, never at a start.</summary>
 public static class Migrate
 {
     /// <summary>What ran, what is still missing, and why it stopped (null = nothing is missing).</summary>
