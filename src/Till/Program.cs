@@ -153,21 +153,27 @@ public sealed class Counter(Work work, Gate gate, IShop shop, Books books, TillS
         await In(t => t.Do("update till.sales set checked = case when heard is null then null else checked end, heard = @Now, report_to = greatest(report_to, least(@seen, @Now))", new { seen, t.Now }), stop);
     }
 
-    /// <summary>TILL-9: the sales are a permission that ends by itself after 36 hours; only books that add up renew it. Two copies may check at once: a mistake always shuts, a clean look counts only when nobody else looked since and the shop was not heard for the first time meanwhile; else they are looked at again at once.</summary>
-    public Task<string?> Check(CancellationToken stop) => In(async t =>
+    /// <summary>TILL-9: the sales are a permission that ends by itself 36 hours after the last clean look (and after the last report, see Books.Until); only books that add up renew it. One copy looks at a time. A mistake always shuts; a clean look counts only when nobody changed the sales since and the shop was not heard for the first time meanwhile; else they are looked at again at once.</summary>
+    /// <returns>Were they looked at, and what is wrong.</returns>
+    public Task<(bool Looked, string? Wrong)> Check(CancellationToken stop) => In<(bool, string?)>(async t =>
     {
-        await t.Do("set local statement_timeout = '60s'"); var (was, heard) = await t.One<(DateTimeOffset? Checked, DateTimeOffset? Heard)>("select checked, heard from till.sales"); var wrong = await Books.Check(t);
+        if (!await t.One<bool>("select pg_try_advisory_xact_lock(7103)") || !await t.One<bool>("select checked is null or checked < @before from till.sales", new { before = t.Now.AddSeconds(-set.CheckSeconds) })) return (false, null);
+        await t.Do("set local statement_timeout = '60s'"); var (was, heard) = await t.One<(DateTimeOffset? Checked, DateTimeOffset? Heard)>("select checked, heard from till.sales"); string? wrong;
+        try { wrong = await Books.Check(t); } catch (PostgresException e) when (e.SqlState is PostgresErrorCodes.QueryCanceled or PostgresErrorCodes.LockNotAvailable) { throw new TooLong(e.Message); }
         await t.Do("""
             update till.sales set checked = case when checked is not distinct from @was and (heard is null) = @deaf then @Now end, until = case when @wrong::text is null and heard is not null and why is distinct from 'staff' then @until else null end,
               why = case when why = 'staff' then why when @wrong::text is not null then 'books: ' || @wrong when heard is null then 'the shop was not heard yet' end
             where @wrong::text is not null or (checked is not distinct from @was and (heard is null) = @deaf)
             """, new { t.Now, wrong, was, deaf = heard == null, until = t.Now.AddHours(36) });
-        return wrong;
+        return (true, wrong);
     }, stop);
 }
 
+/// <summary>The sums of the books ran into their time limit, and so will the next try.</summary>
+sealed class TooLong(string why) : Exception(why);
+
 /// <summary>What every copy does again and again.</summary>
-sealed class Rounds(Counter counter, Work work, Gate gate, TillSettings set, ILogger<Rounds> log) : BackgroundService
+sealed class Rounds(Counter counter, Gate gate, TillSettings set, TimeProvider clock, ILogger<Rounds> log) : BackgroundService
 {
     protected override Task ExecuteAsync(CancellationToken stop) => Task.WhenAll(Loop("orders", set.RoundMilliseconds, Orders, stop), Loop("report", set.ReportSeconds * 1000, Report, stop), Loop("check", 1000, Check, stop));
     int reports;
@@ -195,9 +201,16 @@ sealed class Rounds(Counter counter, Work work, Gate gate, TillSettings set, ILo
         }
     }
     Task Report(CancellationToken stop) => counter.Report(reports++ % 60 == 0 ? TimeSpan.FromDays(7) : TimeSpan.FromHours(1), stop);
+    int tooLong; DateTimeOffset notBefore;
     async Task Check(CancellationToken stop)
     {
-        if (!await work.In(t => t.One<bool>("select checked is null or checked < @before from till.sales", new { before = t.Now.AddSeconds(-set.CheckSeconds) }), stop: stop)) return;
-        if (await counter.Check(stop) is { } wrong) log.LogError("SALES SHUT, the books do not add up: {Wrong}", wrong);
+        if (clock.GetUtcNow() < notBefore) return;
+        try
+        {
+            var (looked, wrong) = await counter.Check(stop); if (looked) tooLong = 0;
+            if (wrong != null) log.LogError("SALES SHUT, the books do not add up: {Wrong}", wrong);
+        }
+        // asked again each second it would only slow everybody down. A minute, two, four, at most an hour
+        catch (TooLong e) { notBefore = clock.GetUtcNow().AddMinutes(Math.Min(60, 1 << Math.Min(tooLong++, 6))); log.LogWarning("check: {Why}", e.Message); }
     }
 }

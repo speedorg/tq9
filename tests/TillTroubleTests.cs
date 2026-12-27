@@ -136,12 +136,22 @@ public sealed class TillTrouble
     }
     /// <summary>So much later, and the books were looked at since.</summary>
     static async Task Checked(OwnTill o, TimeSpan later) { await o.T.MoveClock(later); var now = o.Stack.Now.UtcDateTime; await TillShared.Until(async () => await o.Stack.Ask<DateTime>("select checked from till.sales") > now, "the books are checked"); }
+    /// <summary>How often a check of this copy ran into a limit.</summary>
+    static int TooLong(Stack s, string copy) { using var r = new StreamReader(new FileStream(s.Log(copy), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)); return r.ReadToEnd().Split('\n').Count(l => l.Contains("check: 55P03")); }
+    /// <summary>TILL-9: the books are wrong, and that cannot be written down for a moment: no pause for that, the sales shut as soon as it can.</summary>
+    [Fact] public async Task WrongBooksAreNotPutOff()
+    {
+        await using var o = await OwnTill.Make(new() { ["CheckSeconds"] = "1" }); var t = o.T; await t.Bought(Guid.NewGuid()); await using var x = new NpgsqlConnection(await o.Stack.AdminLine()); await x.OpenAsync(Stop); await using var held = await x.BeginTransactionAsync(Stop);
+        await using (var q = new NpgsqlCommand("select from till.sales for update", x, held)) await q.ExecuteNonQueryAsync(Stop);
+        await o.Stack.Sql("update till.lot set free = free - 1"); await TillShared.Until(() => Task.FromResult(Stack.Tills.All(copy => TooLong(o.Stack, copy) > 0)), "both could not write it down"); await held.RollbackAsync(Stop);
+        await TillShared.Until(async () => (await t.State()) is { SalesUntil: null, Why: { } w } && w.StartsWith("books: lot"), "shut", 15);
+    }
     /// <summary>TILL-9: a check that runs into its time limit is no reason to ask again each second: one copy at a time, and each waits longer after each time.</summary>
     [Fact] public async Task CheckThatTakesTooLong()
     {
         await using var o = await OwnTill.Make(new() { ["CheckSeconds"] = "1" }); var t = o.T; await using var x = new NpgsqlConnection(await o.Stack.AdminLine()); await x.OpenAsync(Stop); await using var held = await x.BeginTransactionAsync(Stop);
         await using (var q = new NpgsqlCommand("lock table till.part", x, held)) await q.ExecuteNonQueryAsync(Stop);
-        int Tries() => Stack.Tills.Sum(copy => { using var r = new StreamReader(new FileStream(o.Stack.Log(copy), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)); return r.ReadToEnd().Split('\n').Count(l => l.Contains("check: 55P03")); });
+        int Tries() => Stack.Tills.Sum(copy => TooLong(o.Stack, copy));
         async Task Tried(int times)
         {
             async Task Look() { Assert.True(await o.Stack.Ask<long>("select count(*) from pg_stat_activity where datname = current_database() and pid <> pg_backend_pid() and state = 'active' and query like '%does not add up%'") < 2, "both copies check at once"); await Task.Delay(200, Stop); }
