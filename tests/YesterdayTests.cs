@@ -17,8 +17,19 @@ public sealed class Yesterday
     /// <summary>A field yesterday's program has no name for would be left out without a word when it reads the journal.</summary>
     static void FieldsAreKnown(Online.Shell.JournalFile file, string folder)
     {
-        var known = Regex.Matches(Source(Before, folder), @"record \w+Entry\(([^;]*);").SelectMany(m => Regex.Matches(m.Groups[1].Value, @"\w+").Select(x => x.Value.ToLowerInvariant())).ToHashSet();
-        var acts = file.Read().Lines.Where(l => l.Act != null).Select(l => l.Act!).ToArray(); Assert.True(acts.Length > 10); foreach (var a in acts) foreach (var p in a.Body.EnumerateObject()) Assert.True(known.Contains(p.Name.ToLowerInvariant()), $"{a.Kind}.{p.Name}: yesterday's program does not know this field. Read it now, and write it in the next release");
+        var source = Source(Before, folder); var all = Names(@"record \w+\(([^;]*);"); HashSet<string> Names(string record) => [.. Regex.Matches(source, record).SelectMany(m => Regex.Matches(m.Groups[1].Value, @"\w+").Select(x => x.Value.ToLowerInvariant()))];
+        var acts = file.Read().Lines.Where(l => l.Act != null).Select(l => l.Act!).ToArray(); Assert.True(acts.Length > 10);
+        foreach (var kind in acts.GroupBy(a => a.Kind))
+        {
+            // the fields of the record this very kind is read into; what lies deeper has to have a name somewhere
+            var into = Regex.Match(source, $@"case ""{kind.Key}"":[^\n]*?(?:Of<|typeof\()(\w+)"); var known = into.Success ? Names($@"record {into.Groups[1].Value}\(([^;]*);") : all; Assert.True(known.Count > 0, kind.Key);
+            foreach (var a in kind) Look(a.Body, known, kind.Key);
+        }
+        void Look(JsonElement e, HashSet<string> known, string at)
+        {
+            if (e.ValueKind == JsonValueKind.Array) foreach (var x in e.EnumerateArray()) Look(x, known, at);
+            if (e.ValueKind == JsonValueKind.Object) foreach (var p in e.EnumerateObject()) { Assert.True(known.Contains(p.Name.ToLowerInvariant()), $"{at}.{p.Name}: yesterday's program does not know this field. Read it now, and write it in the next release"); Look(p.Value, all, at + "." + p.Name); }
+        }
     }
     static string Json1<T>(T x) => JsonSerializer.Serialize(x);
 
@@ -37,6 +48,8 @@ public sealed class Yesterday
         var bad = await b.Enter(N("bad")); _ = (await b.Pass(bad, city.Id)).Ok; Say.Yes(await a.Ban(bad.Account)); Say.Is(Refusals.Banned, await b.Me(bad)); Say.Yes(await b.Unban(bad.Account)); Say.Yes(await a.TryEnter(bad)); Say.Yes(await b.Ban(bad.Account)); Say.Is(Refusals.Banned, await a.TryEnter(bad)); Assert.Equal(3, (await city.Listen()).Orders.Length);
         // one who goes
         var gone = await b.Enter(N("gone")); _ = (await a.Pass(gone, city.Id)).Ok; Say.Yes(await b.Delete(gone)); Assert.NotEqual(gone.Account, (await a.Enter(gone.Login)).Account);
+        // a second player on the sofa: the code of the one, looked at and confirmed at the other
+        var sofa = new Sofa(a, owner); _ = (await sofa.Show(city)).Ok; Assert.Equal(city.Id, (await b.Look(kim, sofa.Code)).Ok.Community); Say.Yes(await b.Confirm(kim, sofa.Code)); var seat = (await sofa.Fetch()).Ok; Assert.Equal(pass.Person, seat.Person); Assert.Null(city.Gate.TakeKeys(seat.Keys!)); Assert.Null(sofa.Sit(city, seat.Pass!));
         // coins: ordered at the one till, paid at the other, spent, given back, and a present
         var who = Guid.Parse(kim.Account); var (x, y) = (Stack.Tills[one], Stack.Tills[two]); await TillShared.Ready(t);
         async Task<string> Bought() { var o = (await t.Send<OrderAnswer>("/v1/purse/buy", new BuyAsk(Guid.NewGuid().ToString(), "small", 499), who, x)).Ok.Order; await t.Agree(o); Assert.Equal("paid", (await t.Send<OrderAnswer>("/v1/purse/finish", new OrderAsk(o), who, y)).Ok.State); return o; }
@@ -52,6 +65,8 @@ public sealed class Yesterday
         }
         await Goes(a, b, 1); Assert.Equal("yes", (await Trip<CallAnswer>(a, 1, "return", new ReturnAsk(Guid.NewGuid().ToString(), Lives.L1, [new(l.Person(0, 1), 2, l.Doors[0].Id)]))).Ok.State);
         Assert.Equal(2, Assert.Single((await Trip<WorkAnswer>(b, 0, "work", new WorkAsk(Lives.L1))).Ok.Back).Number); await Goes(b, a, 3);
+        // the word a city gives every hour
+        foreach (var (c, n) in new[] { (a, 1), (b, 2) }) Say.Yes(await c.Post<Yes>("/v1/word", new WordAsk(Lives.L1, n, n, Guid.NewGuid().ToString("N")), l.Doors[0].Auth));
         var truth = new Truth(kim, bad, gone, city, pass.Person, l, call); (truth.Purse, truth.Stays) = await Sees(s, truth); return truth;
     }
     static async Task<(string, string)> Sees(Stack s, Truth t) => (Json1((await new Client(s) { Patience = 12 }.As<PurseAnswer>(t.Kim, "/v1/purse")).Ok), Json1((await new Client(s) { Patience = 12 }.As<StaysAnswer>(t.Land.Players[0], "/v1/trips/where")).Ok.Stays.Select(x => (x.Home, x.At, x.Number, x.CalledHome).ToString())));
@@ -94,7 +109,7 @@ public sealed class Yesterday
         {
             var text = File.ReadAllText(Path.Combine(Before, reader)); var from = text.IndexOf("switch (a.Kind)"); Assert.True(from > 0, reader); var read = Regex.Matches(text[from..], @"case ((""\w+""( or )?)+):").SelectMany(m => Regex.Matches(m.Groups[1].Value, @"\w+(?="")").Select(k => k.Value)).ToHashSet(); Assert.True(read.Count > 8, reader);
             var source = Source(Pg.Root, folder);
-            var written = Regex.Matches(source, @"\.Journal\s*\(\s*""(\w+)""").Select(m => m.Groups[1].Value).ToArray(); Assert.Equal(Regex.Count(source, @"\.Journal\s*\("), written.Length); Assert.True(written.Length > 8);          // a kind that stands in no text here could not be looked at
+            var written = Regex.Matches(source, @"\.Journal\s*\(\s*""(\w+)""\s*,").Select(m => m.Groups[1].Value).ToArray(); Assert.Equal(Regex.Count(source, @"\.Journal\s*\("), written.Length); Assert.True(written.Length > 8);          // a kind that stands in no text here could not be looked at
             Assert.True(written.All(read.Contains), $"{folder} writes what the program of yesterday cannot read: {string.Join(", ", written.Distinct().Where(k => !read.Contains(k)))}. Read it now, and write it in the next release");
         }
     }
