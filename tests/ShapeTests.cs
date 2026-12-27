@@ -64,7 +64,7 @@ public sealed class Start
         async Task Wrong(string? text, string says) { if (text == null) File.Delete(f); else File.WriteAllText(f, text); var said = await s.Start("a"); Assert.StartsWith("REFUSED TO START", said); Assert.Contains(says, said); }
         await Wrong(null, "missing"); await Wrong("abcd", "2 bytes"); await Wrong(new string('0', 64), "example"); await Wrong("hello", "hexadecimal"); await Wrong(File.ReadAllText(Path.Combine(s.Keys, "seal.key")), "the same as");
         File.WriteAllText(f, good); var pem = Path.Combine(s.Keys, "token.pem"); var was = File.ReadAllText(pem); File.Delete(pem); Assert.Contains("token.pem is missing", await s.Start("a")); File.WriteAllText(pem, "-----BEGIN PRIVATE KEY-----\nabcd\n-----END PRIVATE KEY-----"); Assert.Contains("token.pem cannot be read", await s.Start("a")); File.WriteAllText(pem, was);
-        s.More["Real"] = ""; Assert.StartsWith("REFUSED TO START", await s.Start("a")); s.More.Remove("Real"); Assert.StartsWith("READY", await s.Start("a"));
+        s.More["Real"] = ""; Assert.StartsWith("REFUSED TO START", await s.Start("a")); s.More.Remove("Real"); s.More["SweepSeconds"] = "0"; Assert.Contains("SweepSeconds", await s.Start("a")); s.More.Remove("SweepSeconds"); Assert.StartsWith("READY", await s.Start("a"));
     }
     [Fact] public async Task ForRealWithoutTestDoors()
     {

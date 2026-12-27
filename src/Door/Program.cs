@@ -23,14 +23,14 @@ if (args is ["tables"])
 }
 
 KeyFolder keys = null!;
-if (Web.Begin<DoorSettings>((_, x) => { keys = new KeyFolder(x.Keys); if (x.RootKeys is not [var r1, var r2] || r1 == r2 || Paper.PublicKey(r1) == null || Paper.PublicKey(r2) == null) throw new InvalidOperationException("Roots are not two open keys on P-256"); if (x.Till != "") KeyFile.Read(x.Keys, "till.key"); if (x.Till.Split(',', StringSplitOptions.RemoveEmptyEntries).Any(a => !Uri.TryCreate(a, UriKind.Absolute, out var u) || u.Scheme is not ("http" or "https"))) throw new InvalidOperationException("Till is not a list of http addresses"); }) is not var (b, set)) return 3;
+if (Web.Begin<DoorSettings>((_, x) => { keys = new KeyFolder(x.Keys); if (x.SweepSeconds < 1) throw new InvalidOperationException("SweepSeconds is less than one"); if (x.RootKeys is not [var r1, var r2] || r1 == r2 || Paper.PublicKey(r1) == null || Paper.PublicKey(r2) == null) throw new InvalidOperationException("Roots are not two open keys on P-256"); if (x.Till != "") KeyFile.Read(x.Keys, "till.key"); if (x.Till.Split(',', StringSplitOptions.RemoveEmptyEntries).Any(a => !Uri.TryCreate(a, UriKind.Absolute, out var u) || u.Scheme is not ("http" or "https"))) throw new InvalidOperationException("Till is not a list of http addresses"); }) is not var (b, set)) return 3;
 b.Common(set, "door", opening: args is ["open", ..]);
 var s = b.Services;
 s.AddSingleton(set).AddSingleton(keys).AddSingleton(new TillLine(set, keys));
 s.AddDbContextPool<Tables>((p, o) => o.UseNpgsql(p.GetRequiredService<NpgsqlDataSource>()));
 s.AddSingleton<Accounts>().AddSingleton<Signers>().AddSingleton<Challenges>().AddSingleton<Places>().AddSingleton<Bulk>().AddSingleton<Passes>().AddSingleton<Cases>().AddSingleton<Trips>().AddSingleton<Codes>().AddSingleton<Forgetting>().AddSingleton<Opening>().AddSingleton<IReplay, Restore>();
 s.AddSingleton<ITicketOpener>(set.Real ? new NoTickets() : new StandInTickets(keys.Store));
-s.AddHostedService<Rounds>().AddHostedService<TripRounds>().AddAuthentication();
+s.AddHostedService<Rounds>().AddHostedService<TripRounds>().AddHostedService<SweepRounds>().AddAuthentication();
 Sessions.Add(s, set, keys); Requests.Limits(s, set);
 if (set.BehindProxy) s.Configure<ForwardedHeadersOptions>(o => { o.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto; o.ForwardLimit = 1; if (set.Proxy != "") o.KnownProxies.Add(IPAddress.Parse(set.Proxy)); });
 
@@ -50,19 +50,19 @@ Requests.Map(app, set);
 await Web.Serve(app, set);
 return 0;
 
-/// <summary>What every copy does again and again: list, keys, sweeping. All of it can be thrown away and done anew.</summary>
-sealed class Rounds(Work work, Places places, Signers signers, Accounts accounts, Forgetting forgetting, Gate gate, TimeProvider clock, ILogger<Rounds> log) : BackgroundService
+/// <summary>What every copy does again and again: list, keys. All of it can be thrown away and done anew.</summary>
+sealed class Rounds(Work work, Places places, Signers signers, Forgetting forgetting, Gate gate, TimeProvider clock, ILogger<Rounds> log) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stop)
     {
         var said = "";
-        for (var n = 0; !stop.IsCancellationRequested; n++)
+        while (!stop.IsCancellationRequested)
         {
             // each by itself: whoever may go today does not wait for a list that cannot be signed
             await Try(async () => { for (var i = 0; i < 100 && gate.Open && await work.In(async t => { await gate.Same(t); await t.OneClock(((Clock)clock).Ahead); return await forgetting.Due(t); }, stop: stop); i++) { } });
             await Try(async () =>
             {
-                if (gate.Open) { signers.Load(); if (n % 600 == 60) await work.In(async t => { await accounts.Sweep(t); return 0; }, stop: stop); await work.In(async t => { await t.OneClock(((Clock)clock).Ahead); await places.MakeList(t); return 0; }, stop: stop); }
+                if (gate.Open) { signers.Load(); await work.In(async t => { await t.OneClock(((Clock)clock).Ahead); await places.MakeList(t); return 0; }, stop: stop); }
             });
             await Try(async () => { if (gate.Open) await Ended(); });
             try { await Task.Delay(gate.Open && signers.Ready ? Places.ListSeconds * 1000 : 200, stop); } catch (OperationCanceledException) { return; }
@@ -79,6 +79,20 @@ sealed class Rounds(Work work, Places places, Signers signers, Accounts accounts
         {
             try { await what(); }
             catch (Exception e) when (e is NpgsqlException or TimeoutException or IOException or UnauthorizedAccessException or InvalidOperationException or Refuse) { log.LogWarning("round: {Why}", e.Message); }
+        }
+    }
+}
+
+/// <summary>Removes what is over, beside everything else: the list does not wait for it (DOOR-12).</summary>
+sealed class SweepRounds(Work work, Accounts accounts, Gate gate, DoorSettings set, ILogger<SweepRounds> log) : BackgroundService
+{
+    protected override async Task ExecuteAsync(CancellationToken stop)
+    {
+        for (var pause = set.SweepSeconds / 10.0; ; pause = set.SweepSeconds)
+        {
+            try { await Task.Delay(TimeSpan.FromSeconds(pause), stop); } catch (OperationCanceledException) { return; }
+            try { if (gate.Open) await accounts.Sweep(work, gate, stop); }
+            catch (Exception e) when (e is NpgsqlException or TimeoutException or IOException or Refuse) { log.LogWarning("sweep: {Why}", e.Message); }
         }
     }
 }

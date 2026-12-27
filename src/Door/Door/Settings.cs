@@ -16,6 +16,7 @@ public sealed class DoorSettings : Settings
     public string Relays { get; set; } = "";                 // kinds of address besides ip that a city may name, with commas
     public string[] RootKeys => Roots.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
     public int DeletionDays { get; set; } = 7;               // so long he can take it back; 0 = he is gone at once
+    public int SweepSeconds { get; set; } = 3000;            // how often a copy removes what is over; the first time after a tenth of it
     public int NextAlive { get; set; } = 30;
     public int WordSeconds { get; set; } = 10;               // so far apart are two new hourly words of a city at least
     public int NextPlaying { get; set; } = 300;              // how often the PC of a player says that he is in a city

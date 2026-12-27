@@ -214,19 +214,48 @@ public sealed class Accounts(KeyFolder keys)
         await t.Do("""delete from door."OpenIddictAuthorizations" where "Subject" = @s""", new { s = account.ToString() });
         await t.Do("""delete from door.account where "Id" = @account""", new { account });
     }
-    public async Task Sweep(Tx t)
+    const int Batch = 1000;
+    /// <summary>DOOR-12: removes what is over. Each batch commits by itself and goes on where the last one ended, so none is slower because there is more. A row that somebody holds, another copy too, is left for the next time.</summary>
+    public async Task Sweep(Work work, Gate gate, CancellationToken stop)
     {
-        await t.Do("delete from door.shut_by where until < @now", new { now = t.Now });
-        await t.Do("delete from door.gone_account where kept_until < @now", new { now = t.Now });
-        await t.Do("""
-            delete from door.login_hash h where now_account is null and not exists (select from door.shut_by b where b.hash = h.hash) and not exists (select from door.gone_account g where g.hash = h.hash)
-            """);
-        await t.Do("delete from door.buying where began < @old", new { old = t.Now - TimeSpan.FromHours(1) });
-        await t.Do("delete from door.used_challenge where until < @now", new { now = t.Now });
+        Task<T> In<T>(Func<Tx, Task<T>> act) => work.In(async t => { await gate.Same(t); return await act(t); }, stop: stop);
+        var now = await In(t => Task.FromResult(t.Now));          // one moment for all of it: what is over only since then waits, else a flood would never let it end
+        async Task Over(string table, string when, TimeSpan age = default)
+        {
+            for (DateTimeOffset? from = DateTimeOffset.UnixEpoch; from != null;)
+                from = await In(async t =>
+                {
+                    var gone = await t.Many<DateTimeOffset>($"""
+                        delete from door.{table} where ctid = any(array(select ctid from door.{table} where {when} >= @from and {when} < @old order by {when} limit {Batch} for update skip locked)) returning {when}
+                        """, new { from, old = now - age });
+                    return gone.Count == Batch ? gone.Max() : (DateTimeOffset?)null;
+                });
+        }
+        await Over("shut_by", "until"); await Over("gone_account", "kept_until");
+        const string free = "now_account is null and not exists (select from door.shut_by b where b.hash = h.hash) and not exists (select from door.gone_account g where g.hash = h.hash)";
+        for (byte[]? last = []; last != null;)
+            last = await In(async t =>
+            {
+                var some = await t.Many<byte[]>($"select hash from door.login_hash where now_account is null and hash > @last order by hash limit {Batch}", new { last });
+                // held first, then looked at again: who was banned or came in meanwhile keeps his row (DOOR-9)
+                var held = await t.Many<byte[]>($"select hash from door.login_hash h where hash = any(@some) and {free} for update skip locked", new { some = some.ToArray() });
+                await t.Do($"delete from door.login_hash h where hash = any(@held) and {free}", new { held = held.ToArray() });
+                return some.Count == Batch ? some[^1] : null;
+            });
+        await Over("buying", "began", TimeSpan.FromHours(1)); await Over("used_challenge", "until");
         // a refresh token's row lives as long as the session could, also when it was used: a thief's late try must still be seen (DOOR-5)
-        await t.Do("""delete from door."OpenIddictTokens" where "ExpirationDate" < @now""", new { now = t.Now });
-        await t.Do("""
-            delete from door."OpenIddictAuthorizations" s where s."CreationDate" < @old and not exists (select from door."OpenIddictTokens" k where k."AuthorizationId" = s."Id")
-            """, new { old = t.Now - TimeSpan.FromDays(1) });
+        await Over("\"OpenIddictTokens\"", "\"ExpirationDate\"");
+        for ((DateTimeOffset At, string Id)? last = (DateTimeOffset.UnixEpoch, ""); last is var (at, id);)
+            last = await In(async t =>
+            {
+                var some = await t.Many<(DateTimeOffset At, string Id)>($"""
+                    select "CreationDate", "Id" from door."OpenIddictAuthorizations" where "CreationDate" < @old and ("CreationDate", "Id") > (@at, @id) order by 1, 2 limit {Batch}
+                    """, new { old = now - TimeSpan.FromDays(1), at, id });
+                await t.Do("""
+                    delete from door."OpenIddictAuthorizations" where "Id" = any(array(select s."Id" from door."OpenIddictAuthorizations" s
+                        where s."Id" = any(@some) and not exists (select from door."OpenIddictTokens" k where k."AuthorizationId" = s."Id") for update skip locked))
+                    """, new { some = some.Select(x => x.Id).ToArray() });
+                return some.Count == Batch ? some[^1] : ((DateTimeOffset, string)?)null;
+            });
     }
 }
