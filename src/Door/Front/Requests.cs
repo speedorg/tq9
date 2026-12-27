@@ -121,8 +121,8 @@ public static class Requests
             {
                 if (await h.Of<Accounts>().Take(t, me.Account) == null) return new DeleteAnswer(null, null);
                 await h.Of<Accounts>().Hold(t, me, alone: true, settling: true); if (await h.Of<Forgetting>().Asked(t, me.Account, request) is { } d) return d;
-                // "there is no till" is only believed where there never was one: else a setting is wrong, and nobody knows what he has
-                if (!h.Of<TillLine>().There && await h.Of<Accounts>().HadTill(t)) throw new Refuse(Refusals.TryAgain, 503) { RetryAfter = 60 };
+                // "there is no till" is only believed where nobody ever used one: else a setting is wrong, and nobody can say what he has
+                if (!h.Of<TillLine>().There && await h.Of<Accounts>().TillUsed(t)) throw new Refuse(Refusals.TryAgain, 503) { RetryAfter = 60 };
                 if (await h.Of<Accounts>().Buying(t, me.Account, then)) throw new Refuse(Refusals.TryAgain, 503) { RetryAfter = 5 };
                 return await h.Of<Forgetting>().Lock(t, me.Account, request);
             }));

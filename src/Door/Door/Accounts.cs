@@ -39,8 +39,7 @@ public sealed class Tables(DbContextOptions<Tables> o) : IdentityUserContext<Acc
 /// <summary>Who asks: taken from the signed token, never from the request.</summary>
 public sealed record Caller(Guid Account, string Stamp, string Session);
 
-/// <param name="Till">True = this line is about nobody: it only says that there is a till (DEL-6). In a line of a kind that older programs know, so that they can still play it again.</param>
-public sealed record BuyerEntry(Guid Account, byte[] Hash, bool? Till = null);
+public sealed record BuyerEntry(Guid Account, byte[] Hash);
 
 /// <summary>One who asked to be deleted. All that his going needs is in here: a restore may forget his account.</summary>
 public sealed class Leaving
@@ -140,17 +139,16 @@ public sealed class Accounts(KeyFolder keys)
     /// <summary>Has he ever paid? Known also when a restore forgot his account.</summary>
     public Task<bool> Bought(Tx t, Guid account) => t.One<bool>("select exists (select from door.buyer where account = @account)", new { account });
     /// <summary>An order goes to the till; the account is held. When the till has answered, <see cref="Ordered"/>. Without an answer it may still arrive for a while.</summary>
-    public async Task<Guid> Orders(Tx t, Guid account) { await HasTill(t); var id = t.Chance.Id(); await t.Do("insert into door.buying (id, account, began) values (@id, @account, clock_timestamp())", new { id, account }); return id; }
+    public async Task<Guid> Orders(Tx t, Guid account) { var id = t.Chance.Id(); await t.Do("insert into door.buying (id, account, began) values (@id, @account, clock_timestamp())", new { id, account }); return id; }
     public Task Ordered(Tx t, Guid id) => t.Do("update door.buying set ended = clock_timestamp() where id = @id", new { id });
     /// <summary>The clock of the database, the one that all copies share.</summary>
     public Task<DateTimeOffset?> Clock(Tx t) => t.One<DateTimeOffset?>("select clock_timestamp()");
     /// <summary>Could the till, asked at this moment, have missed an order of his? (DEL-6)</summary>
     public Task<bool> Buying(Tx t, Guid account, DateTimeOffset asked) =>
         t.One<bool>("select exists (select from door.buying where account = @account and (ended >= @asked or ended is null and began > @from))", new { account, asked, from = asked.AddSeconds(-40) });
-    public Task SetBuyer(Tx t, BuyerEntry e) => e.Till == true ? HasTill(t) : t.Do("insert into door.buyer (account, hash) values (@Account, @Hash) on conflict do nothing", e);
-    /// <summary>Coins can be had here. Kept for good, and in the journal: a door that is started without the address of the till must still know it (DEL-6).</summary>
-    public async Task HasTill(Tx t) { if (await t.Do("insert into door.till_known (one) values (true) on conflict do nothing") == 1) await t.Journal("buyer", new BuyerEntry(Guid.Empty, [], Till: true)); }
-    public Task<bool> HadTill(Tx t) => t.One<bool>("select exists (select from door.till_known)");
+    /// <summary>Did anybody ever have a purse at a till? Asked of the database, so that a door without the address of the till knows it too (DEL-6).</summary>
+    public Task<bool> TillUsed(Tx t) => t.One<bool>("select door.till_used()");
+    public Task SetBuyer(Tx t, BuyerEntry e) => t.Do("insert into door.buyer (account, hash) values (@Account, @Hash) on conflict do nothing", e);
     /// <summary>The number this login paid under, if that account is gone since a restore.</summary>
     public Task<Guid?> Paid(Tx t, byte[] hash) => t.One<Guid?>("""select b.account from door.buyer b where b.hash = @hash and not exists (select from door.account a where a."Id" = b.account) limit 1""", new { hash });
     public async Task Now(Tx t, byte[] hash, Guid account)
