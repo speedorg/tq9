@@ -58,6 +58,34 @@ public sealed class Shape(Shared s) : Backend(s)
 
 public sealed class Start
 {
+    [Fact] public void ProgramFollowsItsDependencies()
+    {
+        var folder = Directory.CreateTempSubdirectory();
+        try
+        {
+            var from = folder.CreateSubdirectory("build").FullName;
+            foreach (var name in new[] { "Door", "Shell", "Contract", "Till", "PretendShop", "Keeper" })
+                File.WriteAllText(Path.Combine(from, $"Online.{name}.dll"), name);
+            var cache = Path.Combine(folder.FullName, "program");
+            string Copy() => Path.GetDirectoryName(Stack.CopyProgram(from, cache))!;
+            var library = Path.Combine(from, "library.dll"); var config = Path.Combine(from, "settings.json");
+            File.WriteAllText(library, "one"); File.WriteAllText(config, "1");
+            var first = Copy(); Assert.Equal(first, Copy());
+            File.WriteAllText(library, "two");
+            var second = Copy(); Assert.NotEqual(first, second); Assert.Equal("two", File.ReadAllText(Path.Combine(second, "library.dll")));
+            File.WriteAllText(config, "2");
+            var third = Copy(); Assert.NotEqual(second, third); Assert.Equal("2", File.ReadAllText(Path.Combine(third, "settings.json")));
+            File.Move(config, Path.Combine(from, "other.json"));
+            var last = Copy(); Assert.NotEqual(third, last); Assert.False(File.Exists(Path.Combine(last, "settings.json")));
+            // The command line and the tests can both launch more children from their own builds.
+            var other = folder.CreateSubdirectory("other").FullName;
+            File.Copy(Path.Combine(from, "Online.Door.dll"), Path.Combine(other, "Online.Door.dll"));
+            Assert.True(File.Exists(Stack.CopyProgram(other, cache)));
+            Assert.True(File.Exists(Path.Combine(last, "Online.Door.dll")));
+        }
+        finally { folder.Delete(true); }
+    }
+
     [Fact] public async Task RefusesBadKeys()
     {
         await using var o = await Own.Make(start: false); var s = o.Stack; var f = Path.Combine(s.Keys, "hash.key"); var good = File.ReadAllText(f);
