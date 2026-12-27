@@ -16,7 +16,7 @@ public static class Steps
     /// <summary>The steps this database has not seen, or null. More than we know of are no harm: a newer program is about to come, or has been here.</summary>
     public static async Task<string?> Missing(NpgsqlConnection c)
     {
-        if (!await c.QuerySingleAsync<bool>("select coalesce(has_table_privilege(to_regclass('public.schemaversions'), 'select'), false)")) return "011-steps.sql and perhaps others, for it lets us see which ran";
+        if (!await c.QuerySingleAsync<bool>("select coalesce(has_table_privilege(to_regclass('public.schemaversions'), 'select'), false)")) return "013-steps.sql and perhaps others, for it lets us see which ran";
         var there = (await c.QueryAsync<string>("select scriptname from public.schemaversions")).ToHashSet(); var no = All.Select(s => s.Name).Where(n => !there.Contains(n)).ToArray();
         return no.Length == 0 ? null : string.Join(", ", no);
     }
