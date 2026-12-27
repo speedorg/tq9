@@ -70,6 +70,25 @@ public sealed class TillBuy(TillShared s) : IClassFixture<TillShared>
         await T.Lie(new("9223372036854775806", "", "small", "charged", 499, 0, 0, true, default)); await T.Lie(new("rubbish", "", "small", "charged", 499, 0, 0, true, default));
         await TillShared.Until(async () => (await T.State()).Strange.Select(x => x.Order).Intersect([o, "9223372036854775806", "rubbish"]).Count() == 3, "staff see all three");
     }
+    [Fact] public async Task UnknownStateEndsAnOpenOrder()
+    {
+        var kim = Guid.NewGuid(); var id = (await T.Buy(kim)).Ok.Order;
+        var begun = (await T.Sales()).Single(x => x.Order == id);
+        await T.Lie(begun with { State = "unknown" });
+        Assert.Equal("failed", (await T.Finish(kim, id)).Ok.State);
+        Assert.Contains((await T.State()).Strange, x => x.Order == id && x.Said.Contains("unknown"));
+
+        await T.Lie(begun with { Agreed = true });
+        Assert.Equal("failed", (await T.Finish(kim, id)).Ok.State);
+        Assert.Equal("begun", (await T.Sales()).Single(x => x.Order == id).State);
+        Assert.Equal(0, (await T.Purse(kim)).Coins);
+
+        await T.Lie(begun with { State = "charged", Agreed = true });
+        for (var i = 0; i < 2; i++) Assert.Equal("paid", (await T.Finish(kim, id)).Ok.State);
+        var p = await T.Purse(kim); Assert.Equal((0, 500), (p.Coins, p.Frozen));
+        Say.Yes(await T.Send<Yes>("/staff/till/release", new ReleaseAsk(Guid.NewGuid().ToString(), id, 0, "tester", ["unknown 499 0"])));
+        Assert.Equal(500, (await T.Purse(kim)).Coins);
+    }
 }
 
 public sealed class TillSpend(TillShared s) : IClassFixture<TillShared>
