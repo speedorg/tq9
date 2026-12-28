@@ -20,6 +20,9 @@ drop index concurrently if exists door.words;
 create index concurrently words on door.account (words);
 ```
 
+- If such an index stops half way, run `Door migrate` again soon: a broken unique one already refuses doubles.
+- A step that did well here and cannot run on the real tables holds up all that come after it, and it cannot be changed any more. Write a later step that reaches the same another way and harms nobody where the first one ran. Then the user of the steps sets the first one aside, `insert into public.schemaversions (scriptname, applied) values ('014-words.sql', now())`, and runs them again.
+
 ## Yesterday's program
 
 While an update runs, and when it has to be undone, the program of yesterday works on what today's has written. `BASE=<commit> bash tools/check.sh yesterday` runs both side by side; on GitHub the base of the change is yesterday. This part and `tools/steps.sh` are not in the plain `check.sh`: they need a commit to compare with.
