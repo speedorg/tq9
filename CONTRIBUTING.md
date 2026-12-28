@@ -1,6 +1,6 @@
 # How a change gets in
 
-One command checks a change: `bash tools/check.sh` (needs the .NET SDK of `global.json`, Docker, Node and Java). It builds, runs all tests against a real PostgreSQL and the quick runs of the models. By hand, when their part changes: `python faults/run.py . <name>` (planted faults) and `models/run-alloy.sh`.
+One command checks a change: `bash tools/check.sh` (needs the .NET SDK of `global.json`, Docker, Node and Java; `tools/cloud-setup.sh` puts the first two on a fresh Linux machine; not as root, for root writes where nobody may). It builds, runs all tests against a real PostgreSQL and the quick runs of the models. By hand, when their part changes: `python faults/run.py . <name>` (planted faults) and `models/run-alloy.sh`.
 
 1. One promise of `SPEC.md` per pull request, under about 400 lines. The promise and its test change in the same pull request.
 2. A dangerous promise gets a planted fault in `faults/run.py`: the test must go red with it.
