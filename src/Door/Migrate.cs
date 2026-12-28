@@ -14,10 +14,10 @@ public static class Migrate
 
     /// <summary>One index and no other, first removed: one that failed in the middle stays behind broken, and the same step again puts it right.</summary>
     const string Large = @"^\s*(--[^\n]*\n\s*)*drop index concurrently if exists (?<of>\w+)\.(?<name>\w+);\s*create (unique )?index concurrently \k<name> on \k<of>\.[^;]+;\s*$";
-    /// <summary>A step waits a second for a table: whoever asks after it waits as long. All of it may take five, for it keeps what it has touched until its end. An index beside the players holds up nobody, but it waits for all who are in the middle of something.</summary>
+    /// <summary>A step waits a second and a half for a table, half a second longer than the database needs to send its own cleaning away: whoever asks after it waits as long. All of it may take five, for it keeps what it has touched until its end. An index beside the players holds up nobody, but it waits for all who are in the middle of something.</summary>
     static string Line(string line, bool outside = false) => new NpgsqlConnectionStringBuilder(line)
     {
-        Pooling = false, SearchPath = "public", CommandTimeout = 0, KeepAlive = 10, ApplicationName = "migrate", Options = outside ? "-c lock_timeout=60000 -c statement_timeout=0" : "-c lock_timeout=1000 -c transaction_timeout=5000",
+        Pooling = false, SearchPath = "public", CommandTimeout = 0, KeepAlive = 10, ApplicationName = "migrate", Options = outside ? "-c lock_timeout=60000 -c statement_timeout=0" : "-c lock_timeout=1500 -c transaction_timeout=5000",
     }.ToString();
     static UpgradeEngine Engine(string line, IEnumerable<Steps.Step> steps, bool outside = false)
     {

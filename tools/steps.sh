@@ -1,15 +1,25 @@
 #!/bin/bash
 # A step of db/ that is on main ran somewhere already: it never changes, and a new one comes after all of them (SHELL-9). tools/steps.sh <commit of main>
-set -eu; export LC_ALL=C; cd "$(dirname "$0")/.."; last=$(git ls-tree --name-only "$1" db/ | sort | tail -1); bad=0
+set -euo pipefail; export LC_ALL=C; cd "$(dirname "$0")/.."
+git rev-parse -q --verify "$1^{commit}" > /dev/null || { echo "no commit $1: nothing was compared"; exit 1; }
+last=$(git ls-tree --name-only "$1" db/ | sort | tail -1); changed=$(git diff --name-status --no-renames "$1" HEAD -- db); bad=0
+no() { echo "$file$1"; bad=1; }
+bare() { git show "HEAD:$1" | sed 's/--.*//' | tr '\n' ' ' | sed -E 's#/\*([^*]|\*+[^*/])*\*+/# #g'; }      # without its comments, in one line
 while read -r how file; do
   [ -n "$how" ] || continue
-  if [ "$how" != A ]; then echo "$file is on main and must stay as it is: write a new step"; bad=1
-  elif ! [[ $file =~ ^db/[0-9]{3}-[a-z-]+(\.outside)?\.sql$ ]]; then echo "$file: a step is called db/012-words.sql or db/012-words.outside.sql"; bad=1
-  elif [[ ${file:3:3} < ${last:3:3} || ${file:3:3} == "${last:3:3}" ]]; then echo "$file must have a higher number than $last"; bad=1
-  elif grep -qiE '(^|;)\s*(commit|rollback)\s*;' "$file"; then echo "$file: the step is one transaction, it does not end it itself"; bad=1; fi
-  if [[ $file == *.outside.sql && $how == A ]]; then
-    name=$(grep -oE 'if exists \w+\.\w+' "$file" | head -1 | sed 's/.*\.//'); ! git grep -qwF "${name:-?}" "$1" -- db || { echo "$file: there is a ${name:-?} in an older step already, and this one would remove it"; bad=1; }
+  if [ "$how" != A ]; then no " is on main and must stay as it is: write a new step"; continue; fi
+  [[ $file =~ ^db/[0-9]{3}-[a-z-]+(\.outside)?\.sql$ ]] || no ": a step is called db/012-words.sql or db/012-words.outside.sql"
+  [[ ${file:3:3} > ${last:3:3} ]] || no " must have a higher number than $last"
+  # "end" is not looked for: it also closes a block of a function
+  if bare "$file" | grep -qiE '(^|;)\s*(commit|rollback|abort|prepare\s+transaction)\b'; then no ": the step is one transaction, it does not end it itself"; fi
+  if bare "$file" | grep -qiE '\b(lock|statement|transaction|idle_in_transaction_session)_timeout\b'; then no ": how long a step may take is not for the step to say (SHELL-18)"; fi
+  if [[ $file == *.outside.sql ]]; then
+    name=$(bare "$file" | grep -oiE 'if exists \w+\.\w+' | head -1 | sed 's/.*\.//' || true)
+    for older in $(git ls-tree --name-only HEAD db/); do
+      [[ $older < $file ]] || continue
+      if bare "$older" | grep -qiE "\bindex\s+(concurrently\s+)?(if\s+not\s+exists\s+)?${name:-?}\b"; then no ": there is an index ${name:-?} in $older already, and this one would remove it"; fi
+    done
   fi
   last=$file
-done <<< "$(git diff --name-status --no-renames "$1" HEAD -- db)"
+done <<< "$changed"
 [ $bad = 0 ] && echo "steps: those of main are as they were" || exit 1

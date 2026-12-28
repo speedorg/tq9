@@ -61,6 +61,9 @@ public sealed class Migrating
         var during = done - before; var time = took.Elapsed; await over.CancelAsync(); await Task.WhenAll(players);
         Assert.True(r.Why == null && r.Ran is ["900-wider.sql", "901-large.outside.sql"], r.Why); Assert.True(await s.Ask<bool>("select indisvalid from pg_index where indexrelid = 'door.token_slow'::regclass"));
         Assert.True(wrong.IsEmpty && time.TotalSeconds > 3 && during > 30 && slowest.TotalSeconds < 3, $"{during} players came in {time}, the slowest took {slowest}; {string.Join(", ", wrong.Distinct())}"); Assert.Equal("open", await s.StateOf());
+        // steps that a program does not know are no harm: it starts, and it opens after a restore
+        await s.StartAgain(); foreach (var copy in Stack.Copies) Assert.True((await c.Get<WellAnswer>("/v1/well", null, copy)).Ok.Open);
+        s.KillAll(); var (code, said) = await s.Open(); Assert.True(code == 0, said);
     }
 
     [Fact] public async Task BusyTableStopsTheStep()
@@ -77,6 +80,8 @@ public sealed class Migrating
         // two commands of three seconds: each would do, both together hold what they touched for too long
         Assert.True(await Run(s, new Steps.Step("900-half.sql", "create table door.half (i int); select pg_sleep(3); select pg_sleep(3);")) is { Why: not null, Missing: ["900-half.sql"] }); Assert.False(await s.Ask<bool>("select to_regclass('door.half') is not null"));
         Assert.True(await Run(s, step) is { Why: null, Ran: ["900-half.sql"], Missing: [] });
+        // the database sends its own cleaning away after its deadlock_timeout: a step has to wait longer than that
+        Assert.Null((await Run(s, step, new Steps.Step("900-patient.sql", "do $$ begin if current_setting('lock_timeout')::interval <= current_setting('deadlock_timeout')::interval then raise 'not patient'; end if; end $$;"))).Why);
         // an index that failed in the middle stays behind, broken: the same step again puts it right
         await s.Sql("insert into door.half values (1), (1)"); var index = new Steps.Step("901-half.outside.sql", "-- one of each\ndrop index concurrently if exists door.half_one;\ncreate unique index concurrently half_one on door.half (i);");
         Assert.True(await Run(s, step, index) is { Why: not null, Missing: ["901-half.outside.sql"] }); await s.Sql("delete from door.half");
@@ -89,7 +94,7 @@ public sealed class Migrating
 
     [Fact] public async Task TwoPeopleAtOnce()
     {
-        await using var o = await Own.Make(start: false); var s = o.Stack; var step = new Steps.Step("900-once.sql", "create table door.once (i int); select pg_sleep(2);");
+        await using var o = await Own.Make(start: false); var s = o.Stack; var step = new Steps.Step("900-once.sql", "create table door.once (i int); select pg_sleep(4);");
         var both = await Task.WhenAll(Run(s, step), Run(s, step)); Assert.Single(both, r => r is { Why: null, Ran: ["900-once.sql"] }); Assert.Single(both, r => r is { Why: not null, Ran: [] });
     }
 
