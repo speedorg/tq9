@@ -31,6 +31,17 @@ public sealed class Yesterday
             if (e.ValueKind == JsonValueKind.Object) foreach (var p in e.EnumerateObject()) { Assert.True(known.Contains(p.Name.ToLowerInvariant()), $"{at}.{p.Name}: yesterday's program does not know this field. Read it now, and write it in the next release"); Look(p.Value, all, at + "." + p.Name); }
         }
     }
+    /// <summary>Fields that are read and not yet written: "GiftEntry: string? Text". The next release takes them out.</summary>
+    static readonly string[] ReadSoFar = [];
+    /// <summary>Each record of the sources with its fields, "type name", without what is said when it is missing.</summary>
+    static Dictionary<string, string[]> Records(string source) => Regex.Matches(source, @"record (\w+)\(([^;{]*?)\)\s*[;{]").GroupBy(m => m.Groups[1].Value).ToDictionary(g => g.Key, g => g.SelectMany(m => Regex.Split(m.Groups[2].Value, @",(?![^<(]*[>)])")).Select(f => f.Split('=')[0].Trim()).ToArray());
+    /// <summary>The records that go into the journal, and those that lie in them.</summary>
+    static HashSet<string> Kept(Dictionary<string, string[]> all)
+    {
+        var kept = all.Keys.Where(n => n.EndsWith("Entry")).ToHashSet(); int before;
+        do { before = kept.Count; kept.UnionWith([.. kept.SelectMany(n => all[n]).SelectMany(f => Regex.Matches(f, @"\w+").Select(m => m.Value)).Where(all.ContainsKey)]); } while (kept.Count > before);
+        return kept;
+    }
     static string Json1<T>(T x) => JsonSerializer.Serialize(x);
 
     /// <summary>What must be the same whoever is asked.</summary>
@@ -86,7 +97,7 @@ public sealed class Yesterday
 
         // the steps of today come while they serve
         using var over = new CancellationTokenSource(); var played = 0; var slowest = TimeSpan.Zero; var playing = Task.Run(async () => { var c = new Client(s); while (!over.IsCancellationRequested) { var w = System.Diagnostics.Stopwatch.StartNew(); var p = new Person(N("player")); Say.Yes(await c.TryEnter(p)); Say.Yes(await c.Me(p)); played++; if (w.Elapsed > slowest) slowest = w.Elapsed; } }, Stop);
-        await Later.Until(() => Task.FromResult(played > 0 || playing.IsCompleted)); s.Older = []; var (code, said) = await s.Migrate(); await over.CancelAsync(); await playing; Assert.True(code == 0 && slowest.TotalSeconds < 4, $"{said}; the slowest player took {slowest}"); await Holds(s, first); await s.Backup("copy_after");
+        await Later.Until(() => Task.FromResult(played > 0 || playing.IsCompleted)); slowest = TimeSpan.Zero; s.Older = []; var (code, said) = await s.Migrate(); await over.CancelAsync(); await playing; Assert.True(code == 0 && slowest.TotalSeconds < 4, $"{said}; the slowest player took {slowest}"); await Holds(s, first); await s.Backup("copy_after");
 
         // one copy after the other is replaced: for a while there is one of each, and each goes on with what the other one began
         s.Kill("b"); s.Kill("till-b"); await Ready(s, "b", "till-b"); await Holds(s, first); var second = await Together(s, 0, 1); var third = await Together(s, 1, 0); foreach (var t in new[] { first, second, third }) await Holds(s, t);
@@ -111,6 +122,10 @@ public sealed class Yesterday
             var source = Source(Pg.Root, folder);
             var written = Regex.Matches(source, @"\.Journal\s*\(\s*""(\w+)""\s*,").Select(m => m.Groups[1].Value).ToArray(); Assert.Equal(Regex.Count(source, @"\.Journal\s*\("), written.Length); Assert.True(written.Length > 8);          // a kind that stands in no text here could not be looked at
             Assert.True(written.All(read.Contains), $"{folder} writes what the program of yesterday cannot read: {string.Join(", ", written.Distinct().Where(k => !read.Contains(k)))}. Read it now, and write it in the next release");
+            Assert.DoesNotMatch(@"\.Journal\s*\(\s*""\w+""\s*,\s*new\s*\{", source);
+            var (old, now) = (Records(Source(Before, folder)), Records(source)); var looked = 0;
+            foreach (var name in Kept(now)) if (old.TryGetValue(name, out var had)) { looked++; Assert.All(now[name].Except(had), f => Assert.True(ReadSoFar.Contains($"{name}: {f}"), $"{folder}: yesterday's {name} has no field \"{f}\". Read it now and name it in ReadSoFar, write it in the next release")); }
+            Assert.True(looked > 8, folder);
         }
     }
 }

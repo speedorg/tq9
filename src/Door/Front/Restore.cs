@@ -28,7 +28,7 @@ public sealed class Restore(Accounts accounts, Places places, Cases cases, Forge
             case "stay": await forgetting.Set(t, Of<StayEntry>()); break;
             case "forget": await forgetting.Set(t, Of<ForgetEntry>()); break;
             case "key": await places.SetKey(t, Of<KeyEntry>()); break;
-            case "close": await places.SetClosed(t, a.Body.GetProperty("community").GetGuid()); break;
+            case "close": await places.SetClosed(t, Of<CloseEntry>().Community); break;
             case "bulk": await bulk.Set(t, Of<BulkEntry>()); break;
             case "place": await bulk.Set(t, Of<PlaceEntry>()); break;
             case "buyer": await accounts.SetBuyer(t, Of<BuyerEntry>()); break;

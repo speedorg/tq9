@@ -300,6 +300,8 @@ FAULTS = [  # line of SPEC, name, tests that must fail, [(file, old, new)]
  ('SHELL-9', 'restoreWithoutSteps', ['Migrating.RestoreWithout'], [('src/Shell/Opening.cs', 'if (await Steps.Missing(c) is { } steps) return', 'if (await Steps.Missing(c) is { } steps && steps == "") return')]),
  ('SHELL-18', 'waitsForEver', ['Migrating.BusyTable'], [('src/Door/Migrate.cs', '-c lock_timeout=1500', '-c lock_timeout=0')]),
  ('SHELL-18', 'cleaningStopsTheStep', ['Migrating.BusyTable'], [('src/Door/Migrate.cs', '-c lock_timeout=1500', '-c lock_timeout=1000')]),
+ ('SHELL-19', 'unknownActIsNothing', ['RestoreJournal.UnknownAct'], [('src/Door/Front/Restore.cs', 'default: throw new InvalidOperationException($"the journal has an act this program does not know: {a.Kind}");', 'default: break;')]),
+ ('SHELL-19', 'unknownCoinsAreNothing', ['RestoreJournal.UnknownAct'], [('src/Till/Reading.cs', 'default: throw new InvalidOperationException($"the journal has an act this program does not know: {a.Kind}");', 'default: break;')]),
  ('SHELL-9', 'newerStepsShut', ['Migrating.PlayersPlay'], [('src/Shell/Steps.cs', 'return no.Length == 0 ? null', 'return no.Length == 0 && there.Count == All.Count ? null')]),
  ('SHELL-18', 'longStepGoesOn', ['Migrating.BusyTable'], [('src/Door/Migrate.cs', ' -c transaction_timeout=5000', '')]),
  ('SHELL-18', 'halfAStepStays', ['Migrating.BusyTable'], [('src/Door/Migrate.cs', 'b.WithTransactionPerScript()', 'b.WithoutTransaction()')]),

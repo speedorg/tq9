@@ -22,7 +22,7 @@ create index concurrently words on door.account (words);
 
 ## Yesterday's program
 
-While an update runs, and when it has to be undone, the program of yesterday works on what today's has written. `BASE=<commit> bash tools/check.sh yesterday` runs both side by side; on GitHub the base of the change is yesterday.
+While an update runs, and when it has to be undone, the program of yesterday works on what today's has written. `BASE=<commit> bash tools/check.sh yesterday` runs both side by side; on GitHub the base of the change is yesterday. This part and `tools/steps.sh` are not in the plain `check.sh`: they need a commit to compare with.
 
 - A new kind of act in the journal, or a new field that changes what an act means: one release reads it, the next one writes it.
 - A request, an answer or a setting that yesterday's program needs stays for one release more.
