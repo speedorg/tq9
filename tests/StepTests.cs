@@ -95,7 +95,8 @@ public sealed class Migrating
     [Fact] public async Task LongStepSaysTryAgain()
     {
         await using var o = await Own.Make(); var s = o.Stack; var kim = await o.C.Enter("kim"); var c = new Client(s);
-        var running = Run(s, new Steps.Step("900-long.sql", "alter table door.account add column later text; select pg_sleep(4);")); await Task.Delay(500, Stop);
+        var running = Run(s, new Steps.Step("900-long.sql", "alter table door.account add column later text; select pg_sleep(4);"));
+        await Later.Until(() => s.Ask<bool>("select exists (select from pg_locks where relation = 'door.account'::regclass and mode = 'AccessExclusiveLock' and granted)"));
         Say.Is(Refusals.TryAgain, await c.Me(kim)); Assert.Null((await running).Why); Say.Yes(await c.Me(kim));
     }
 
@@ -109,7 +110,7 @@ public sealed class Migrating
 
     [Fact] public async Task TwoPeopleAtOnce()
     {
-        await using var o = await Own.Make(start: false); var s = o.Stack; var step = new Steps.Step("900-once.sql", "create table door.once (i int); select pg_sleep(4);");
+        await using var o = await Own.Make(start: false); var s = o.Stack; var step = new Steps.Step("900-once.sql", "create table door.once (i int); select pg_sleep(3);");
         var both = await Task.WhenAll(Run(s, step), Run(s, step)); Assert.Single(both, r => r is { Why: null, Ran: ["900-once.sql"] }); Assert.Single(both, r => r is { Why: not null, Ran: [] });
     }
 
