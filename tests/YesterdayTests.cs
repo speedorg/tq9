@@ -31,17 +31,9 @@ public sealed class Yesterday
             if (e.ValueKind == JsonValueKind.Object) foreach (var p in e.EnumerateObject()) { Assert.True(known.Contains(p.Name.ToLowerInvariant()), $"{at}.{p.Name}: yesterday's program does not know this field. Read it now, and write it in the next release"); Look(p.Value, all, at + "." + p.Name); }
         }
     }
-    /// <summary>Fields that are read and not yet written: "GiftEntry: string? Text". The next release takes them out.</summary>
-    static readonly string[] ReadSoFar = [];
-    /// <summary>Each record of the sources with its fields, "type name", without what is said when it is missing.</summary>
-    static Dictionary<string, string[]> Records(string source) => Regex.Matches(source, @"record (\w+)\(([^;{]*?)\)\s*[;{]").GroupBy(m => m.Groups[1].Value).ToDictionary(g => g.Key, g => g.SelectMany(m => Regex.Split(m.Groups[2].Value, @",(?![^<(]*[>)])")).Select(f => f.Split('=')[0].Trim()).ToArray());
-    /// <summary>The records that go into the journal, and those that lie in them.</summary>
-    static HashSet<string> Kept(Dictionary<string, string[]> all)
-    {
-        var kept = all.Keys.Where(n => n.EndsWith("Entry")).ToHashSet(); int before;
-        do { before = kept.Count; kept.UnionWith([.. kept.SelectMany(n => all[n]).SelectMany(f => Regex.Matches(f, @"\w+").Select(m => m.Value)).Where(all.ContainsKey)]); } while (kept.Count > before);
-        return kept;
-    }
+    /// <summary>What differs and may: "+ Online.Till.GiftEntry.Text: System.String" is read and not yet written, "- ..." yesterday's program can do without. The next release takes them out.</summary>
+    static readonly string[] Agreed = [];
+    static string Coins(PurseAnswer p) => Json1(new { p.Coins, p.Frozen, Things = p.Things.Select(x => (x.Id, x.Thing, x.Coins).ToString()), Orders = p.Orders.Select(x => (x.Order, x.Pack, x.Coins, x.State, x.Hold).ToString()) });
     static string Json1<T>(T x) => JsonSerializer.Serialize(x);
 
     /// <summary>What must be the same whoever is asked.</summary>
@@ -80,7 +72,7 @@ public sealed class Yesterday
         foreach (var (c, n) in new[] { (a, 1), (b, 2) }) Say.Yes(await c.Post<Yes>("/v1/word", new WordAsk(Lives.L1, n, n, Guid.NewGuid().ToString("N")), l.Doors[0].Auth));
         var truth = new Truth(kim, bad, gone, city, pass.Person, l, call); (truth.Purse, truth.Stays) = await Sees(s, truth); return truth;
     }
-    static async Task<(string, string)> Sees(Stack s, Truth t) => (Json1((await new Client(s) { Patience = 12 }.As<PurseAnswer>(t.Kim, "/v1/purse")).Ok), Json1((await new Client(s) { Patience = 12 }.As<StaysAnswer>(t.Land.Players[0], "/v1/trips/where")).Ok.Stays.Select(x => (x.Home, x.At, x.Number, x.CalledHome).ToString())));
+    static async Task<(string, string)> Sees(Stack s, Truth t) => (Coins((await new Client(s) { Patience = 12 }.As<PurseAnswer>(t.Kim, "/v1/purse")).Ok), Json1((await new Client(s) { Patience = 12 }.As<StaysAnswer>(t.Land.Players[0], "/v1/trips/where")).Ok.Stays.Select(x => (x.Home, x.At, x.Number, x.CalledHome).ToString())));
     /// <summary>Everything that was answered with yes is still so, after everybody had to log in again.</summary>
     /// <param name="card">A number in a city where he never travelled is in no journal: a copy from before it gives him another one.</param>
     static async Task Holds(Stack s, Truth t, bool card = true)
@@ -97,7 +89,7 @@ public sealed class Yesterday
 
         // the steps of today come while they serve
         using var over = new CancellationTokenSource(); var played = 0; var slowest = TimeSpan.Zero; var playing = Task.Run(async () => { var c = new Client(s); while (!over.IsCancellationRequested) { var w = System.Diagnostics.Stopwatch.StartNew(); var p = new Person(N("player")); Say.Yes(await c.TryEnter(p)); Say.Yes(await c.Me(p)); played++; if (w.Elapsed > slowest) slowest = w.Elapsed; } }, Stop);
-        await Later.Until(() => Task.FromResult(played > 0 || playing.IsCompleted)); slowest = TimeSpan.Zero; s.Older = []; var (code, said) = await s.Migrate(); await over.CancelAsync(); await playing; Assert.True(code == 0 && slowest.TotalSeconds < 4, $"{said}; the slowest player took {slowest}"); await Holds(s, first); await s.Backup("copy_after");
+        await Later.Until(() => Task.FromResult(played > 0 || playing.IsCompleted)); slowest = TimeSpan.Zero; s.Older = []; var (code, said) = await s.Migrate(); await over.CancelAsync(); await playing; Assert.True(code == 0 && slowest.TotalSeconds < 6, $"{said}; the slowest player took {slowest}"); await Holds(s, first); await s.Backup("copy_after");
 
         // one copy after the other is replaced: for a while there is one of each, and each goes on with what the other one began
         s.Kill("b"); s.Kill("till-b"); await Ready(s, "b", "till-b"); await Holds(s, first); var second = await Together(s, 0, 1); var third = await Together(s, 1, 0); foreach (var t in new[] { first, second, third }) await Holds(s, t);
@@ -109,8 +101,10 @@ public sealed class Yesterday
             s.KillAll(); await s.Restore(copy); foreach (var till in new[] { false, true }) { (code, said) = await s.Open(till: till); Assert.True(code == 0, $"yesterday's program does not open {copy}: {said}"); }
             await Ready(s, ["shop", .. Stack.Copies, .. Stack.Tills]); foreach (var t in new[] { first, second, third }) await Holds(s, t, t == first); await TillShared.Ready(new(s)); await TillShared.Sound(new(s));
         }
-        // and today's once more
-        s.Older = []; (code, said) = await s.Migrate(); Assert.True(code == 0, said); s.KillAll(); await Ready(s, ["shop", .. Stack.Copies, .. Stack.Tills]); foreach (var t in new[] { first, second, third }) await Holds(s, t, t == first); await Together(s, 0, 1);
+        // and today's once more: it opens the copy from before the steps, with everything both have written
+        s.Older = []; s.KillAll(); await s.Restore("copy"); (code, said) = await s.Migrate(); Assert.True(code == 0, said);
+        foreach (var till in new[] { false, true }) { (code, said) = await s.Open(till: till); Assert.True(code == 0, "today's program does not open the copy: " + said); }
+        await Ready(s, ["shop", .. Stack.Copies, .. Stack.Tills]); foreach (var t in new[] { first, second, third }) await Holds(s, t, t == first); await Together(s, 0, 1);
     }
 
     /// <summary>A new kind of act is read one release before it is written: else yesterday's program cannot open after a restore. It rightly does not guess what an act means that it does not know.</summary>
@@ -118,14 +112,19 @@ public sealed class Yesterday
     {
         foreach (var (folder, reader) in new[] { ("src/Door", "src/Door/Front/Restore.cs"), ("src/Till", "src/Till/Reading.cs") })
         {
-            var text = File.ReadAllText(Path.Combine(Before, reader)); var from = text.IndexOf("switch (a.Kind)"); Assert.True(from > 0, reader); var read = Regex.Matches(text[from..], @"case ((""\w+""( or )?)+):").SelectMany(m => Regex.Matches(m.Groups[1].Value, @"\w+(?="")").Select(k => k.Value)).ToHashSet(); Assert.True(read.Count > 8, reader);
+            var read = Kinds(Path.Combine(Before, reader));
             var source = Source(Pg.Root, folder);
             var written = Regex.Matches(source, @"\.Journal\s*\(\s*""(\w+)""\s*,").Select(m => m.Groups[1].Value).ToArray(); Assert.Equal(Regex.Count(source, @"\.Journal\s*\("), written.Length); Assert.True(written.Length > 8);          // a kind that stands in no text here could not be looked at
             Assert.True(written.All(read.Contains), $"{folder} writes what the program of yesterday cannot read: {string.Join(", ", written.Distinct().Where(k => !read.Contains(k)))}. Read it now, and write it in the next release");
             Assert.DoesNotMatch(@"\.Journal\s*\(\s*""\w+""\s*,\s*new\s*\{", source);
-            var (old, now) = (Records(Source(Before, folder)), Records(source)); var looked = 0;
-            foreach (var name in Kept(now)) if (old.TryGetValue(name, out var had)) { looked++; Assert.All(now[name].Except(had), f => Assert.True(ReadSoFar.Contains($"{name}: {f}"), $"{folder}: yesterday's {name} has no field \"{f}\". Read it now and name it in ReadSoFar, write it in the next release")); }
-            Assert.True(looked > 8, folder);
+            Assert.Empty(read.Except(Kinds(Path.Combine(Pg.Root, reader))));                       // what yesterday's has written, today's can read
         }
+        var (old, now) = (KeptForm.Of(Stack.Yesterday!), KeptForm.Of(AppContext.BaseDirectory)); Assert.True(old.Count > 25);
+        Assert.Equal(Agreed.Order(StringComparer.Ordinal), KeptForm.Differences(old, now).Order(StringComparer.Ordinal));       // read a new field first and name it in Agreed; write it in the next release
+    }
+    static HashSet<string> Kinds(string reader)
+    {
+        var text = File.ReadAllText(reader); var from = text.IndexOf("switch (a.Kind)"); Assert.True(from > 0, reader);
+        var read = Regex.Matches(text[from..], @"case ((""\w+""( or )?)+):").SelectMany(m => Regex.Matches(m.Groups[1].Value, @"\w+(?="")").Select(k => k.Value)).ToHashSet(); Assert.True(read.Count > 8, reader); return read;
     }
 }

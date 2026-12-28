@@ -27,7 +27,7 @@ create index concurrently words on door.account (words);
 
 While an update runs, and when it has to be undone, the program of yesterday works on what today's has written. `BASE=<commit> bash tools/check.sh yesterday` runs both side by side; on GitHub the base of the change is yesterday. This part and `tools/steps.sh` are not in the plain `check.sh`: they need a commit to compare with.
 
-- A new kind of act in the journal, or a new field that changes what an act means: one release reads it, the next one writes it.
+- A new kind of act in the journal, or a new field that changes what an act means: one release reads it, the next one writes it. A field is left out only when the program of yesterday can do without it.
 - A request, an answer or a setting that yesterday's program needs stays for one release more.
 
 Never in this repository: names of people, products or companies, addresses of private networks, keys (also no test keys that look real). What was pushed once stays public, so the whole diff is searched before every push.

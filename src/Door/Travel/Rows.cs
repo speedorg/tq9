@@ -101,6 +101,7 @@ public sealed partial class Trips
             case "end": await SetEnd(t, (EndEntry)of(typeof(EndEntry))); break;
             case "word": await SetWord(t, (WordEntry)of(typeof(WordEntry))); break;
             case "life": await SetLife(t, (LifeEntry)of(typeof(LifeEntry))); break;
+            default: throw new InvalidOperationException($"the journal has an act the trips do not know: {a.Kind}");
         }
     }
     /// <summary>Nothing of him stays. He may still sleep somewhere as a guest: the news "gone" tell that community.</summary>
