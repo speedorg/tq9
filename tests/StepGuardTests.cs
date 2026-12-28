@@ -41,6 +41,8 @@ public sealed class StepGuard : IDisposable
     [InlineData("one transaction", "003-new.sql", "comment on table a is 'x -- y'; commit;")]
     [InlineData("one transaction", "003-new.sql", "comment on table a is e'it\\'s'; commit; select 'x';")]
     [InlineData("one transaction", "003-new.sql", "/* one -- two */ commit;")]
+    [InlineData("one transaction", "003-new.sql", "select 1 where 'a' like'\\'; commit; select '';")]
+    [InlineData("inside a comment", "003-new.sql", "/* a /* b */ isn't */ commit; select 'x';")]
     [InlineData("how long", "003-new.sql", "set lock_timeout = 0;")]
     [InlineData("how long", "003-new.sql", "/* old -- new */ set transaction_timeout = 0;")]
     [InlineData("how long", "003-new.sql", "select set_config('lock' || '_timeout', '0', true);")]
