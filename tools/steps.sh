@@ -4,15 +4,19 @@ set -euo pipefail; export LC_ALL=C; cd "$(dirname "$0")/.."
 git rev-parse -q --verify "$1^{commit}" > /dev/null || { echo "no commit $1: nothing was compared"; exit 1; }
 last=$(git ls-tree --name-only "$1" db/ | sort | tail -1); changed=$(git diff --name-status --no-renames "$1" HEAD -- db); bad=0
 no() { echo "$file$1"; bad=1; }
-bare() { git show "HEAD:$1" | sed 's/--.*//' | tr '\n' ' ' | sed -E 's#/\*([^*]|\*+[^*/])*\*+/# #g'; }      # without its comments, in one line
+# in one line and without its comments; "code" = also without what stands in texts and in the bodies of functions
+bare() { git show "HEAD:$1" | python3 -X utf8 -c '
+import re, sys
+text = r"[eE]\x27(?:\\.|[^\x27\\])*\x27|\x27[^\x27]*\x27|(\$\w*\$).*?\1"
+def of(m): return " " if m[0][:2] in ("--", "/*") else " x " if "code" in sys.argv and m[0][0] != chr(34) else m[0]
+print(re.sub(r"--[^\n]*|/\*.*?\*/|\x22[^\x22]*\x22|" + text, of, sys.stdin.read(), flags=re.S).replace("\n", " "))' "${2:-}"; }
 while read -r how file; do
   [ -n "$how" ] || continue
   if [ "$how" != A ]; then no " is on main and must stay as it is: write a new step"; continue; fi
   [[ $file =~ ^db/[0-9]{3}-[a-z-]+(\.outside)?\.sql$ ]] || no ": a step is called db/012-words.sql or db/012-words.outside.sql"
   [[ ${file:3:3} > ${last:3:3} ]] || no " must have a higher number than $last"
-  # "end" is not looked for: it also closes a block of a function
-  if bare "$file" | grep -qiE '(^|;)\s*(commit|rollback|abort|prepare\s+transaction)\b'; then no ": the step is one transaction, it does not end it itself"; fi
-  if bare "$file" | grep -qiE '\b(lock|statement|transaction|idle_in_transaction_session)_timeout\b'; then no ": how long a step may take is not for the step to say (SHELL-18)"; fi
+  if bare "$file" code | grep -qiE '(^|;)\s*(begin|start|commit|end|rollback|abort|prepare\s+transaction)\b'; then no ": the step is one transaction, it does not end it itself"; fi
+  if bare "$file" | grep -qiE '\b(lock|statement|transaction|idle_in_transaction_session)_timeout\b|\bset_config\b'; then no ": how long a step may take is not for the step to say (SHELL-18)"; fi
   if [[ $file == *.outside.sql ]]; then
     name=$(bare "$file" | grep -oiE 'if exists \w+\.\w+' | head -1 | sed 's/.*\.//' || true)
     for older in $(git ls-tree --name-only HEAD db/); do

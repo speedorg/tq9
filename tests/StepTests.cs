@@ -92,6 +92,21 @@ public sealed class Migrating
         Assert.True(await s.Ask<bool>("select to_regclass('door.half_one') is not null")); Assert.Equal(0, await s.Ask<long>("select count(*) from information_schema.columns where column_name = 'j' and table_name = 'half'"));
     }
 
+    [Fact] public async Task LongStepSaysTryAgain()
+    {
+        await using var o = await Own.Make(); var s = o.Stack; var kim = await o.C.Enter("kim"); var c = new Client(s);
+        var running = Run(s, new Steps.Step("900-long.sql", "alter table door.account add column later text; select pg_sleep(4);")); await Task.Delay(500, Stop);
+        Say.Is(Refusals.TryAgain, await c.Me(kim)); Assert.Null((await running).Why); Say.Yes(await c.Me(kim));
+    }
+
+    /// <summary>One that cannot run on the real tables is marked as done by hand, and the next ones run (CONTRIBUTING.md).</summary>
+    [Fact] public async Task StepIsSetAside()
+    {
+        await using var o = await Own.Make(start: false); var s = o.Stack; var (bad, next) = (new Steps.Step("900-bad.sql", "select 1 / 0;"), new Steps.Step("901-next.sql", "create table door.next (i int);"));
+        Assert.True(await Run(s, bad, next) is { Why: not null, Ran: [], Missing: ["900-bad.sql", "901-next.sql"] });
+        await s.Sql("insert into public.schemaversions (scriptname, applied) values ('900-bad.sql', now())"); Assert.True(await Run(s, bad, next) is { Why: null, Ran: ["901-next.sql"] });
+    }
+
     [Fact] public async Task TwoPeopleAtOnce()
     {
         await using var o = await Own.Make(start: false); var s = o.Stack; var step = new Steps.Step("900-once.sql", "create table door.once (i int); select pg_sleep(4);");
