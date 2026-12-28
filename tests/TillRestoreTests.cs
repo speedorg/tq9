@@ -29,11 +29,11 @@ public sealed class TillRestore
         Assert.Equal("back", (await t.GiveBack(kim, kims)).Ok.State); var p = await t.Purse(kim); Assert.Equal(500, p.Coins); Assert.Empty(p.Things); await TillShared.Ready(t); Say.Yes(await t.Buy(kim)); await TillShared.Sound(t);
     }
     /// <summary>TILL-4, 8: a doubt comes back from the journal, and so does what was judged; an order it ended is not charged later.</summary>
-    [Fact] public async Task DoubtComesBack()
+    [Theory, InlineData("back", 7), InlineData("unknown", 0)] public async Task DoubtComesBack(string state, long back)
     {
         await using var o = await OwnTill.Make(new() { ["ShopSeconds"] = "1" }); var (t, s) = (o.T, o.Stack); var (kim, lee) = (Guid.NewGuid(), Guid.NewGuid()); var one = await t.Bought(kim); var two = await t.Bought(kim); var open = (await t.Buy(lee)).Ok.Order; await t.Agree(open); var all = (await t.Sales()).ToDictionary(x => x.Order);
         s.KillAll(); await s.Backup(); foreach (var l in await s.StartAll()) Assert.StartsWith("READY", l);
-        foreach (var id in new[] { one, two }) await t.Lie(all[id] with { State = "part", BackCents = 900 }); await t.Lie(all[open] with { State = "back", BackCents = 7 }); Assert.Equal("failed", (await t.Finish(lee, open)).Ok.State); await TillShared.Until(async () => (await t.Purse(kim)).Frozen == 1000, "both frozen");
+        foreach (var id in new[] { one, two }) await t.Lie(all[id] with { State = "part", BackCents = 900 }); await t.Lie(all[open] with { State = state, BackCents = back }); Assert.Equal("failed", (await t.Finish(lee, open)).Ok.State); await TillShared.Until(async () => (await t.Purse(kim)).Frozen == 1000, "both frozen");
         foreach (var x in all.Values) await t.Lie(x); Say.Yes(await t.Send<Yes>("/staff/till/release", new ReleaseAsk(Guid.NewGuid().ToString(), one, 0, "tester", ["part 499 900"]))); s.KillAll(); await s.Restore();
         var (code, said) = await s.Open(till: true); Assert.True(code == 0, said); foreach (var c in new[] { "shop", "a", "b", "till-a", "till-b" }) if (c is not ("a" or "b")) Assert.StartsWith("READY", await s.Start(c));
         var p = await t.Purse(kim); Assert.Equal((500, 500), (p.Coins, p.Frozen)); Assert.Equal(two, (await t.State()).Held.Single().Order); await TillShared.Ready(t); Assert.Equal("failed", (await t.Finish(lee, open)).Ok.State); Assert.Equal("begun", (await t.Sales()).Single(x => x.Order == open).State); await TillShared.Sound(t);
