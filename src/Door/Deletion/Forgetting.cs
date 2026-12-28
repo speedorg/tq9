@@ -72,6 +72,7 @@ public sealed class Forgetting(Accounts accounts, Places places, Passes passes, 
     public Task JournalLost(Tx t) => accounts.Longer(t, t.Now.AddDays(set.DeletionDays));
     public async Task Set(Tx t, LockEntry e)
     {
+        if (t.Replaying && (await accounts.Leaving(t, e.Account))?.Id == e.Deletion) return;
         // a restore may have forgotten him: he comes back under his own number, there too, else he could not take it back
         if (t.Replaying) { foreach (var hash in e.Hashes) await accounts.SetBuyer(t, new(e.Account, hash)); foreach (var k in e.Known) await passes.Keep(t, k.Community, e.Account, k.Person); }
         await accounts.Leaves(t, new() { Account = e.Account, Id = e.Deletion, Due = e.Due, Hashes = e.Hashes, Communities = [.. e.Known.Select(k => k.Community)], Persons = [.. e.Known.Select(k => k.Person)] });

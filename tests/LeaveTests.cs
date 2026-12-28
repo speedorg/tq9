@@ -67,6 +67,25 @@ public sealed class Leaving : RestoreBase
         Assert.Contains(stays, x => x.Said.No == null); Assert.Contains(stays, x => x.Said.No != null);
     }
 
+    [Fact] public async Task TwoRequestsReplayOneLock()
+    {
+        await using var o = await Own.Make(Seven); var (c, s) = (o.C, o.Stack); var (kim, city, _) = await Guest(c, "kim");
+        s.KillAll(); await s.Backup(); await s.StartAgain();
+        var requests = new[] { Guid.NewGuid(), Guid.NewGuid() };
+        var number = (await c.Delete(kim, request: requests[0])).Ok.Number!;
+        Assert.Equal(number, (await c.Delete(kim, request: requests[1])).Ok.Number);
+        Say.Yes(await c.Stay(kim, number));
+        var live = (await city.Read("0")).Orders;
+        Assert.Equal([NewsKinds.Locked, NewsKinds.Stays], live.Select(x => x.Kind));
+        s.KillAll(); await s.Restore(); await OpenAgain(o, 3);
+        var replay = (await city.Read("0")).Orders;
+        // A new life raises the high bits of the number.
+        Assert.Equal(live.Select(x => (x.N & uint.MaxValue, x.Kind, x.Who, x.Deletion)), replay.Select(x => (x.N & uint.MaxValue, x.Kind, x.Who, x.Deletion)));
+        Say.Yes(await c.TryEnter(kim));
+        foreach (var r in requests) Assert.Equal(number, (await c.Delete(kim, request: r)).Ok.Number);
+        Say.Yes(await c.Pass(kim, city.Id));
+    }
+
     /// <summary>A copy from before he existed: his wish and its end are in the journal.</summary>
     [Fact] public async Task AWishOutlivesARestore()
     {
