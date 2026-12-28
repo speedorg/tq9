@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>Online.Till</AssemblyName>
+    <RootNamespace>Online.Till</RootNamespace>
+    <!-- a sum too large stops the act; it never wraps around (TILL-11) -->
+    <CheckForOverflowUnderflow>true</CheckForOverflowUnderflow>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="../Contract/Contract.csproj" />
+    <ProjectReference Include="../Shell/Shell.csproj" />
+  </ItemGroup>
+</Project>
