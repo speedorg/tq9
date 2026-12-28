@@ -76,17 +76,17 @@ public sealed class Stack
     void Save() => System.IO.File.WriteAllText(Settings(Name), JsonSerializer.Serialize(new Saved(Ports, More, pids, ahead.TotalSeconds, Till, Keeper, KeeperAt)));
 
     /// <summary>Made by hand, once: database, keys, first pass key, journal; then the gate is opened.</summary>
-    public static async Task<Stack> Make(string name, int port = 0, Dictionary<string, string>? more = null, bool till = false, bool keeper = false)
+    public static async Task<Stack> Make(string name, int port = 0, Dictionary<string, string>? more = null, bool till = false, bool keeper = false, bool localKeeper = false)
     {
         if (Find(name) != null) throw new InvalidOperationException(name + " is there already");
         if (new Stack(name).File.There) throw new InvalidOperationException(name + " has a journal but no settings: vo reset throws all of it away");
-        var s = new Stack(name) { Ports = port == 0 ? Free(10) : [.. Enumerable.Range(port, 10)], More = more ?? [], Till = till, Keeper = keeper, KeeperAt = keeper && Elsewhere != null ? $"{Elsewhere}/{name}-{Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(3))}-" : null };
+        var s = new Stack(name) { Ports = port == 0 ? Free(10) : [.. Enumerable.Range(port, 10)], More = more ?? [], Till = till, Keeper = keeper, KeeperAt = keeper && !localKeeper && Elsewhere != null ? $"{Elsewhere}/{name}-{Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(3))}-" : null };
         Directory.CreateDirectory(s.Keys); Directory.CreateDirectory(s.Traces);
         await Pg.Drop(s.Database); await Pg.Create(s.Database);        // what a broken first try left behind
         foreach (var k in KeyFolder.Names) System.IO.File.WriteAllText(Path.Combine(s.Keys, k), Convert.ToHexString(RandomNumberGenerator.GetBytes(32)));
         using (var e = ECDsa.Create(ECCurve.NamedCurves.nistP256)) System.IO.File.WriteAllText(Path.Combine(s.Keys, "token.pem"), e.ExportPkcs8PrivateKeyPem());
         s.MakeRoots(); System.IO.File.Delete(s.ListFile); foreach (var (kind, kid) in new[] { (Kinds.Pass, "k1"), (Kinds.Orders, "o1"), (Kinds.Cities, "c1"), (Kinds.Deletion, "d1"), (Kinds.Seat, "s1"), (Kinds.Looks, "l1") }) s.NewKey(kind, kid);
-        Directory.CreateDirectory(s.KeeperKeys); System.IO.File.WriteAllText(Path.Combine(s.KeeperKeys, "keeper.key"), (keeper ? Environment.GetEnvironmentVariable("ONLINE_KEEPER_KEY") : null) ?? Convert.ToHexString(RandomNumberGenerator.GetBytes(32)));
+        Directory.CreateDirectory(s.KeeperKeys); System.IO.File.WriteAllText(Path.Combine(s.KeeperKeys, "keeper.key"), (keeper && !localKeeper ? Environment.GetEnvironmentVariable("ONLINE_KEEPER_KEY") : null) ?? Convert.ToHexString(RandomNumberGenerator.GetBytes(32)));
         s.KeeperKey("journal", s.Keys); s.File.Create(); System.IO.File.WriteAllText(s.Made, Pg.Steps);
         await s.Sql("update shell.gate set open = true, why = null");
         if (till)
@@ -227,14 +227,16 @@ public sealed class Stack
         using var s = new StreamReader(new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)); return s.ReadToEnd();
     }
     /// <summary>Starts one copy and returns what the program said: READY ... or REFUSED TO START ...</summary>
-    public async Task<string> Start(string copy)
+    public Task<string> Start(string copy) => Start(copy, default, 300);
+    public async Task<string> Start(string copy, CancellationToken stop, int seconds)
     {
         // else we would read the READY of the last time; the last one may take a moment to let go of its file
-        for (var i = 0; ; i++) try { System.IO.File.Delete(Log(copy)); break; } catch (Exception e) when (e is IOException or UnauthorizedAccessException && i < 100) { await Task.Delay(50); }
+        for (var i = 0; ; i++) try { System.IO.File.Delete(Log(copy)); break; } catch (Exception e) when (e is IOException or UnauthorizedAccessException && i < 100) { await Task.Delay(50, stop); }
+        stop.ThrowIfCancellationRequested();
         using var p = await Launch(copy, Log(copy), []);
         lock (pids) { pids[copy] = new(p.Id, p.StartTime.ToUniversalTime()); Save(); }
         var until = Stopwatch.StartNew();
-        while (until.Elapsed.TotalSeconds < 300)
+        while (until.Elapsed.TotalSeconds < seconds)
         {
             var over = p.HasExited; var said = ReadShared(Log(copy));
             if (said.Split('\n').FirstOrDefault(l => l.StartsWith("READY") || l.StartsWith("REFUSED")) is { } l)
@@ -242,12 +244,12 @@ public sealed class Stack
                 if (Ahead != default && l.StartsWith("READY") && Kind(copy) is "door" or "till")
                 {
                     using var h = new HttpClient(); using var q = new HttpRequestMessage(HttpMethod.Post, $"{StaffAddress(copy)}/staff/clock?seconds={(long)Ahead.TotalSeconds}"); q.Headers.TryAddWithoutValidation("Authorization", "Staff " + (Kind(copy) == "till" ? TillKey("staff") : StaffKey));
-                    (await h.SendAsync(q)).Dispose();
+                    (await h.SendAsync(q, stop)).Dispose();
                 }
                 return l.Trim();
             }
             if (over) return "ENDED: " + said.Trim();
-            await Task.Delay(50);
+            await Task.Delay(50, stop);
         }
         return "SILENT: " + ReadShared(Log(copy));
     }

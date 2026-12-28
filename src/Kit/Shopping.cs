@@ -62,5 +62,7 @@ public sealed class Shopping(Stack s)
     public Task Lie(Sale s) => Pretend("lie", s);
     /// <summary>never, late, lateBy, lost, twice, down, denies, reportLate, only: see the pretend shop. {} = a good day.</summary>
     public Task Mood(object m) => Pretend("mood", m);
+    public Task PayBackArrived() => Pretend("pay-back-arrived", new { });
+    public Task ReleasePayBack() => Pretend("release-pay-back", new { });
     public async Task<Sale[]> Sales() { using var q = Ask(HttpMethod.Get, "/pretend/all"); using var r = await Http.SendAsync(q); return JsonSerializer.Deserialize<Sale[]>(await r.Content.ReadAsStringAsync(), JsonSerializerOptions.Web)!; }
 }

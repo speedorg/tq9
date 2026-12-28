@@ -63,6 +63,7 @@ public sealed class Client(Stack s, HttpClient? own = null)
     public Stack Stack => s;
     /// <summary>As a sensible game does: asks again when we say "try-again". 0 = shows every one, for measuring and for the tests about it.</summary>
     public int Patience { get; init; }
+    public CancellationToken Stop { get; init; }
     static int waits; public static int Waits => waits;
     string Copy() => Only ?? Stack.Copies[(Interlocked.Increment(ref turn) & int.MaxValue) % 2];
 
@@ -71,7 +72,7 @@ public sealed class Client(Stack s, HttpClient? own = null)
         for (var i = 0; ; i++)
         {
             var a = await Once<T>(how, path, body?.Invoke(), auth, copy); if (a.Refusal != Refusals.TryAgain || i >= Patience) return a;
-            Interlocked.Increment(ref waits); await Task.Delay(300 * (i + 1));
+            Interlocked.Increment(ref waits); await Task.Delay(300 * (i + 1), Stop);
         }
     }
     async Task<Said<T>> Once<T>(HttpMethod how, string path, HttpContent? body, string? auth, string? copy)
@@ -79,7 +80,7 @@ public sealed class Client(Stack s, HttpClient? own = null)
         copy ??= Copy(); var staff = path.StartsWith("/staff/");
         using var q = new HttpRequestMessage(how, (staff ? s.StaffAddress(copy) : s.Address(copy)) + path) { Content = body };
         if ((auth ?? (staff ? "Staff " + s.StaffKey : null)) is { } a) q.Headers.TryAddWithoutValidation("Authorization", a);
-        using var r = await http.SendAsync(q); var text = await r.Content.ReadAsStringAsync();
+        using var r = await http.SendAsync(q, Stop); var text = await r.Content.ReadAsStringAsync(Stop);
         var trace = r.Headers.TryGetValues(Heads.Trace, out var t) ? t.First() : "";
         if (!r.IsSuccessStatusCode)
             return new((int)r.StatusCode, default, Parse<No>(text) is { Refusal: { } n } no && Refusals.All.Contains(n) ? no : throw new NakedNo($"{path}: {(int)r.StatusCode} without one of our names: {text} (trace {trace})"), trace);
