@@ -1,7 +1,7 @@
 #!/bin/bash
 # Makes a fresh Linux machine with Docker ready for tools/check.sh: the .NET SDK of global.json, Docker running, the image of the database, a user for the tests. May be run again. Needs root.
 set -eu; cd "$(dirname "$0")/.."
-want=$(sed -nE 's/.*"version": *"([0-9.]+)".*/\1/p' global.json); to=${DOTNET_ROOT:-/opt/dotnet}; new=$(mktemp -d); trap 'rm -rf "$new"' EXIT
+want=$(sed -nE 's/.*"version": *"([0-9.]+)".*/\1/p' global.json); to=/opt/dotnet; new=$(mktemp -d); trap 'rm -rf "$new"' EXIT
 
 command -v dockerd > /dev/null || docker info > /dev/null 2>&1 || { echo "Docker is not installed here"; exit 1; }
 if ! docker info > /dev/null 2>&1; then
@@ -21,7 +21,8 @@ by_image() {      # where the network does not let the script load anything: the
   local box; box=$(docker create "mcr.microsoft.com/dotnet/sdk:$want") || return 1
   mkdir -p "$to" && docker cp -q "$box:/usr/share/dotnet/." "$to/"; local ok=$?; docker rm "$box" > /dev/null; return $ok
 }
-if ! of dotnet; then
+if ! of dotnet || { [ "$(readlink -f "$(command -v dotnet)")" = "$to/dotnet" ] && [ ! -f "$whole" ]; }; then
+  [ -f "$whole" ] || rm -rf "$to/sdk/$want"
   [ -f "$whole" ] || by_script || { echo "the install script cannot load the SDK here, taking the image"; by_image; } || { echo "no SDK $want"; exit 1; }
   of "$to/dotnet" || { echo "no SDK $want in $to"; exit 1; }
   touch "$whole"
@@ -35,4 +36,4 @@ for _ in 1 2 3; do docker pull -q postgres:18-alpine && break; sleep 5; done; do
 id tester > /dev/null 2>&1 || useradd -m tester; usermod -aG docker tester
 lacks=; for tool in node npm java python3; do command -v "$tool" > /dev/null || lacks="$lacks $tool"; done
 [ -z "$lacks" ] || { echo "not ready, tools/check.sh also needs:$lacks"; exit 1; }
-echo "ready: SDK $sdk, Docker. Run the tests as an ordinary user, in a copy of his own: cp -a . /home/tester/copy && chown -R tester /home/tester/copy && runuser -l tester -c 'bash copy/tools/check.sh'"
+echo "ready: SDK $sdk, Docker. Run the tests as an ordinary user, in a new copy of his own: cp -a . /home/tester/copy && chown -R tester /home/tester/copy && runuser -l tester -c 'bash copy/tools/check.sh'"
