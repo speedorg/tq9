@@ -86,12 +86,12 @@ public static class Web
     }
 
     /// <summary>One transaction, in the database we know: not in an old copy that took its place while the question was on its way.</summary>
-    public static Task<T> Act<T>(HttpContext h, Func<Tx, Task<T>> act) => h.Of<Work>().In(async t => { await h.Of<Gate>().Same(t); return await act(t); });
+    public static Task<T> Act<T>(HttpContext h, Func<Tx, Task<T>> act, bool snapshot = false) => h.Of<Work>().In(async t => { await h.Of<Gate>().Same(t); return await act(t); }, snapshot: snapshot);
     /// <summary>If the act wrote to the journal, "yes" waits until the file has it (SHELL-2).</summary>
-    public static async Task<T> Safely<T>(HttpContext h, Func<Tx, Task<T>> act)
+    public static async Task<T> Safely<T>(HttpContext h, Func<Tx, Task<T>> act, bool snapshot = false)
     {
         Guid? mine = null;
-        var r = await Act(h, async t => { var x = await act(t); mine = t.Entry; return x; });
+        var r = await Act(h, async t => { var x = await act(t); mine = t.Entry; return x; }, snapshot);
         return await h.Of<Gate>().Push(mine) ? r : throw new Refuse(Refusals.JournalAway, 503) { RetryAfter = 5 };
     }
 

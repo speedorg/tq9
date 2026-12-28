@@ -75,6 +75,24 @@ public sealed class TillBuy(TillShared s) : IClassFixture<TillShared>
 public sealed class TillSpend(TillShared s) : IClassFixture<TillShared>
 {
     readonly Shopping T = s.T;
+    [Fact] public async Task PurseShowsOneMoment()
+    {
+        var kim = Guid.NewGuid(); await T.Bought(kim);
+        await using var db = NpgsqlDataSource.Create(await s.Stack.AdminLine());
+        var set = new TillSettings(); var work = new Work(db, TimeProvider.System, new Chance(), set);
+        var read = await work.In(async t =>
+        {
+            // the purchase counts after the purse has read the coins and before it can read the things
+            await t.Do("lock table till.spending in access exclusive mode");
+            await new Books(set).Spend(t, kim, Guid.NewGuid(), "hat", 300);
+            var reading = new Shopping(s.Stack) { Patience = 0 }.Purse(kim);
+            await TillShared.Until(() => s.Stack.Ask<bool>("select exists (select from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock' and query like 'select id, sku, coins, made from till.spending%')"), "purse waiting for things", 5);
+            return reading;
+        });
+        var before = await read; Assert.Equal(500, before.Coins); Assert.Empty(before.Things);
+        var after = await T.Purse(kim); Assert.Equal(200, after.Coins); Assert.Equal("hat", Assert.Single(after.Things).Thing);
+    }
+
     [Fact] public async Task TwoHundredAtOnceSpendWhatIsThere()
     {
         var kim = Guid.NewGuid(); await T.Bought(kim); await T.Bought(kim);                                       // 1000 coins, a hat is 300

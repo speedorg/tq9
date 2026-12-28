@@ -175,6 +175,7 @@ FAULTS = [  # line of SPEC, name, tests that must fail, [(file, old, new)]
  ('TILL-4', 'noReport', ['TillBack.BankTakes'], [(T+'Program.cs', 'foreach (var o in got) { await HearOne(o);', 'foreach (var o in got) {')]),
  ('TILL-5', 'othersLose', ['TillBack.Undoes'], [(T+'Hearing.cs', 'and l.id <> @id and not l.gone"', 'and l.id <> @id and false"')]),
  ('TILL-5', 'keepsTheThing', ['TillBack.Undoes', 'TillBack.BankTakes'], [(T+'Hearing.cs', 'set ended = @at where id = any(@hit)"', 'set ended = @at where id = any(@hit) and false"')]),
+ ('TILL-6', 'purseInPieces', ['TillSpend.PurseShowsOneMoment'], [(T+'Program.cs', 'Purse(t, who), snapshot: true', 'Purse(t, who)')]),
  ('TILL-6', 'purseNotHeld', ['TillSpend.TwoHundred', 'TillSpend.SameRequest'], [(T+'Books.cs', 'from till.purse where account = @account for update"', 'from till.purse where account = @account"')]),
  ('TILL-7', 'spendsFrozen', ['TillTrouble.WishWaits'], [(T+'Books.cs', 'and hold is null and free > 0 order', 'and free > 0 order')]),
  ('TILL-7', 'silenceIsNo', ['TillTrouble.WishWaits'], [(T+'Program.cs', 'var taken = await shop.PayBack(id); var said = await shop.Ask(id);', 'bool taken; try { taken = await shop.PayBack(id); } catch (ShopAway) { await In(async t => { await books.Deny(t, id, wish); return 0; }); return; } var said = await shop.Ask(id);')]),
