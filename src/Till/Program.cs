@@ -137,20 +137,39 @@ public sealed class Counter(Work work, Gate gate, IShop shop, Books books, TillS
         catch (Exception e) when (e is PostgresException { SqlState: ['2', '2' or '3', ..] } or not (NpgsqlException or TimeoutException or Refuse or OperationCanceledException or IOException)) { log.LogError(e, "SHOP REPORT: this line cannot be booked: {Order} {State}", o.Order, o.State); }
     }
 
-    /// <summary>TILL-4: the shop's own report, read again and again with an overlap: it finds what no question of ours finds.</summary>
+    public static readonly TimeSpan Long = TimeSpan.FromDays(7);
+    const int Page = 500, Largest = 64_000, Least = 50;
+    /// <summary>TILL-4, 15: the shop's own report, read again and again with an overlap: it finds what no question of ours finds. A short page is not its end: that is only an empty answer from behind the last moment.</summary>
     public async Task Report(TimeSpan overlap, CancellationToken stop)
     {
-        const int page = 500;
         // read on by the clock of the shop: what it told last is where we go on, but never from a time that has not come yet
-        var last = await In(t => t.One<DateTimeOffset>("select coalesce(report_to, @from) from till.sales", new { from = t.Now.AddDays(-30) }), stop);
-        var since = last - overlap; var most = page; var seen = last;
-        for (; !stop.IsCancellationRequested;)
+        var (last, was, deaf) = await In(t => t.One<(DateTimeOffset, DateTimeOffset?, bool)>("select coalesce(report_to, @from), stuck, heard is null from till.sales", new { from = t.Now.AddDays(-30) }), stop);
+        var since = last - overlap; var most = Page; var seen = last; DateTimeOffset? stuck = null; var blind = false;
+        if ((deaf || overlap >= Long) && was < since) since = was.Value;     // the hole of a reading before must be read again, or this one would look whole; while we sell, the long reading does it
+        var looked = was == null || since <= was;       // only who began before the hole may say that it is closed
+        HashSet<ShopOrder> at = [];                     // the lines of the moment "since" that this reading has heard. Never compared with our books: they may know a line that hides one they do not know
+        while (true)
         {
+            stop.ThrowIfCancellationRequested();        // half a reading is none
             var got = await shop.Report(since, most); foreach (var o in got) { await HearOne(o); if (o.At > seen) seen = o.At; }
-            if (got.Length < most) break;
-            if (got[^1].At > since) { since = got[^1].At; most = page; } else most = checked(most * 2);      // a whole page of one moment
+            var far = got.Length == 0 ? default : got.Max(o => o.At);
+            if (far > since) { since = far; at = [.. got.Where(o => o.At == far)]; most = Page; continue; }
+            var more = false; foreach (var o in got) more |= at.Add(o);
+            if (more) continue;
+            // nothing but one moment, and nothing new in it. Did the shop show all of it?
+            if (got.Length >= most && most < Largest) { most *= 2; continue; }
+            if (got.Length >= Least) stuck ??= since;
+            if (far < since) { if (got.Length > 0) { blind = true; stuck ??= since; } break; }      // empty: the end. Only lines without a time: nobody knows what comes after them
+            if (since == DateTimeOffset.MaxValue) break;
+            since = since.AddTicks(1); at = []; most = Page;
         }
-        await In(t => t.Do("update till.sales set checked = case when heard is null then null else checked end, heard = @Now, report_to = greatest(report_to, least(@seen, @Now))", new { seen, t.Now }), stop);
+        if (stuck is { } s) { log.LogWarning("SHOP REPORT: more at {Moment} than the shop shows", s); await In(async t => { await Books.Strange(t, "report", blind ? "the shop shows lines without a time, and what comes after them cannot be read" : $"the shop does not show everything that happened at {s:O}"); return 0; }, stop); }
+        // a reading with a hole does not count as the first after a restore, and the next one starts no later. A hole that the other copy found meanwhile stays, too
+        const string Hole = "least(@stuck, case when stuck is distinct from @was or not @looked then stuck end)";
+        await In(t => t.Do($"""
+            update till.sales set stuck = {Hole}, checked = case when heard is null then null else checked end, heard = case when heard is null and {Hole} is not null then null else @Now end,
+              report_to = case when heard is null and {Hole} is not null then report_to else greatest(report_to, least(@seen, @Now)) end
+            """, new { seen, stuck, was, looked, t.Now }), stop);
     }
 
     /// <summary>TILL-9: the sales are a permission that ends by itself 36 hours after the last clean look (and after the last report, see Books.Until); only books that add up renew it. One copy looks at a time. A mistake always shuts; a clean look counts only when nobody changed the sales since and the shop was not heard for the first time meanwhile; else they are looked at again at once.</summary>
@@ -162,7 +181,7 @@ public sealed class Counter(Work work, Gate gate, IShop shop, Books books, TillS
         try { wrong = await Books.Check(t); } catch (PostgresException e) when (e.SqlState is PostgresErrorCodes.QueryCanceled or PostgresErrorCodes.LockNotAvailable) { throw new TooLong(e.Message); }
         await t.Do("""
             update till.sales set checked = case when checked is not distinct from @was and (heard is null) = @deaf then @Now end, until = case when @wrong::text is null and heard is not null and why is distinct from 'staff' then @until else null end,
-              why = case when why = 'staff' then why when @wrong::text is not null then 'books: ' || @wrong when heard is null then 'the shop was not heard yet' end
+              why = case when why = 'staff' then why when @wrong::text is not null then 'books: ' || @wrong when heard is null and stuck is not null then 'the shop does not show everything of one moment' when heard is null then 'the shop was not heard yet' end
             where @wrong::text is not null or (checked is not distinct from @was and (heard is null) = @deaf)
             """, new { t.Now, wrong, was, deaf = heard == null, until = t.Now.AddHours(36) });
         return (true, wrong);
@@ -200,7 +219,7 @@ sealed class Rounds(Counter counter, Gate gate, TillSettings set, TimeProvider c
             if (due.Count < Counter.AtOnce) return;
         }
     }
-    Task Report(CancellationToken stop) => counter.Report(reports++ % 60 == 0 ? TimeSpan.FromDays(7) : TimeSpan.FromHours(1), stop);
+    Task Report(CancellationToken stop) => counter.Report(reports++ % 60 == 0 ? Counter.Long : TimeSpan.FromHours(1), stop);
     int tooLong; DateTimeOffset notBefore;
     async Task Check(CancellationToken stop)
     {

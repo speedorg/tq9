@@ -314,6 +314,16 @@ FAULTS = [  # line of SPEC, name, tests that must fail, [(file, old, new)]
  ('SHELL-18', 'longStepGoesOn', ['Migrating.BusyTable'], [('src/Door/Migrate.cs', ' -c transaction_timeout=5000', '')]),
  ('SHELL-18', 'halfAStepStays', ['Migrating.BusyTable'], [('src/Door/Migrate.cs', 'b.WithTransactionPerScript()', 'b.WithoutTransaction()')]),
  ('SHELL-18', 'anythingOutside', ['Migrating.BusyTable'], [('src/Door/Migrate.cs', 's.Outside && !Regex.IsMatch(s.Sql, Large) ?', 's.Outside && s.Sql == "" ?')]),
+ ('TILL-15', 'holeForgottenAtARestore', ['TillReport.HoleStaysAfter'], [(T+'Reading.cs', ', heard = null, let_until', ', heard = null, stuck = null, let_until')]),
+ ('TILL-15', 'shortPageIsTheEnd', ['TillReport.ShortPages', 'TillReport.SalesWait'], [(T+'Program.cs', 'if (more) continue;', 'if (more) continue; if (got.Length < most) break;'), (T+'Program.cs', 'if (far > since) {', 'if (far > since && got.Length == most) {')]),
+ ('TILL-15', 'skipsTheMoment', ['TillReport.SalesWait'], [(T+'Program.cs', 'if (got.Length >= Least) stuck ??= since;', '')]),
+ ('TILL-15', 'forgetsTheMoment', ['TillReport.SalesWait'], [(T+'Program.cs', 'if ((deaf || overlap >= Long) && was < since) since = was.Value;', '')]),
+ ('TILL-15', 'holeForgottenWhileOpen', ['TillReport.HoleStays'], [(T+'Program.cs', 'is distinct from @was or not @looked then', 'is distinct from @was then')]),
+ ('TILL-15', 'healsLate', ['TillReport.SalesWait'], [(T+'Program.cs', 'if ((deaf || overlap >= Long) && was', 'if (overlap >= Long && was')]),
+ ('TILL-15', 'holeNotReadAgain', ['TillReport.HoleStays'], [(T+'Program.cs', 'if ((deaf || overlap >= Long) && was', 'if (deaf && was')]),
+ ('TILL-15', 'longPageBefore', ['TillReport.SalesWait'], [(T+'Program.cs', 'var blind = false;', 'var blind = false; var widest = 0;'), (T+'Program.cs', 'most = Page; continue; }', 'most = Page; widest = Math.Max(widest, got.Length); continue; }'), (T+'Program.cs', 'if (got.Length >= Least) stuck', 'if (got.Length >= Least && got.Length >= widest) stuck')]),
+ ('TILL-15', 'noTimeIsTheEnd', ['TillReport.SalesWait'], [(T+'Program.cs', '{ blind = true; stuck ??= since; }', '{ }')]),
+ ('TILL-15', 'endOfTimeBreaksIt', ['TillReport.SalesWait'], [(T+'Program.cs', 'if (since == DateTimeOffset.MaxValue) break;', '')]),
  ('DEL-6', 'orderIsNothing', ['TillDoor.CoinsDo'], [('src/Door/Front/Purse.cs', ' || p.Orders.Any(o => o.State == "asked")', '')]),
 ]
 

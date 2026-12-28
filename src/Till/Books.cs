@@ -129,13 +129,13 @@ public sealed partial class Books(TillSettings set)
         var open = await Doubts(t, id); if (o.PartCents != back || o.State == "back" || l.Gone || !open.ToHashSet().SetEquals(doubts)) throw new Refuse(Refusals.AmountChanged, 409) { Which = [.. open] };
         var e = new FreeEntry(id.ToString(), false, by); await t.Journal("free", e, request); await SetFree(t, e);
     }
-    /// <summary>Staff shut the sales, or open them (then the next check decides). In the journal: a restore must not open what a person shut.</summary>
+    /// <summary>Staff shut the sales, or open them (then the next check decides, also when the shop's report has a hole). In the journal: a restore must not open what a person shut.</summary>
     public static async Task Sales(Tx t, bool open, string by, Guid request)
     {
         await t.Do("select one from till.sales for update"); if (await t.Did(request, "sales", "till", "till")) return;
         var e = new SalesEntry("till", open, by); await t.Journal("sales", e, request); await SetSales(t, e);
     }
-    static Task SetSales(Tx t, SalesEntry e) => t.Do("update till.sales set until = null, checked = null, why = case when @Open then 'opened' else 'staff' end", new { e.Open });
+    static Task SetSales(Tx t, SalesEntry e) => t.Do("update till.sales set until = null, checked = null, why = case when @Open then 'opened' else 'staff' end, heard = case when @Open and stuck is not null then coalesce(heard, @Now) else heard end", new { e.Open, t.Now });
     /// <summary>For one hour more paybacks go through than usual, and those that waited are looked at again.</summary>
     public static async Task Let(Tx t, string by, Guid request)
     {

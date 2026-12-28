@@ -17,7 +17,7 @@ public interface IShop
     /// <summary>False = the shop says no, for good. Anything unclear is an exception.</summary>
     Task<bool> PayBack(long order);
     Task<ShopOrder> Ask(long order);
-    /// <summary>Everything that changed at or after this time, oldest first, at most so many.</summary>
+    /// <summary>Everything that changed at or after this time, oldest first, at most so many. It may show fewer, but of one moment at least 50 if there are so many.</summary>
     Task<ShopOrder[]> Report(DateTimeOffset since, int most);
 }
 
@@ -59,7 +59,8 @@ public sealed class PretendShop(TillSettings set, byte[] key) : IShop, IDisposab
     static ShopOrder One(JsonElement e)
     {
         try { if (e.Deserialize<ShopOrder>(All) is { Order: not null, State: not null } o) return o; } catch (JsonException) { }
-        return new("?", e.GetRawText() is var s && s.Length > 200 ? s[..200] : s, 0, 0, default);
+        var at = e.ValueKind == JsonValueKind.Object && e.TryGetProperty("at", out var x) && x.ValueKind == JsonValueKind.String && x.TryGetDateTimeOffset(out var y) ? y : default;      // so that we can read on behind it
+        return new("?", e.GetRawText() is var s && s.Length > 200 ? s[..200] : s, 0, 0, at);
     }
     public void Dispose() => http.Dispose();
 }
