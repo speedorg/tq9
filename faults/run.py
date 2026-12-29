@@ -375,6 +375,7 @@ FAULTS = [  # line of SPEC, name, tests that must fail, [(file, old, new)]
  ('SHELL-19', 'backTakesTheTax', ['TillReads.OrderWithAPrice'], [(T+'Hearing.cs', 'tax = coalesce(tax, @Tax)', 'tax = @Tax')]),
  ('SHELL-19', 'shutIsNothing', ['TillReads.ShutIsObeyed'], [(T+'Books.cs', 'if (await Closed(t, buyer.Country)) throw', 'if (false) throw')]),
  ('SHELL-19', 'chargesThoughClosed', ['TillReads.ShutIsObeyed'], [(T+'Program.cs', '&& !locked && !closed) try', '&& !locked) try')]),
+ ('SHELL-19', 'foundIsAGift', ['TillReads.FoundIsHis'], [(T+'Found.cs', "values (@lot, @Account, false, true, @Coins", "values (@lot, @Account, false, false, @Coins")]),
  ('SHELL-19', 'judgedLocksAgain', ['TillReads.LocksAndWhy'], [(T+'Locks.cs', 'on conflict do nothing', 'on conflict (order_id, why) do update set judged = false')]),
  ('TILL-17', 'chargesAllTheSame', ['TillWords.AfterFraud'], [(T+'Program.cs', 'salesOpen && young && !locked && !closed) try', 'salesOpen && young && !closed) try')]),
  ('TILL-17', 'oddSumHidesFraud', ['TillWords.OddSum'], [(T+'Hearing.cs', 'var why = said.Why != null || said.BackCents != 0 || said.State is "back" or "part" ? await Because(t, o, said.Why) : null;', 'var why = said.Why;')]),

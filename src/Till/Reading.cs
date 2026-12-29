@@ -56,6 +56,7 @@ public sealed partial class Books
         union all select 'order ' || o.id || ' does not fit its lot' from till.orders o left join till.lot l on l.id = o.id
             where case o.state when 'paid' then l.id is null or l.gone or not l.bought or l.size <> o.coins or l.account <> o.account when 'back' then l.id is not null and not l.gone else l.id is not null end
         union all select 'lot ' || l.id || ' has no order' from till.lot l where l.bought and not exists (select from till.orders o where o.id = l.id)
+        union all select 'lot ' || l.id || ' was found on no day' from till.lot l where l.found and not exists (select from till.found f where f.lot = l.id and f.account = l.account and f.coins = l.size)
         limit 10) x
         """, null, 65);      // the limit of the database (60 s) comes first and says what it was
 
@@ -85,6 +86,7 @@ public sealed partial class Books
             case "lock": { var e = Of<LockEntry>(); if (await Known(e.Order)) await SetLock(t, e, a.At); break; }
             case "unlock": { var e = Of<UnlockEntry>(); if (await Known(e.Order)) await SetUnlock(t, e); break; }
             case "shut": await SetShut(t, Of<ShutEntry>(), a.At); break;
+            case "found": await SetFound(t, Of<FoundEntry>(), a.At); break;
             case "sales": await SetSales(t, Of<SalesEntry>()); break;
             case "let": break;                                                   // an hour that is over; whoever still wants it says so again
             case "gift": await SetGift(t, Of<GiftEntry>(), a.At); break;
