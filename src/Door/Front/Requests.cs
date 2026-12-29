@@ -140,6 +140,7 @@ public static class Requests
         }).WithMetadata(new May(Who.Server, "/v1/alive"));
         app.Server("GET", "/v1/news", async (h, t, id) =>
         {
+            if (h.Request.Query["ask"].Count > 0) await h.Of<Places>().Knows(t, id, h.Request.Query["knows"].FirstOrDefault()?.Split(',').Contains(NewsKinds.LooksChanged) == true);
             var news = await h.Of<Places>().News(t, id, h.Request.Query["after"].FirstOrDefault(), h.Request.Query["ask"].FirstOrDefault(), set.World, h.Of<Gate>().Life); var signers = h.Of<Signers>();
             var (keys, orders) = signers.Both(Kinds.Orders, JsonSerializer.SerializeToUtf8Bytes(news, Json.Default.OrdersBody)); return new NewsAnswer(keys, orders);
         });
