@@ -6,7 +6,8 @@ public interface IReplay
     /// <summary>What is lost with a lost journal, in words for the person who must decide.</summary>
     string Acts { get; }
     /// <summary>Before the acts: the new life has this number.</summary>
-    Task NewLife(Tx t, long life);
+    /// <param name="lost">Acts are lost with a lost journal, now or in a life this database does not know.</param>
+    Task NewLife(Tx t, long life, bool lost);
     Task Again(Tx t, Entry act);
     /// <summary>After the acts, still in the same transaction. Returns what a person should know.</summary>
     Task<string> Done(Tx t, bool lost);
@@ -55,7 +56,7 @@ public sealed class Opening(Work work, JournalFile file, Settings set, IReplay o
             await t.Do($"select pg_advisory_xact_lock({set.GateLock})");
             // what the database knows and the file does not is written again
             await t.Do($"update {b}.journal set written = (id = any(@ids))", new { ids = ids.ToArray() });
-            await own.NewLife(t, life);
+            await own.NewLife(t, life, gone);
             var since = (await t.Many<Guid>($"select id from {b}.journal where id = any(@all)", new { all = fresh.Select(a => a.Id).ToArray() })).ToHashSet(); var n = 0;
             foreach (var a in fresh.Where(a => !since.Contains(a.Id)).OrderBy(a => a.No))
             {

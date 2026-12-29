@@ -101,7 +101,7 @@ public sealed partial class Books
 public sealed class Replay : IReplay
 {
     public string Acts => "orders, coins, refunds and what staff shut";
-    public Task NewLife(Tx t, long life) => Task.CompletedTask;
+    public Task NewLife(Tx t, long life, bool lost) => Books.NewLife(t, life, lost);
     public Task Again(Tx t, Entry act) => Books.Again(t, act);
     public async Task<string> Done(Tx t, bool lost)
     {

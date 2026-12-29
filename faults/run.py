@@ -389,6 +389,14 @@ FAULTS = [  # line of SPEC, name, tests that must fail, [(file, old, new)]
  ('TILL-21', 'oldWishIsNews', ['TillWaits.WishFrom'], [(T+'Hearing.cs', "where id = @id and hold = 'wish' and his_wish is null", "where id = @id and hold = 'wish' and false")]),
  ('TILL-21', 'anyWishOfHis', ['TillWaits.AnOlderWish'], [(T+'Hearing.cs', ' order by no limit 1), false) where id', ' and false), true) where id')]),
  ('TILL-21', 'backWithoutNews', ['TillWaits.OnlyWhat'], [(T+'Hearing.cs', "and not (hold is not distinct from 'wish' and his_wish)", "and hold = 'wish' and not his_wish")]),
+ ('OUT-3', 'lostIsForgotten', ['Out.HatNobody'], [(T+'Out.cs', 'lost = case when @lost then greatest(@Now, (select max(made) from till.orders)) else lost end', 'lost = null')]),
+ ('OUT-3', 'lostAfterTheActs', ['Out.HatNobody'], [(T+'Out.cs', ', lost = case when @lost then greatest(@Now, (select max(made) from till.orders)) else lost end', ''), (T+'Reading.cs', '        return $"{n} orders to ask', '        if (lost) await t.Do("update till.out set lost = @Now", new { t.Now });\n        return $"{n} orders to ask')]),
+ ('OUT-3', 'onlyPaidOnesAreLost', ['Out.HatNobody'], [(T+'Out.cs', 'from till.orders l, till.out o where l.id = @order and l.made <= o.lost', 'from till.lot l, till.out o where l.id = @order and l.made <= o.lost')]),
+ ('OUT-1', 'afterTheCommit', ['Out.SameActOrNone'], [(T+'Hearing.cs', 'await Taken(t, await t.One<Guid>("select account from till.orders where id = @id", new { id }));', '{ await t.Do("savepoint f"); try { await Taken(t, await t.One<Guid>("select account from till.orders where id = @id", new { id })); } catch (Npgsql.PostgresException) { await t.Do("rollback to savepoint f"); } }')]),
+ ('OUT-2', 'beforeJournal', ['Out.WaitsForTheJournal'], [(T+'Out.cs', 'where not j.written), 9223372036854775807)', 'where false), 9223372036854775807)')]),
+ ('OUT-3', 'counterBeforeCommit', ['Out.TwoAtOnce'], [(T+'Out.cs', '"update till.out set last = greatest(last, (select life << 32 from till.gate)) + 1 returning last"', '"select nextval(\'till.f\')"'), ('db/029-out.sql', 'insert into till.out default values;', 'insert into till.out default values; create sequence till.f; grant usage on sequence till.f to till;')]),
+ ('OUT-3', 'lifeIsForgotten', ['Out.AfterARestore'], [(T+'Out.cs', 'first = @first, last = @first,', 'first = 0, last = 0,'), (T+'Out.cs', 'greatest(last, (select life << 32 from till.gate))', 'last'), (T+'Out.cs', 'greatest(o.first, (select life << 32 from till.gate), (select max', 'greatest(o.first, (select max')]),
+ ('OUT-3', 'olderOneOpened', ['Out.OpenedByAn'], [(T+'Out.cs', 'greatest(last, (select life << 32 from till.gate))', 'last')]),
  ('TILL-24', 'shutsNothing', ['TillShut.OneCountry'], [(T+'Books.cs', 'if (await Closed(t, buyer.Country)) throw', 'if (false) throw')]),
  ('TILL-24', 'chargesTheOpenOne', ['TillShut.OneCountry'], [(T+'Program.cs', '&& !locked && !closed) try', '&& !locked) try')]),
  ('TILL-24', 'shutsTheWorld', ['TillShut.OneCountry'], [(T+'Shutting.cs', "or what = 'country' and name = @country)", "or what = 'country')")]),
@@ -462,6 +470,7 @@ if not want: sys.exit('no fault has such a name')
 if len(sys.argv) > 4: part, of = map(int, sys.argv[4].split('/')); assert 0 <= part < of; want = want[part::of]          # 0/2 and 1/2 = half on each of two machines
 if len(sys.argv) > 3 and sys.argv[3] == 'places':          # only: does each fault still find its place? A second long, so it is asked before every commit
     lost = [f'{f[1]}: {p}' for f in want for p, old, _ in f[3] if open(p if os.path.isabs(p) else os.path.join(SRC, p), encoding='utf-8', newline='').read().replace('\r\n', '\n').count(old) != 1]
+    lost += ['two faults have the name ' + n for n in {f[1] for f in FAULTS} if sum(f[1] == n for f in FAULTS) > 1]
     print('\n'.join(lost) or f'{len(want)} faults find their place'); sys.exit(bool(lost))
 # one PostgreSQL for all copies: this test starts it if it is not up, and none of them starts one of its own
 up = subprocess.run([DOTNET, 'exec', SRC + '/tests/bin/Release/net10.0/Online.Tests.dll', '-method', '*.Door.OnlyHashes*'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, cwd=SRC)

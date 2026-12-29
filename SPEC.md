@@ -150,7 +150,7 @@ Class dangerous. A program of its own with a database user, keys and a journal o
 
 Refusals: `sales-shut`, `shop-away`, `price-changed`, `no-such-ware`, `purse-full`, `not-enough`, `no-such-order`, `not-paid`, `frozen`, `too-late`, `has-coins`, `too-many`, `buying-locked`, `look-again`, `amount-changed`, `no-price-here`, `amount-not-allowed`, `buyer-locked`, `closed-here`, `limit-reached`, `no-such-account`, `journal-away`.
 
-**Checked on 29 December 2026:** `till` 225,942 states and 15 planted faults, `limit` 368,244 and 7, `price` 699 and 4, `lots` up to 4 of each and 6 steps and 6 planted faults, all caught. **What the models do not say:** more than two orders and two things, part paybacks, a payback that is refused and spending in `limit`, more than one buyer and one order in `price`, two copies of the program at once.
+**Checked on 29 December 2026:** `till` 225,942 states and 15 planted faults, `limit` 368,244 and 7, `price` 699 and 4, `out` 522,625 and 8, `lots` up to 4 of each and 6 steps and 6 planted faults, all caught. **What the models do not say:** more than two orders and two things, part paybacks, a payback that is refused and spending in `limit`, more than one buyer and one order in `price`, two copies of the program at once.
 **Assumed of the shop:** asked twice to pay back the same order number, it pays once; of one moment its report shows at least 50 orders, if there are so many (TILL-15). To be shown with the real one.
 **Assumed, not decided:** 14 days to give back, 5 orders under way, 20 paybacks an hour, 36 hours, 50,000 coins.
 
@@ -190,6 +190,16 @@ Class usual: it moves no money and no thing. `src/Door/Front/Purse.cs`, and in t
 |---|---|---|---|
 | LOOKS-1 | His PC fetches a signed statement for each city that knows him (kind `statement`, a key of its own, 30 days): one row for each thing he has, with a name that is random for this city. No price, no date, no number of an order or of his account, and nothing that two cities could compare: of the time only the day, and a number that starts elsewhere for each. His PC asks when he goes to a city, not for all at once. If the till cannot be asked, or if this door has none, it is `try-again`, never "he has nothing" | faults `sameNameEverywhere`, `sameMomentEverywhere`, `noTillNoCoat`, `saysNothingInsteadOfWait` | `TillDoor.WhatHeMayWear`, `TillDoorAlone.TillAway`, `CallsAlone.NoTill` |
 | LOOKS-2 | The city takes it only for this person, and never an older one in place of a newer one. Its number rises with our time (the clock of the database) before we looked: what was taken back before is in no statement with a higher number. Under a withdrawn key it counts nothing, and its number neither | faults `olderOneWins`, `anybodysLooks` | `TillDoor.WhatHeMayWear`, `TillDoorAlone.TakenBack` |
+
+### OUT: what the till takes back, every city hears
+Class dangerous: a city would show for a month what nobody pays any more. `src/Till/Out.cs`; the cities hear it through the door.
+**For the player:** a thing whose money went back is gone in every city, and what he bought since stays.
+
+| Line | What must be true | Paper | Test |
+|---|---|---|---|
+| OUT-1 | The change is written in the same transaction as the payback. There is no payback that ends a thing without it, and none of these changes without a payback | `out.qnt` NoneMissing, fault `afterTheCommit` | `Out.SameActOrNone` |
+| OUT-2 | It leaves the till only when its journal line is written, and never past one that is not (as COMM-10) | `out.qnt` OnlyWritten, fault `beforeJournal` | `Out.WaitsForTheJournal` |
+| OUT-3 | "Everything after N" skips nothing, also when two are written at once. After a restore the numbers go on above every number ever given, and what is played from the journal is told again. When the journal is lost too, each payback of an order from before is told, also if our books know nothing bought with it or not even that it was paid, and also when the payback itself comes out of the journal of a later life. What yesterday's program pays back beside this one, and what went back before this release, is not told: a statement ends by itself after 30 days (LOOKS-1) | `out.qnt` NothingSkipped (not the lost journal), faults `counterBeforeCommit`, `lifeIsForgotten`, `olderOneOpened`, `lostIsForgotten`, `lostAfterTheActs`, `onlyPaidOnesAreLost` | `Out.TwoAtOnce`, `Out.AfterARestore`, `Out.OpenedByAnOlderOne`, `Out.HatNobodyRemembers` |
 
 ### BULK: orders about no person
 Class dangerous: a stolen key of ours could stop every city at once. `src/Door/Communities/Bulk.cs`, and in the city `CityGate.IsBack`.
