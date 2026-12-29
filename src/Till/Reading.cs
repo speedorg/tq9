@@ -38,13 +38,14 @@ public sealed partial class Books
     {
         var orders = await t.Many<Order>(OrderRow + " where account = @account and (state <> 'failed' or made > @from) order by made desc, id", new { account, from = t.Now.AddDays(-30) }); var lots = await t.Many<Lot>(LotRow + " where account = @account and not gone order by made, id", new { account });
         var odd = await t.Many<long>("select distinct d.order_id from till.doubt d join till.orders o on o.id = d.order_id where o.account = @account and o.state = 'failed' and not d.judged", new { account });
-        var things = await t.Many<(Guid Id, string Sku, long Coins, DateTimeOffset Made)>("select id, sku, coins, made from till.spending where account = @account and ended is null order by made desc, id", new { account });
+        var things = await t.Many<(Guid Id, string Sku, long Coins, DateTimeOffset Made)>("select id, sku, coins, made from till.spending where account = @account and ended is null and not held order by made desc, id", new { account });
         var hangs = (await t.Many<(long Lot, string Id)>("select p.lot, s.id::text from till.spending s join till.part p on p.spending = s.id join till.lot l on l.id = p.lot where s.account = @account and s.ended is null and l.bought order by s.made, s.id", new { account })).ToLookup(x => x.Lot, x => x.Id);
         var receipts = await Receipts(t, account);
         DateTimeOffset? Until(Order o) => lots.FirstOrDefault(l => l.Id == o.Id) is { Hold: null, Denied: false } && o.Made >= t.Now.AddDays(-set.WishDays) ? o.Made.AddDays(set.WishDays) : null;       // the same rule as in Wish
         var (waits, more) = await Waiting(t, account);
         return new(lots.Where(l => l.Hold == null).Sum(l => l.Free), lots.Where(l => l.Hold != null).Sum(l => l.Free), [.. things.Select(x => new PurseThing(x.Id.ToString(), x.Sku, x.Coins, x.Made))],
-            [.. orders.Select(o => new PurseOrder(o.Id.ToString(), o.Pack, o.Coins, o.Cents, o.State, lots.FirstOrDefault(l => l.Id == o.Id)?.Hold ?? (odd.Contains(o.Id) ? "staff" : null), o.Made, Until(o), [.. hangs[o.Id]], receipts.GetValueOrDefault(o.Id), o.Currency))], waits, more, await t.One<long>("select " + LooksNumber, new { account }));
+            [.. orders.Select(o => new PurseOrder(o.Id.ToString(), o.Pack, o.Coins, o.Cents, o.State, lots.FirstOrDefault(l => l.Id == o.Id)?.Hold ?? (odd.Contains(o.Id) ? "staff" : null), o.Made, Until(o), [.. hangs[o.Id]], receipts.GetValueOrDefault(o.Id), o.Currency))], waits, more, await t.One<long>("select " + LooksNumber, new { account }),
+            await t.One<long>("select coalesce(sum(coins), 0)::bigint from till.spending where account = @account and held", new { account }));
     }
 
     /// <summary>TILL-9: do the books add up? One question, so that everything is seen at one moment. Null = yes.</summary>
@@ -59,6 +60,10 @@ public sealed partial class Books
             where case o.state when 'paid' then l.id is null or l.gone or not l.bought or l.size <> o.coins or l.account <> o.account when 'back' then l.id is not null and not l.gone else l.id is not null end
         union all select 'lot ' || l.id || ' has no order' from till.lot l where l.bought and not exists (select from till.orders o where o.id = l.id)
         union all select 'lot ' || l.id || ' was found on no day' from till.lot l where l.found and not exists (select from till.found f where f.lot = l.id and f.account = l.account and f.coins = l.size)
+        union all select 'common purchase ' || c.id || ' is ' || c.state || ' and does not fit its shares' from till.common c left join (select common, count(*) as n, count(*) filter (where held) as held, sum(coins) as paid from till.spending where common is not null and ended is null group by common) s on s.common = c.id
+            where case c.state when 'open' then coalesce(s.n, 0) <> coalesce(s.held, 0) or s.n >= (select count(*) from till.common_who w where w.common = c.id) when 'whole' then s.n is distinct from (select count(*) from till.common_who w where w.common = c.id) or s.held <> 0 or s.paid <> c.coins else s.n is not null end
+        union all select 'share ' || s.id || ' is not what he was to pay' from till.spending s left join till.common_who w on w.common = s.common and w.account = s.account where s.common is not null and s.coins is distinct from w.coins
+        union all select 'share ' || s.id || ' lies there with coins that are frozen' from till.spending s join till.part p on p.spending = s.id join till.lot l on l.id = p.lot where s.held and (l.hold is not null or l.gone)
         limit 10) x
         """, null, 65);      // the limit of the database (60 s) comes first and says what it was
 
@@ -73,16 +78,27 @@ public sealed partial class Books
             if (await t.One<bool>($"select exists (select from till.{table} where id = @id)", new { id = long.Parse(id) })) return true;
             await Strange(t, id, "journal: " + a.Kind + " without its order"); return false;
         }
+        async Task<bool> There(Part[] parts)
+        {
+            foreach (var p in parts) if (!await Known(p.Lot, "lot")) return false;
+            foreach (var p in parts) if (await LotOf(t, long.Parse(p.Lot)) is not { } l || l.Free < p.Coins) { await Strange(t, p.Lot, "journal: spent more than was there"); return false; }
+            return true;
+        }
+        async Task<bool> Begun(Guid common) { if (await Common(t, common) is { State: "open" }) return true; await Strange(t, common.ToString("N"), "journal: " + a.Kind + " without its common purchase"); return false; }
         switch (a.Kind)
         {
             case "asked": await SetAsked(t, Of<AskedEntry>(), a.At); break;
             case "paid": { var e = Of<PaidEntry>(); if (await Known(e.Order)) await SetPaid(t, e, a.At); break; }
             case "failed": { var e = Of<FailedEntry>(); if (await Known(e.Order)) await SetFailed(t, e); break; }
-            case "spent": { var e = Of<SpentEntry>(); foreach (var p in e.Parts) if (!await Known(p.Lot, "lot")) return;
-                foreach (var p in e.Parts) if (await LotOf(t, long.Parse(p.Lot)) is not { } l || l.Free < p.Coins) { await Strange(t, p.Lot, "journal: spent more than was there"); return; }
-                await SetSpent(t, e, a.At); break; }
-            case "hold": { var e = Of<HoldEntry>(); if (await Known(e.Order)) await SetHold(t, e); break; }
-            case "doubt": { var e = Of<DoubtEntry>(); if (await Known(e.Order)) await SetDoubt(t, e); break; }
+            case "spent": { var e = Of<SpentEntry>(); if (await There(e.Parts)) await SetSpent(t, e, a.At); break; }
+            case "common": { var e = Of<CommonEntry>(); if (await There(e.Parts)) await SetCommon(t, e, a.At); break; }
+            case "joined": { var e = Of<JoinedEntry>(); if (!await Begun(e.Common) || !await There(e.Parts)) break;
+                if (await Pays(t, e.Common, e.Account)) await Strange(t, e.Common.ToString("N"), "journal: a second share of the same person"); else await SetJoined(t, e, a.At); break; }
+            case "again": await SetAgain(t, Of<AgainEntry>()); break;
+            case "left": await SetLeft(t, Of<LeftEntry>(), a.At); break;
+            case "void": { var e = Of<VoidEntry>(); if (await Begun(e.Common)) await SetVoid(t, e, a.At); break; }
+            case "hold": { var e = Of<HoldEntry>(); if (await Known(e.Order)) await SetHold(t, e, a.At); break; }
+            case "doubt": { var e = Of<DoubtEntry>(); if (await Known(e.Order)) await SetDoubt(t, e, a.At); break; }
             case "free": { var e = Of<FreeEntry>(); if (await Known(e.Order)) await SetFree(t, e); break; }
             case "back": { var e = Of<BackEntry>(); if (await Known(e.Order)) await SetBack(t, e, a.At); break; }
             case "lock": { var e = Of<LockEntry>(); if (await Known(e.Order)) await SetLock(t, e, a.At); break; }

@@ -53,7 +53,7 @@ public sealed class TillLine : IDisposable
     {
         if (!There) return false;
         var (status, text, _) = await Ask("/v1/purse", "{}", account, "", 5);
-        return status == 200 && JsonSerializer.Deserialize(text, typeof(PurseAnswer), Json.Default) is PurseAnswer p ? p.Coins > 0 || p.Frozen > 0 || p.Orders.Any(o => o.State == "asked") || p.Orders.Any(o => o.State == "failed" && o.Hold != null) : throw new Refuse(Refusals.TryAgain, 503) { RetryAfter = 2 };
+        return status == 200 && JsonSerializer.Deserialize(text, typeof(PurseAnswer), Json.Default) is PurseAnswer p ? p.Coins > 0 || p.Frozen > 0 || p.Held > 0 || p.Orders.Any(o => o.State == "asked") || p.Orders.Any(o => o.State == "failed" && o.Hold != null) : throw new Refuse(Refusals.TryAgain, 503) { RetryAfter = 2 };
     }
     /// <summary>OUT-3: everything it took back after this number, as far as the page goes.</summary>
     public async Task<OutRow[]> After(long n)

@@ -30,7 +30,7 @@ public sealed partial class Books
                 {
                     // a wish goes on, and money that went back whole stays frozen for that: only the sum is noted
                     var stays = l.Hold == "wish" || l.HoldWhy == "many-backs";
-                    var h = new HoldEntry(said.Order, stays ? l.Hold! : "staff", stays ? l.HoldWhy : "part-refund", said.BackCents, null, Said: part); await t.Journal("hold", h); await SetHold(t, h);
+                    var h = new HoldEntry(said.Order, stays ? l.Hold! : "staff", stays ? l.HoldWhy : "part-refund", said.BackCents, null, Said: part); await t.Journal("hold", h); await SetHold(t, h, t.Now);
                 }
                 break;
             case "back": var why = await Because(t, o, said.Why); await Back(t, o, why, said); return true;
@@ -47,14 +47,14 @@ public sealed partial class Books
         await Strange(t, said.Order, $"{said.State}: {said.Cents} cents, {said.BackCents} of them back{(o.PriceNo == null ? "" : $", {said.Tax} tax, {said.Currency}")}. Our order is {o.Cents}{(o.Currency == null ? "" : " " + o.Currency)}" + (why == null ? "" : ". Why: " + why));
         if (o.State == "asked") await GiveUp(t, o); await Quiet(t, o.Id);
         var e = new DoubtEntry(said.Order, $"{said.State} {said.Cents} {said.BackCents}" + (o.PriceNo == null || said.Currency == o.Currency ? "" : " " + (said.Currency ?? "?")) + (GoodTax(o, said) ? "" : $" tax {said.Tax}"));
-        if ((said.State != "charged" || said.BackCents != 0) && o.State != "back" && !await t.One<bool>("select exists (select from till.doubt where order_id = @Id and word = @Word) or (select count(*) >= 20 from till.doubt where order_id = @Id and not judged)", new { o.Id, e.Word })) { await t.Journal("doubt", e); await SetDoubt(t, e); }
+        if ((said.State != "charged" || said.BackCents != 0) && o.State != "back" && !await t.One<bool>("select exists (select from till.doubt where order_id = @Id and word = @Word) or (select count(*) >= 20 from till.doubt where order_id = @Id and not judged)", new { o.Id, e.Word })) { await t.Journal("doubt", e); await SetDoubt(t, e, t.Now); }
         return false;
     }
-    static async Task SetDoubt(Tx t, DoubtEntry e)
+    static async Task SetDoubt(Tx t, DoubtEntry e, DateTimeOffset at)
     {
         var id = long.Parse(e.Order); await t.Do("insert into till.doubt (order_id, word) values (@id, @Word) on conflict do nothing", new { id, e.Word });
         await t.Do("update till.orders set state = 'failed', ask_at = null where id = @id and state = 'asked'", new { id });
-        await t.Do("update till.lot set hold = 'staff', hold_why = 'odd-word' where id = @id and hold is null and not gone", new { id });
+        await t.Do("update till.lot set hold = 'staff', hold_why = 'odd-word' where id = @id and hold is null and not gone", new { id }); await OutOfOpen(t, id, at, his: false);
     }
     const string Unjudged = "exists (select from till.doubt where order_id = @id and not judged)";
     static Task<List<string>> Doubts(Tx t, long id) => t.Many<string>("select word from till.doubt where order_id = @id and not judged", new { id });
@@ -91,15 +91,15 @@ public sealed partial class Books
         if (by == null && (l.Denied || o.Made < t.Now.AddDays(-set.WishDays))) throw new Refuse(Refusals.TooLate, 409);
         // TILL-25: he said yes to a list. From here on nothing new can hang on this lot, so what ends is this list, or less if something of it ends by itself
         if (ends != null && !(await Hangs(t, id)).Order(StringComparer.Ordinal).SequenceEqual(ends.Order(StringComparer.Ordinal))) throw new Refuse(Refusals.LookAgain, 409);
-        var e = new HoldEntry(id.ToString(), "wish", null, o.PartCents, by, Ends: ends); await t.Journal("hold", e, request); await SetHold(t, e);
+        var e = new HoldEntry(id.ToString(), "wish", null, o.PartCents, by, Ends: ends); await t.Journal("hold", e, request); await SetHold(t, e, t.Now);
         await t.Do("update till.orders set ask_at = @at, asks = 0 where id = @id", new { id, at = by == null ? t.Now.AddSeconds(set.ShopSeconds * 4) : t.Now });       // his own request calls the shop at once; the queue only if that dies
     }
     static Task<List<string>> Hangs(Tx t, long lot) => t.Many<string>("select s.id::text from till.part p join till.spending s on s.id = p.spending where p.lot = @lot and s.ended is null", new { lot });
-    static async Task SetHold(Tx t, HoldEntry e)
+    static async Task SetHold(Tx t, HoldEntry e, DateTimeOffset at)
     {
         var id = long.Parse(e.Order);
         await t.Do("update till.lot set wishes = wishes + case when @Hold = 'wish' and (hold is distinct from 'wish' or @By::text is not null) then 1 else 0 end, his_wish = @Hold = 'wish' and case when hold = 'wish' then his_wish else @By::text is null end, hold = @Hold, hold_why = @Why, denied = denied or @Denied where id = @id and not gone", new { id, e.Hold, e.Why, e.Denied, e.By });
-        await t.Do("update till.orders set part_cents = greatest(part_cents, @PartCents), ask_at = case when @Hold = 'wish' then ask_at end, back_why = coalesce(@Said, back_why) where id = @id", new { id, e.PartCents, e.Hold, e.Said });
+        await t.Do("update till.orders set part_cents = greatest(part_cents, @PartCents), ask_at = case when @Hold = 'wish' then ask_at end, back_why = coalesce(@Said, back_why) where id = @id", new { id, e.PartCents, e.Hold, e.Said }); await OutOfOpen(t, id, at, his: e.Hold == "wish" && e.By == null);
     }
     /// <summary>The shop said no for good: the coins are free again, and he cannot wish it a second time. If a part went back before, a person looks at it again.</summary>
     /// <param name="wish">Which wish it is an answer to: a late one ends no newer wish.</param>
@@ -107,7 +107,7 @@ public sealed partial class Books
     {
         if (await Held(t, id) is not { } o || await LotOf(t, id) is not { Hold: "wish" } || await t.One<int>("select wishes from till.lot where id = @id", new { id }) != wish) return;
         // one line, not two: half of it would free coins whose money is partly gone
-        if (o.PartCents > 0 || (await Doubts(t, id)).Count > 0) { var h = new HoldEntry(id.ToString(), "staff", o.PartCents > 0 ? "part-refund" : "odd-word", o.PartCents, null, true); await t.Journal("hold", h); await SetHold(t, h); }
+        if (o.PartCents > 0 || (await Doubts(t, id)).Count > 0) { var h = new HoldEntry(id.ToString(), "staff", o.PartCents > 0 ? "part-refund" : "odd-word", o.PartCents, null, true); await t.Journal("hold", h); await SetHold(t, h, t.Now); }
         else { var e = new FreeEntry(id.ToString(), true, null); await t.Journal("free", e); await SetFree(t, e); }
     }
     static async Task SetFree(Tx t, FreeEntry e)
@@ -127,7 +127,7 @@ public sealed partial class Books
             await t.Do("select one from till.sales for update");           // counted one after the other
             if (await t.One<bool>("select (let_until is null or let_until <= @Now) and (@waits or (select count(*) from till.orders where back_how = 'shop' and back_at > @from) >= @MostBacks) from till.sales", new { waits = lot.HoldWhy == "many-backs", t.Now, from = t.Now.AddHours(-1), set.MostBacks }))
             {
-                if (lot.HoldWhy != "many-backs") { var h = new HoldEntry(o.Id.ToString(), "staff", "many-backs", o.PartCents, null, Said: why); await t.Journal("hold", h); await SetHold(t, h); }
+                if (lot.HoldWhy != "many-backs") { var h = new HoldEntry(o.Id.ToString(), "staff", "many-backs", o.PartCents, null, Said: why); await t.Journal("hold", h); await SetHold(t, h, t.Now); }
                 return;
             }
         }
@@ -139,12 +139,16 @@ public sealed partial class Books
         var id = long.Parse(e.Order);
         if (await t.Do("update till.orders set state = 'back', ask_at = null, back_at = @at, back_how = @How, back_why = coalesce(@Why, back_why), tax = coalesce(tax, @Tax), charged_at = coalesce(charged_at, @Charged) where id = @id and state <> 'back'", new { id, at, e.How, e.Why, e.Tax, e.Charged }) != 1) return;
         var hit = await t.Many<Guid>("select s.id from till.spending s join till.part p on p.spending = s.id where p.lot = @id and s.ended is null", new { id });
+        var worn = await t.Many<Guid>("select id from till.spending where id = any(@hit) and not held", new { hit = hit.ToArray() });       // what is only held is worn nowhere
+        var others = await EndFor(t, [.. hit], at);
         await t.Do("update till.lot l set free = l.free + x.coins from (select lot, sum(coins)::bigint as coins from till.part where spending = any(@hit) group by lot) x where l.id = x.lot and l.id <> @id and not l.gone", new { hit = hit.ToArray(), id });
-        await t.Do("update till.spending set ended = @at where id = any(@hit)", new { hit = hit.ToArray(), at });
+        await t.Do("update till.spending set ended = @at, held = false where id = any(@hit)", new { hit = hit.ToArray(), at });
         await t.Do("update till.lot set his_wish = exists (select from till.journal where kind = 'hold' and body->>'order' = @Order and body->>'hold' = 'wish' and body->>'by' is null) where id = @id and hold = 'wish' and his_wish is null", new { id, e.Order });
         if (await t.One<(Guid Account, long Size)?>("select account, size from till.lot where id = @id and not gone and not (hold is not distinct from 'wish' and his_wish)", new { id }) is { } news)
-            await Waits(t, news.Account, "back", e.Order, news.Size, [.. await t.Many<string>("select sku from till.spending where id = any(@hit) order by made, id", new { hit = hit.ToArray() })], at);
+            await Waits(t, news.Account, "back", e.Order, news.Size, [.. await t.Many<string>("select sku from till.spending where id = any(@worn) order by made, id", new { worn = worn.ToArray() })], at);
         await t.Do("update till.lot set free = 0, gone = true, hold = null, hold_why = null where id = @id", new { id });
-        if (hit.Count > 0 || await MaybeWorn(t, id)) await Taken(t, await t.One<Guid>("select account from till.orders where id = @id", new { id }));
+        var whose = await t.One<Guid>("select account from till.orders where id = @id", new { id }); var lost = await MaybeWorn(t, id);
+        if (worn.Count > 0 || lost) await Taken(t, whose); if (lost) others = [.. others.Union(await MaybeWhole(t, whose))];
+        foreach (var other in others) await Taken(t, other);
     }
 }
