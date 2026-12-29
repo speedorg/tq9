@@ -20,7 +20,7 @@ public sealed partial class Books
             case "none" when o.State == "asked" && o.Made < t.Now.AddHours(-1):
             case "begun" when o.State == "asked" && o.Made < t.Now.AddDays(-1):
             case "failed" when o.State == "asked":
-                await t.Do("update till.orders set state = 'failed', ask_at = null where id = @id", new { id }); return false;      // charged later all the same? then it still counts
+                await GiveUp(t, o); return false;      // charged later all the same? then it still counts
             case "none" or "begun" or "failed": if (o.State == "paid" && (said.State != "begun" || o.Made < t.Now.AddHours(-1))) await Strange(t, said.Order, said.State + ", but it is paid for here"); return false;
             case "charged": await Paid(t, o); break;
             case "part":
@@ -40,11 +40,11 @@ public sealed partial class Books
     }
     /// <summary>TILL-4: a word that cannot belong to our order. A person reads it; nothing is booked and nothing freed. An open order ends, so it blocks nobody's limit (paid all the same? then the right word still counts).
     /// If it speaks of money that went back, the doubt stays with the order, whatever comes after, until a person has judged this very word. The sum itself is not kept as if it were true.</summary>
-    static async Task<bool> Odd(Tx t, Order o, ShopOrder said)
+    async Task<bool> Odd(Tx t, Order o, ShopOrder said)
     {
         var why = said.Why != null || said.BackCents != 0 || said.State is "back" or "part" ? await Because(t, o, said.Why) : null;       // the sums are in doubt, the reason is not
         await Strange(t, said.Order, $"{said.State}: {said.Cents} cents, {said.BackCents} of them back. Our order is {o.Cents}" + (why == null ? "" : ". Why: " + why));
-        await t.Do("update till.orders set state = 'failed' where id = @Id and state = 'asked'", new { o.Id }); await Quiet(t, o.Id);
+        if (o.State == "asked") await GiveUp(t, o); await Quiet(t, o.Id);
         var e = new DoubtEntry(said.Order, $"{said.State} {said.Cents} {said.BackCents}");
         if ((said.State != "charged" || said.BackCents != 0) && o.State != "back" && !await t.One<bool>("select exists (select from till.doubt where order_id = @Id and word = @Word) or (select count(*) >= 20 from till.doubt where order_id = @Id and not judged)", new { o.Id, e.Word })) { await t.Journal("doubt", e); await SetDoubt(t, e); }
         return false;
@@ -59,10 +59,11 @@ public sealed partial class Books
     static Task<List<string>> Doubts(Tx t, long id) => t.Many<string>("select word from till.doubt where order_id = @id and not judged", new { id });
     /// <summary>Nothing more to ask the shop, unless a wish still waits.</summary>
     static Task Quiet(Tx t, long id) => t.Do("update till.orders set ask_at = null where id = @id and ask_at is not null and not exists (select from till.lot l where l.id = orders.id and l.hold = 'wish')", new { id });
-    static async Task Paid(Tx t, Order o)
+    async Task Paid(Tx t, Order o)
     {
         if (o.State is "paid" or "back") return;             // heard before; "back" is the last word
-        var e = new PaidEntry(o.Id.ToString()); await t.Journal("paid", e); await SetPaid(t, e, t.Now);
+        var late = o.State == "failed" && await Has(t, o.Account) + o.Coins > set.MostCoins;
+        var e = new PaidEntry(o.Id.ToString(), late ? true : null); await t.Journal("paid", e); await SetPaid(t, e, t.Now);
     }
     static async Task SetPaid(Tx t, PaidEntry e, DateTimeOffset at)
     {
@@ -70,6 +71,8 @@ public sealed partial class Books
         if (await t.Do("update till.orders set state = 'paid', ask_at = case when @back then @at else ask_at end, asks = case when @back then 0 else asks end where id = @id and state in ('asked', 'failed')", new { id, back, at }) != 1) return;
         await t.Do("insert into till.lot (id, account, bought, size, free, made, hold, hold_why, wishes) select id, account, true, coins, coins, @at, case when @back then 'wish' when " + Unjudged + " then 'staff' end, case when @back then 'over-limit' when " + Unjudged + " then 'odd-word' end, case when @back then 1 else 0 end from till.orders where id = @id", new { id, at, back });
     }
+    /// <summary>TILL-11: from now on its room is free for others, so it lies in the journal: a restore that forgot it would count an order that comes in late beside those that took its room.</summary>
+    static async Task GiveUp(Tx t, Order o) { var e = new FailedEntry(o.Id.ToString()); await t.Journal("failed", e); await SetFailed(t, e); }
     static Task SetFailed(Tx t, FailedEntry e) => t.Do("update till.orders set state = 'failed', ask_at = null where id = @id and state = 'asked'", new { id = long.Parse(e.Order) });
     public static Task Strange(Tx t, string order, string said) =>
         t.Do("insert into till.strange (order_no, said, at) values (@order, @said, @Now) on conflict do nothing", new { order = order.Length > 40 ? order[..40] : order, said, t.Now });
