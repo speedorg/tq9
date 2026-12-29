@@ -197,7 +197,11 @@ sealed class Commands
     /// <summary>Staff: may the sales go on, what waits, what needs a person.</summary>
     public async Task Till() => Show(await new Shopping(Here()).Send<TillAnswer>("/staff/till"));
     /// <summary>Staff give coins.</summary>
-    public async Task Gift([Argument] string who, [Argument] long coins, string reason = "test") => Show(await new Shopping(Here()).Send<OrderAnswer>("/staff/till/gift", new GiftAsk(Guid.NewGuid().ToString(), Account(Read(), who), coins, "vo", reason)));
+    public async Task Gift([Argument] string who, [Argument] long coins, string reason = "test")
+    {
+        var s = Here(); var a = Account(Read(), who); _ = (await new Client(s).Post<Yes>("/staff/known", new StaffAsk(a, "vo"), "Staff " + s.StaffKey)).Ok;
+        Show(await new Shopping(s).Send<OrderAnswer>("/staff/till/gift", new GiftAsk(Guid.NewGuid().ToString(), a, coins, "vo", reason)));
+    }
     /// <summary>Gives the pretend shop a bad day, as JSON; {} is a good one.</summary>
     /// <param name="mood">For example {"late":0.3,"lateBy":3,"lost":0.2,"twice":0.1,"never":0,"down":false}.</param>
     public async Task Shop([Argument] string mood) { await new Shopping(Here()).Mood(JsonSerializer.Deserialize<JsonElement>(mood)); Console.WriteLine("the shop has now: " + mood); }

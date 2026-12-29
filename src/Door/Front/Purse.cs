@@ -82,6 +82,14 @@ static class Purse
             return Say(new LooksAnswer(keys, text, until));
         }).WithMetadata(new May(Who.Player, "/v1/looks"));
 
+        // TILL-20: before staff give him coins his number is written down here, then the till may
+        app.MapPost("/staff/known", async (HttpContext h) =>
+        {
+            Requests.CheckStaff(h); var a = await Body<StaffAsk>(h); if (!Guid.TryParse(a.Account, out var id)) throw new Refuse(Refusals.BadRequest);
+            await Safely(h, async t => await h.Of<Accounts>().Take(t, id) != null && await h.Of<Accounts>().Lasts(t, id) != null ? 0 : throw new Refuse(Refusals.NoSuchAccount, 404));
+            var (status, _, _) = await h.Of<TillLine>().Ask("/v1/known", "{}", id, ""); return status == 200 ? Say(new Yes()) : throw new Refuse(Refusals.TryAgain, 503) { RetryAfter = 5 };
+        }).WithMetadata(new May(Who.Staff, "/staff/known"));
+
         foreach (var (path, buys) in new[] { ("/v1/purse", false), ("/v1/purse/wares", false), ("/v1/purse/buy", true), ("/v1/purse/finish", false), ("/v1/purse/spend", false), ("/v1/purse/give-back", false) })
             app.MapPost(path, async (HttpContext h) =>
             {

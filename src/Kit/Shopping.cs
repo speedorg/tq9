@@ -43,6 +43,10 @@ public sealed class Shopping(Stack s)
     public Task<Said<OrderAnswer>> Finish(Guid who, string order) => Send<OrderAnswer>("/v1/purse/finish", new OrderAsk(order), who);
     public Task<Said<SpendAnswer>> Spend(Guid who, string thing = "hat", long most = 1_000_000, Guid? request = null) => Send<SpendAnswer>("/v1/purse/spend", new SpendAsk((request ?? Guid.NewGuid()).ToString(), thing, most), who);
     public Task<Said<OrderAnswer>> GiveBack(Guid who, string order, string[]? ends = null) => Send<OrderAnswer>("/v1/purse/give-back", new GiveBackAsk(order, ends), who);
+    public Task<Said<OrderAnswer>> Found(Guid who, string reason, long coins = 10) => Send<OrderAnswer>("/v1/found", new FoundAsk(reason, coins), who);
+    public Task<Said<OrderAnswer>> Gift(Guid who, long coins) => Gift(new(Guid.NewGuid().ToString(), who.ToString(), coins, "tester", "sorry"));
+    /// <summary>The door names him first.</summary>
+    public async Task<Said<OrderAnswer>> Gift(GiftAsk a) { _ = (await Send<Yes>("/v1/known", null, Guid.Parse(a.Account))).Ok; return await Send<OrderAnswer>("/staff/till/gift", a); }
     public async Task<PurseAnswer> Purse(Guid who) => (await Send<PurseAnswer>("/v1/purse", null, who)).Ok;
     public async Task<TillAnswer> State() => (await Send<TillAnswer>("/staff/till")).Ok;
     static string Name(Guid who) => "buyer%41-" + who.ToString("N")[..8];
