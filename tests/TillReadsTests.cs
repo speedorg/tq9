@@ -54,6 +54,13 @@ public sealed class TillReads(TillShared s) : IClassFixture<TillShared>
         var w = (await T.Send<WaresAnswer>("/v1/purse/wares", null, kim)).Ok; Assert.Equal((null, Refusals.ClosedHere), (w.Price, w.NoPrice)); await T.Ordered(ann, currency: "USD");
         await Again("shut", Shut(false)); Assert.Equal("paid", (await T.Finish(kim, open)).Ok.State); await TillShared.Sound(T);
     }
+    /// <summary>Coins of a day that the next program gave him: they are his here too, and go first.</summary>
+    [Fact] public async Task FoundIsHis()
+    {
+        var kim = Guid.NewGuid(); await T.Bought(kim); await Again("found", new FoundEntry("4294967297", kim, "visit:2026-12-24", 10)); Assert.Equal(510, (await T.Purse(kim)).Coins);
+        Assert.Equal(new(10, 0, 290), (await T.Spend(kim)).Ok.From);
+        await Again("found", new FoundEntry("4294967298", kim, "visit", 10)); Assert.Equal(210, (await T.Purse(kim)).Coins); Assert.Contains((await T.State()).Strange, x => x.Said.Contains("on no day")); await TillShared.Sound(T);
+    }
     [Fact] public async Task LocksAndWhy()
     {
         var id = await T.Bought(Guid.NewGuid());
