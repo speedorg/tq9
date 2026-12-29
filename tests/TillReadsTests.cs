@@ -61,6 +61,12 @@ public sealed class TillReads(TillShared s) : IClassFixture<TillShared>
         Assert.Equal(new(10, 0, 290), (await T.Spend(kim)).Ok.From);
         await Again("found", new FoundEntry("4294967298", kim, "visit", 10)); Assert.Equal(210, (await T.Purse(kim)).Coins); Assert.Contains((await T.State()).Strange, x => x.Said.Contains("on no day")); await TillShared.Sound(T);
     }
+    /// <summary>What the next program put into his list and what he has seen of it.</summary>
+    [Fact] public async Task SeenIsGone()
+    {
+        var (kim, lee) = (Guid.NewGuid(), Guid.NewGuid()); foreach (var who in new[] { kim, lee }) { await T.Purse(who); await T.Stack.Sql($"insert into till.purse (account) values ('{who}') on conflict do nothing; insert into till.waits (account, why, lot, coins, ended, at) select '{who}', 'gift', n::text, 5, '{{}}', now() from generate_series(1, 2) n"); }
+        await Again("seen", new SeenEntry(kim, ["gift:1", "gift:9"])); Assert.Equal("2", await T.Stack.Ask<string>($"select string_agg(lot, ' ' order by lot) from till.waits where account = '{kim}'")); Assert.Equal(2, await T.Stack.Ask<long>($"select count(*) from till.waits where account = '{lee}'"));
+    }
     [Fact] public async Task LocksAndWhy()
     {
         var id = await T.Bought(Guid.NewGuid());
