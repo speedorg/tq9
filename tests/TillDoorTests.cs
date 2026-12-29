@@ -91,7 +91,7 @@ public sealed class TillDoorAlone
     {
         await using var o = await OwnTill.Make(); var (t, s, c) = (o.T, o.Stack, new Client(o.Stack) { Patience = 0 }); var kim = await o.Enter();
         if (paid) await Pays(c, t, kim);
-        else Say.Yes(await t.Send<OrderAnswer>("/staff/till/gift", new GiftAsk(Guid.NewGuid().ToString(), kim.Account, 50, "sam", "sorry")));
+        else Say.Yes(await t.Gift(Guid.Parse(kim.Account), 50));
         await DoorsAgain(s, named: false); foreach (var x in Stack.Copies) foreach (var even in new[] { false, true }) Say.Is(Refusals.TryAgain, await c.As<DeleteAnswer>(kim, "/v1/me/delete", new DeleteAsk(Guid.NewGuid().ToString(), even), x));
         Say.Yes(await c.Me(kim)); await DoorsAgain(s, named: true); Say.Is(Refusals.HasCoins, await c.Delete(kim)); Say.Yes(await c.Delete(kim, true));
     }
@@ -119,5 +119,14 @@ public sealed class TillDoorAlone
         s.Kill("till-b"); Say.Is(Refusals.TryAgain, await c.As<PurseAnswer>(kim, "/v1/purse")); Say.Is(Refusals.TryAgain, await c.Delete(kim)); Say.Yes(await c.Me(kim)); Assert.Equal("open", await s.StateOf());
         // "we do not know" is never "he has nothing"
         var city = await c.NewCity(kim); Say.Yes(await c.Pass(kim, city.Id)); Say.Is(Refusals.TryAgain, await c.As<LooksAnswer>(kim, "/v1/looks", new LooksAsk(city.Id)));
+    }
+    /// <summary>TILL-20: no coins of any origin before the door has the line that keeps his number.</summary>
+    [Fact] public async Task GiftKeepsTheNumber()
+    {
+        await using var o = await OwnTill.Make(); var (t, s, c) = (o.T, o.Stack, new Client(o.Stack)); s.KillAll(); await s.Backup(); foreach (var l in await s.StartAll()) Assert.StartsWith("READY", l); await TillShared.Ready(t);
+        var kim = await c.Enter("76561"); var gift = new GiftAsk(Guid.NewGuid().ToString(), kim.Account, 400, "tester", "sorry"); Say.Is(Refusals.NoSuchAccount, await t.Send<OrderAnswer>("/staff/till/gift", gift));
+        Task<Said<Yes>> Known(string who) => c.Post<Yes>("/staff/known", new StaffAsk(who, "tester"), "Staff " + s.StaffKey); Say.Is(Refusals.NoSuchAccount, await Known(Guid.NewGuid().ToString())); Say.Yes(await Known(kim.Account)); Say.Yes(await t.Send<OrderAnswer>("/staff/till/gift", gift));
+        s.KillAll(); await s.Restore(); foreach (var till in new[] { false, true }) { var (code, said) = await s.Open(till: till); Assert.True(code == 0, said); } foreach (var l in await s.StartAll()) Assert.StartsWith("READY", l);
+        var again = await c.Enter("76561"); Assert.Equal(kim.Account, again.Account); Assert.Equal(400, (await c.As<PurseAnswer>(again, "/v1/purse")).Ok.Coins); Say.Yes(await t.Send<OrderAnswer>("/staff/till/gift", gift)); Assert.Equal(400, (await c.As<PurseAnswer>(again, "/v1/purse")).Ok.Coins);
     }
 }
