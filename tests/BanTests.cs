@@ -167,7 +167,7 @@ public sealed class Rights(Shared s) : Backend(s)
             "/v1/seat/code" => new SeatCodeAsk(city.Id, key, new('a', 32), new('b', 32)), "/v1/seat/look" or "/v1/seat/confirm" => new SeatAsk("AB-CD-23"), "/v1/seat/pass" => new SeatPassAsk(Guid.NewGuid().ToString()),
             "/v1/looks" => new LooksAsk(city.Id), "/staff/bulk" => new BulkAsk(Guid.NewGuid().ToString(), "a.b.c", "t"), "/staff/place" => new PlaceAsk(Guid.NewGuid().ToString(), city.Id, "t", Back: true),
             "/v1/playing" => new PlayingAsk("x"), "/v1/alive" => new AliveAsk(1, 1, 1, "1"), "/staff/ban" => new BanAsk(Guid.NewGuid().ToString(), victim, "other", null, "t", null), "/staff/unban" => new UnbanAsk(Guid.NewGuid().ToString(), victim, "t"), "/staff/delete" or "/staff/known" => new StaffAsk(victim, "t"),
-            "/v1/purse" or "/v1/purse/wares" or "/v1/purse/buy" or "/v1/purse/finish" or "/v1/purse/spend" or "/v1/purse/give-back" => null,
+            "/v1/purse" or "/v1/purse/wares" or "/v1/purse/buy" or "/v1/purse/finish" or "/v1/purse/spend" or "/v1/purse/seen" or "/v1/purse/give-back" or "/v1/purse/share/open" or "/v1/purse/share/join" or "/v1/purse/share/leave" or "/v1/purse/share/close" => null,
             "/v1/trips/leave" or "/v1/trips/reserve" or "/v1/trips/return" or "/v1/trips/work" or "/v1/trips/done" or "/v1/trips/permission" or "/v1/trips/know" or "/v1/trips/know-part" or "/v1/word" or "/v1/trips/home" or "/v1/trips/where" or "/staff/trips/open" or "/staff/end" => null,
             _ => throw new InvalidOperationException("Rights does not know " + path),
         };

@@ -90,7 +90,7 @@ static class Purse
             var (status, _, _) = await h.Of<TillLine>().Ask("/v1/known", "{}", id, ""); return status == 200 ? Say(new Yes()) : throw new Refuse(Refusals.TryAgain, 503) { RetryAfter = 5 };
         }).WithMetadata(new May(Who.Staff, "/staff/known"));
 
-        foreach (var (path, buys) in new[] { ("/v1/purse", false), ("/v1/purse/wares", false), ("/v1/purse/buy", true), ("/v1/purse/finish", false), ("/v1/purse/spend", false), ("/v1/purse/give-back", false) })
+        foreach (var (path, buys) in new[] { ("/v1/purse", false), ("/v1/purse/wares", false), ("/v1/purse/buy", true), ("/v1/purse/finish", false), ("/v1/purse/spend", false), ("/v1/purse/give-back", false), ("/v1/purse/seen", false) })
             app.MapPost(path, async (HttpContext h) =>
             {
                 var me = await who(h); using var r = new StreamReader(h.Request.Body); var body = await r.ReadToEndAsync(h.RequestAborted);

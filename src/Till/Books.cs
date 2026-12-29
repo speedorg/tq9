@@ -146,6 +146,7 @@ public sealed partial class Books(TillSettings set)
     {
         await Hold(t, e.Account);
         await t.Do("insert into till.lot (id, account, bought, size, free, made) values (@id, @Account, false, @Coins, @Coins, @made)", new { id = long.Parse(e.Lot), e.Account, e.Coins, made });
+        await Waits(t, e.Account, "gift", e.Lot, e.Coins, [], made);
     }
     /// <summary>A person has looked at a lot that was paid back in part and lets it go on. Money that went back whole is never released: "let" books it, or a give-back for this one.</summary>
     /// <param name="back">So many cents he saw go back. More by now = look again.</param>
