@@ -10,8 +10,13 @@ static class KeptForm
     /// <summary>A place of its own for a build: both have types of the same names.</summary>
     sealed class Build(string folder) : AssemblyLoadContext(isCollectible: true)
     {
-        public Assembly Of(string name) => LoadFromAssemblyPath(Path.Combine(folder, name + ".dll"));
-        protected override Assembly? Load(AssemblyName name) => name.Name!.StartsWith("Online.") ? Of(name.Name) : null;
+        public Assembly Of(string name) => LoadFromAssemblyPath(At(name));
+        string At(string name) => Path.Combine(folder, name + ".dll");
+        protected override Assembly? Load(AssemblyName name)
+        {
+            if (name.Name!.StartsWith("Online.")) return Of(name.Name);
+            try { return Default.LoadFromAssemblyName(name); } catch (FileNotFoundException) when (File.Exists(At(name.Name))) { return Of(name.Name); }
+        }
     }
     public static Dictionary<string, string[]> Of(string folder)
     {
@@ -23,11 +28,11 @@ static class KeptForm
             foreach (var x in t.GenericTypeArguments) Keep(x);
             if (t.HasElementType) { Keep(t.GetElementType()!); return; }
             if (t.IsEnum || t.Assembly.GetName().Name?.StartsWith("Online.") != true || kept.ContainsKey(t.FullName!)) return;
-            var fields = t.GetProperties(BindingFlags.Public | BindingFlags.Instance); kept[t.FullName!] = [.. fields.Select(f => $"{f.Name}: {f.PropertyType}").Order(StringComparer.Ordinal)];
+            var fields = t.GetProperties(BindingFlags.Public | BindingFlags.Instance); var nulls = new NullabilityInfoContext(); kept[t.FullName!] = [.. fields.Select(f => $"{f.Name}: {f.PropertyType}" + (!f.PropertyType.IsValueType && nulls.Create(f).ReadState == NullabilityState.Nullable ? "?" : "")).Order(StringComparer.Ordinal)];
             foreach (var f in fields) Keep(f.PropertyType);
         }
     }
-    /// <summary>"+ GiftEntry.Text: String" = today's has it and yesterday's does not, "- " = the other way round. A type that only today's knows belongs to a kind that only today's knows.</summary>
+    /// <summary>"+ GiftEntry.Text: String" = today's has it and yesterday's does not, "- " = the other way round. A type that only today's knows stands there by its name alone.</summary>
     public static string[] Differences(Dictionary<string, string[]> old, Dictionary<string, string[]> now) =>
-        [.. old.SelectMany(o => now.GetValueOrDefault(o.Key, []) is var has ? has.Except(o.Value).Select(f => $"+ {o.Key}.{f}").Concat(o.Value.Except(has).Select(f => $"- {o.Key}.{f}")) : [])];
+        [.. old.SelectMany(o => now.GetValueOrDefault(o.Key, []) is var has ? has.Except(o.Value).Select(f => $"+ {o.Key}.{f}").Concat(o.Value.Except(has).Select(f => $"- {o.Key}.{f}")) : []), .. now.Keys.Except(old.Keys).Select(k => "+ " + k)];
 }

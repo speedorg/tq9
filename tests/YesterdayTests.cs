@@ -31,9 +31,9 @@ public sealed class Yesterday
             if (e.ValueKind == JsonValueKind.Object) foreach (var p in e.EnumerateObject()) { Assert.True(known.Contains(p.Name.ToLowerInvariant()), $"{at}.{p.Name}: yesterday's program does not know this field. Read it now, and write it in the next release"); Look(p.Value, all, at + "." + p.Name); }
         }
     }
-    /// <summary>What differs and may: "+ Online.Till.GiftEntry.Text: System.String" is read and not yet written, "- ..." yesterday's program can do without. The next release takes them out.</summary>
-    static readonly string[] Agreed = [];
-    static string Coins(PurseAnswer p) => Json1(new { p.Coins, p.Frozen, Things = p.Things.Select(x => (x.Id, x.Thing, x.Coins).ToString()), Orders = p.Orders.Select(x => (x.Order, x.Pack, x.Coins, x.State, x.Hold).ToString()) });
+    /// <summary>What differs and may: "+ Online.Till.GiftEntry.Text: System.String" is read and not yet written, "- ..." yesterday's program can do without. What yesterday's knows by now can be taken out at any time.</summary>
+    static readonly string[] Agreed = ["+ Online.Communities.CloseEntry"];
+    static string Coins(PurseAnswer p) => Json1(new { p.Coins, p.Frozen, Things = p.Things.Select(x => (x.Id, x.Thing, x.Coins, x.Since.UtcTicks).ToString()), Orders = p.Orders.Select(x => (x.Order, x.Pack, x.Coins, x.Cents, x.State, x.Hold, x.Made.UtcTicks).ToString()) });
     static string Json1<T>(T x) => JsonSerializer.Serialize(x);
 
     /// <summary>What must be the same whoever is asked.</summary>
@@ -120,7 +120,7 @@ public sealed class Yesterday
             Assert.Empty(read.Except(Kinds(Path.Combine(Pg.Root, reader))));                       // what yesterday's has written, today's can read
         }
         var (old, now) = (KeptForm.Of(Stack.Yesterday!), KeptForm.Of(AppContext.BaseDirectory)); Assert.True(old.Count > 25);
-        Assert.Equal(Agreed.Order(StringComparer.Ordinal), KeptForm.Differences(old, now).Order(StringComparer.Ordinal));       // read a new field first and name it in Agreed; write it in the next release
+        Assert.Empty(KeptForm.Differences(old, now).Except(Agreed));       // read a new field first and name it in Agreed; write it in the next release
     }
     static HashSet<string> Kinds(string reader)
     {
