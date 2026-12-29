@@ -123,6 +123,10 @@ public sealed class Places(DoorSettings set, Signers signers)
         if (n == 0) return;                                        // the copy that was put back is older than the community
         await t.Do("insert into communities.news (community, n, kind, person, until, entry, at, deletion, taken) values (@community, @n, @kind, @person, @until, @Entry, @Now, @deletion, @taken)", new { community, n, kind, person, until, t.Entry, t.Now, deletion, taken });
     }
+    /// <summary>How far the changes of the till are told on.</summary>
+    public Task<long> Mark(Tx t) => t.One<long>("select mark from communities.told");
+    /// <summary>False = the other copy was faster (OUT-4).</summary>
+    public async Task<bool> Moved(Tx t, long n) => await t.Do("update communities.told set mark = @n where mark < @n", new { n }) == 1;
     /// <summary>The city says with its question which news it knows. One that would not understand that something was taken back gets no statement with something bought in it.</summary>
     public Task Knows(Tx t, Guid community, bool looks) => t.Do("update communities.community set knows_looks = @looks where id = @community and knows_looks <> @looks", new { community, looks });
     public Task<bool> KnowsLooks(Tx t, Guid community) => t.One<bool>("select knows_looks from communities.community where id = @community", new { community });

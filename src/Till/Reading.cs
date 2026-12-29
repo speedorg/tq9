@@ -25,7 +25,8 @@ public sealed partial class Books
                 with recursive had as ((select sku from till.spending where ended is null order by sku limit 1)
                     union all select (select s.sku from till.spending s where s.ended is null and s.sku > had.sku order by s.sku limit 1) from had where had.sku is not null)
                 select sku from had where sku is not null and not exists (select from till.thing g where g.sku = had.sku) limit 200
-                """)], await Backs(t), await t.One<long?>(InForce), await Missing(t) ? true : null, await WhatIsShut(t));
+                """)], await Backs(t), await t.One<long?>(InForce), await Missing(t) ? true : null, await WhatIsShut(t),
+            await t.One<DateTimeOffset?>("select min(at) from till.change where n > (select fetched from till.out) and at < @before", new { before = t.Now.AddMinutes(-10) }));
     }
 
     /// <summary>TILL-25: how it stands, and once the money went back the receipt, the same one whenever he asks.</summary>
