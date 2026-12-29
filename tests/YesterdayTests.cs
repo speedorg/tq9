@@ -32,7 +32,7 @@ public sealed class Yesterday
         }
     }
     /// <summary>What differs and may: "+ Online.Till.GiftEntry.Text: System.String" is read and not yet written, "- ..." yesterday's program can do without. What yesterday's knows by now can be taken out at any time.</summary>
-    static readonly string[] Agreed = ["+ Online.Communities.CloseEntry"];
+    static readonly string[] Agreed = ["+ Online.Communities.CloseEntry", "+ Online.Till.BackEntry.Why: System.String?", "+ Online.Till.HoldEntry.Ends: System.String[]?", "+ Online.Till.HoldEntry.Said: System.String?", "+ Online.Till.LockEntry", "+ Online.Till.UnlockEntry"];
     static string Coins(PurseAnswer p) => Json1(new { p.Coins, p.Frozen, Things = p.Things.Select(x => (x.Id, x.Thing, x.Coins, x.Since.UtcTicks).ToString()), Orders = p.Orders.Select(x => (x.Order, x.Pack, x.Coins, x.Cents, x.State, x.Hold, x.Made.UtcTicks).ToString()) });
     static string Json1<T>(T x) => JsonSerializer.Serialize(x);
 

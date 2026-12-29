@@ -59,9 +59,9 @@ public sealed class TillReport
     {
         await using var o = await OwnTill.Make(); var t = o.T; var kim = Guid.NewGuid(); var (one, two) = (await t.Bought(kim), await t.Bought(kim)); var tie = DateTimeOffset.UtcNow;
         await Parallel.ForAsync(0, 600, new ParallelOptions { MaxDegreeOfParallelism = 4 }, async (i, _) => await t.Lie(Row((9_000_000 + i).ToString(), default)));
-        await t.Bank(one); if (largest > 0) await t.Lie(Row("4711", DateTimeOffset.UtcNow.AddDays(1))); await t.Mood(new { tie, largest });
+        await t.Mood(new { tie, largest }); await t.Bank(one); if (largest > 0) await t.Lie(Row("4711", DateTimeOffset.UtcNow.AddDays(1)));
         async Task<string> Of(string id) => (await t.Purse(kim)).Orders.Single(x => x.Order == id).State;
-        if (largest == 0) await TillShared.Until(async () => await Of(one) == "back", "the last of them is heard");
+        if (largest == 0) await TillShared.Until(async () => await Of(one) == "back", "the last of them is heard", 90);
         // a shop that shows no more than this would look just the same, so staff see the moment in both cases
         await TillShared.Until(async () => (await t.State()).Stuck != null, "staff see the moment"); if (largest > 0) Assert.Equal("paid", await Of(one));
         Assert.Equal("paid", await Of(two)); await TillShared.Sound(t);

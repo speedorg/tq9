@@ -74,6 +74,8 @@ public sealed partial class Books
             case "doubt": { var e = Of<DoubtEntry>(); if (await Known(e.Order)) await SetDoubt(t, e); break; }
             case "free": { var e = Of<FreeEntry>(); if (await Known(e.Order)) await SetFree(t, e); break; }
             case "back": { var e = Of<BackEntry>(); if (await Known(e.Order)) await SetBack(t, e, a.At); break; }
+            case "lock": { var e = Of<LockEntry>(); if (await Known(e.Order)) await SetLock(t, e, a.At); break; }
+            case "unlock": { var e = Of<UnlockEntry>(); if (await Known(e.Order)) await SetUnlock(t, e); break; }
             case "sales": await SetSales(t, Of<SalesEntry>()); break;
             case "let": break;                                                   // an hour that is over; whoever still wants it says so again
             case "gift": await SetGift(t, Of<GiftEntry>(), a.At); break;

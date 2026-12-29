@@ -197,7 +197,7 @@ FAULTS = [  # line of SPEC, name, tests that must fail, [(file, old, new)]
  ('TILL-10', 'floodForgets', ['TillTrouble.Flood'], [(T+'Hearing.cs', 'waits = lot.HoldWhy == "many-backs"', 'waits = false')]),
  ('TILL-7', 'lateReleaseCounts', ['TillBack.PartGoes'], [(T+'Books.cs', 'if (await t.Did(request, "free", "order", id.ToString())) return; ', ''), (T+'Books.cs', 'await t.Journal("free", e, request);', 'await t.Journal("free", e);')]),
  ('TILL-9', 'shutIsForgotten', ['TillRestore.ShutStays'], [(T+'Books.cs', 'await t.Journal("sales", e, request); ', '')]),
- ('TILL-11', 'chargesOldOrders', ['TillTrouble.OldOrder'], [(T+'Program.cs', 'if (state != "failed" && salesOpen && young) try', 'if (salesOpen) try')]),
+ ('TILL-11', 'chargesOldOrders', ['TillTrouble.OldOrder'], [(T+'Program.cs', 'if (state != "failed" && salesOpen && young && !locked) try', 'if (salesOpen) try')]),
  ('TILL-7', 'paysAfterTheBank', ['TillTrouble.BankWas'], [(T+'Program.cs', ' || now.State == "back") return;', ') return;')]),
  ('TILL-7', 'paysAnySum', ['TillTrouble.WrongSum'], [(T+'Program.cs', 'if (!await Hear(now) || now', 'await Hear(now); if (now')]),
  ('TILL-9', 'openBeforeItHeard', ['TillRestore.FromThe'], [(T+'Program.cs', 'is null and heard is not null and why', 'is null and why'), (T+'Reading.cs', 'until is not null and heard is not null then', 'until is not null then')]),
@@ -288,7 +288,7 @@ FAULTS = [  # line of SPEC, name, tests that must fail, [(file, old, new)]
  ('DEL-6', 'deletesBesideAnOrder', ['TillDoor.CoinsDoNot'], [('src/Door/Front/Requests.cs', 'if (await h.Of<Accounts>().Buying(t, me.Account, then))', 'if (false)')]),
  ('DEL-6', 'missingTillOwesNothing', ['TillDoorAlone.TillNot'], [('src/Door/Front/Requests.cs', 'if (!h.Of<TillLine>().There && await', 'if (false && await')]),
  ('DEL-6', 'oldCardForgetsBuyer', ['TillDoorAlone.Paying'], [('src/Door/Front/Requests.cs', 'await h.Of<Accounts>().Bought(t, me.Account) ? throw new Refuse(Refusals.SessionOver, 401) : (null, none)', '(null, none)')]),
- ('TILL-9', 'chargesWhileShut', ['TillTrouble.ShutTakes'], [(T+'Program.cs', 'if (state != "failed" && salesOpen && young) try', 'if (state != "failed" && young) try')]),
+ ('TILL-9', 'chargesWhileShut', ['TillTrouble.ShutTakes'], [(T+'Program.cs', 'if (state != "failed" && salesOpen && young && !locked) try', 'if (state != "failed" && young && !locked) try')]),
  ('TILL-4', 'unknownStaysOpen', ['TillBuy.UnknownStateEnds'], [(T+'Hearing.cs', 'when o.State != "back": return', 'when o.State is "paid" or "failed": return')]),
  ('TILL-4', 'unknownAfterTheEnd', ['TillBuy.UnknownStateAfter'], [(T+'Hearing.cs', 'when o.State != "back": return', 'when o.State is "asked" or "paid": return')]),
  ('DEL-6', 'doubtIsNothing', ['TillDoor.CoinsDo'], [('src/Door/Front/Purse.cs', 'o.State == "failed" && o.Hold != null', 'false')]),
@@ -333,6 +333,9 @@ FAULTS = [  # line of SPEC, name, tests that must fail, [(file, old, new)]
  ('TILL-22', 'closedIsHidden', ['TillWares.ShownBut'], [(T+'Reading.cs', 'from till.thing where shown order', 'from till.thing where shown and for_sale order')]),
  ('TILL-22', 'priceMayMiss', ['TillWares.NoPrice'], [('db/015-wares.sql', ', add constraint priced check (coins is not null or not for_sale)', '')]),
  ('TILL-22', 'namelessInSilence', ['TillWares.ShownBut'], [(T+'Reading.cs', 'where sku is not null and not exists (', 'where false and not exists (')]),
+ ('SHELL-19', 'lockIsNothing', ['TillReads.LockIsObeyed'], [(T+'Books.cs', 'if (await Locked(t, account)) throw', 'if (false) throw')]),
+ ('SHELL-19', 'chargesTheLocked', ['TillReads.LockIsObeyed'], [(T+'Program.cs', 'salesOpen && young && !locked) try', 'salesOpen && young) try')]),
+ ('SHELL-19', 'judgedLocksAgain', ['TillReads.LocksAndWhy'], [(T+'Locks.cs', 'on conflict do nothing', 'on conflict (order_id, why) do update set judged = false')]),
  ('DEL-6', 'orderIsNothing', ['TillDoor.CoinsDo'], [('src/Door/Front/Purse.cs', ' || p.Orders.Any(o => o.State == "asked")', '')]),
 ]
 
