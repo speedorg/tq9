@@ -25,7 +25,6 @@ public sealed partial class Books
 
     public async Task<PurseAnswer> Purse(Tx t, Guid account)
     {
-        // the orders first: one that is paid in between then stands there as under way, never as nothing
         var orders = await t.Many<Order>(OrderRow + " where account = @account and (state <> 'failed' or made > @from) order by made desc, id", new { account, from = t.Now.AddDays(-30) }); var lots = await t.Many<Lot>(LotRow + " where account = @account and not gone order by made, id", new { account });
         var odd = await t.Many<long>("select distinct d.order_id from till.doubt d join till.orders o on o.id = d.order_id where o.account = @account and o.state = 'failed' and not d.judged", new { account });
         var things = await t.Many<(Guid Id, string Sku, long Coins, DateTimeOffset Made)>("select id, sku, coins, made from till.spending where account = @account and ended is null order by made desc, id", new { account });

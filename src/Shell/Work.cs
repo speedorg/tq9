@@ -76,13 +76,13 @@ public sealed class Work(NpgsqlDataSource db, TimeProvider clock, Chance chance,
     public NpgsqlDataSource Db => db;
 
     /// <summary>Yes is said after the commit (SHELL-1). A clash of two acts is tried again, a refusal undoes everything.</summary>
-    public async Task<T> In<T>(Func<Tx, Task<T>> act, bool replaying = false, CancellationToken stop = default)
+    public async Task<T> In<T>(Func<Tx, Task<T>> act, bool replaying = false, CancellationToken stop = default, bool snapshot = false)
     {
         for (var turn = 1; ; turn++)
             try
             {
                 await using var c = await db.OpenConnectionAsync(stop);
-                await using var t = await c.BeginTransactionAsync(IsolationLevel.ReadCommitted, stop);
+                await using var t = await c.BeginTransactionAsync(snapshot ? IsolationLevel.RepeatableRead : IsolationLevel.ReadCommitted, stop);
                 var r = await act(new Tx(c, t, clock.GetUtcNow(), chance, set.Books) { Replaying = replaying });
                 using (Trace.StartActivity("commit")) await t.CommitAsync(CancellationToken.None);
                 return r;
