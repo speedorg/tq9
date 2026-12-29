@@ -76,7 +76,7 @@ public sealed partial class Books
     // ---------------------------------------------------------------- giving back
 
     /// <summary>TILL-7: the lot is frozen and the wish written, here and in the journal; only then the shop is called. Nothing is given back on any other road.</summary>
-    public async Task Wish(Tx t, long id, Guid? account, string? by, Guid? request = null)
+    public async Task Wish(Tx t, long id, Guid? account, string? by, Guid? request = null, string[]? ends = null)
     {
         if (await Held(t, id) is not { } o || account is { } a && a != o.Account) throw new Refuse(Refusals.NoSuchOrder, 404);
         if (request is { } r && await t.Did(r, "hold", "order", id.ToString()) || o.State == "back") return;       // sent late once more: it does not wish again after a no
@@ -84,9 +84,12 @@ public sealed partial class Books
         if (l.Hold == "wish" && by == null) return;
         if (l.Hold != null && by == null) throw new Refuse(Refusals.Frozen, 409);
         if (by == null && (l.Denied || o.Made < t.Now.AddDays(-set.WishDays))) throw new Refuse(Refusals.TooLate, 409);
-        var e = new HoldEntry(id.ToString(), "wish", null, o.PartCents, by); await t.Journal("hold", e, request); await SetHold(t, e);
+        // TILL-25: he said yes to a list. From here on nothing new can hang on this lot, so what ends is this list, or less if something of it ends by itself
+        if (ends != null && !(await Hangs(t, id)).Order(StringComparer.Ordinal).SequenceEqual(ends.Order(StringComparer.Ordinal))) throw new Refuse(Refusals.LookAgain, 409);
+        var e = new HoldEntry(id.ToString(), "wish", null, o.PartCents, by, Ends: ends); await t.Journal("hold", e, request); await SetHold(t, e);
         await t.Do("update till.orders set ask_at = @at, asks = 0 where id = @id", new { id, at = by == null ? t.Now.AddSeconds(set.ShopSeconds * 4) : t.Now });       // his own request calls the shop at once; the queue only if that dies
     }
+    static Task<List<string>> Hangs(Tx t, long lot) => t.Many<string>("select s.id::text from till.part p join till.spending s on s.id = p.spending where p.lot = @lot and s.ended is null", new { lot });
     static async Task SetHold(Tx t, HoldEntry e)
     {
         var id = long.Parse(e.Order);

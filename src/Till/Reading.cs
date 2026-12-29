@@ -28,13 +28,21 @@ public sealed partial class Books
                 """)], await Backs(t));
     }
 
+    /// <summary>TILL-25: how it stands, and once the money went back the receipt, the same one whenever he asks.</summary>
+    public static async Task<OrderAnswer> Answer(Tx t, long id, Guid account) => new(id.ToString(), await StateOf(t, id, account), (await Receipts(t, account, id)).GetValueOrDefault(id));
+    static async Task<Dictionary<long, Receipt>> Receipts(Tx t, Guid account, long? id = null) =>
+        (await t.Many<(long Id, DateTimeOffset At, long Cents)>("select id, back_at, cents from till.orders where account = @account and state = 'back' and (@id::bigint is null or id = @id)", new { account, id })).ToDictionary(r => r.Id, r => new Receipt(r.Id.ToString(), r.At, r.Cents));
+
     public async Task<PurseAnswer> Purse(Tx t, Guid account)
     {
         var orders = await t.Many<Order>(OrderRow + " where account = @account and (state <> 'failed' or made > @from) order by made desc, id", new { account, from = t.Now.AddDays(-30) }); var lots = await t.Many<Lot>(LotRow + " where account = @account and not gone order by made, id", new { account });
         var odd = await t.Many<long>("select distinct d.order_id from till.doubt d join till.orders o on o.id = d.order_id where o.account = @account and o.state = 'failed' and not d.judged", new { account });
         var things = await t.Many<(Guid Id, string Sku, long Coins, DateTimeOffset Made)>("select id, sku, coins, made from till.spending where account = @account and ended is null order by made desc, id", new { account });
+        var hangs = (await t.Many<(long Lot, string Id)>("select p.lot, s.id::text from till.spending s join till.part p on p.spending = s.id join till.lot l on l.id = p.lot where s.account = @account and s.ended is null and l.bought order by s.made, s.id", new { account })).ToLookup(x => x.Lot, x => x.Id);
+        var receipts = await Receipts(t, account);
+        DateTimeOffset? Until(Order o) => lots.FirstOrDefault(l => l.Id == o.Id) is { Hold: null, Denied: false } && o.Made >= t.Now.AddDays(-set.WishDays) ? o.Made.AddDays(set.WishDays) : null;       // the same rule as in Wish
         return new(lots.Where(l => l.Hold == null).Sum(l => l.Free), lots.Where(l => l.Hold != null).Sum(l => l.Free), [.. things.Select(x => new PurseThing(x.Id.ToString(), x.Sku, x.Coins, x.Made))],
-            [.. orders.Select(o => new PurseOrder(o.Id.ToString(), o.Pack, o.Coins, o.Cents, o.State, lots.FirstOrDefault(l => l.Id == o.Id)?.Hold ?? (odd.Contains(o.Id) ? "staff" : null), o.Made))]);
+            [.. orders.Select(o => new PurseOrder(o.Id.ToString(), o.Pack, o.Coins, o.Cents, o.State, lots.FirstOrDefault(l => l.Id == o.Id)?.Hold ?? (odd.Contains(o.Id) ? "staff" : null), o.Made, Until(o), [.. hangs[o.Id]], receipts.GetValueOrDefault(o.Id)))]);
     }
     public async Task<WaresAnswer> Wares(Tx t) => new([.. await t.Many<Pack>("select sku, coins, cents from till.pack where for_sale order by coins, sku")], [.. await t.Many<Thing>("select sku, coins, for_sale as forsale from till.thing where shown order by sku")]);
 
