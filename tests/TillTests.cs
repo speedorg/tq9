@@ -47,6 +47,21 @@ public sealed class TillBuy(TillShared s) : IClassFixture<TillShared>
         Assert.All(await Task.WhenAll(Enumerable.Range(0, 20).Select(_ => T.Finish(kim, order))), a => Assert.Equal("paid", a.Ok.State));
         var p = await T.Purse(kim); Assert.Equal(500, p.Coins); Assert.Equal("paid", Assert.Single(p.Orders).State); Say.Is(Refusals.BadRequest, await T.Buy(kim, "middle", 999, request)); await TillShared.Sound(T);
     }
+    [Fact] public async Task RepeatedReportLeavesPaidRowAlone()
+    {
+        var id = await T.Bought(Guid.NewGuid()); var sale = (await T.Sales()).Single(x => x.Order == id);
+        var report = new ShopOrder(id, sale.State, sale.Cents, sale.BackCents, sale.At);
+        await using var db = NpgsqlDataSource.Create(await T.Stack.AdminLine());
+        var set = new TillSettings(); var books = new Books(set);
+        await new Work(db, TimeProvider.System, new Chance(), set).In(async t =>
+        {
+            // even an update that sets null to null gives the row a new place
+            Task<string?> Row() => t.One<string>("select ctid::text from till.orders where id = @id and ask_at is null", new { id = long.Parse(id) });
+            Assert.True(await books.Hear(t, report)); var first = await Row(); Assert.NotNull(first);
+            Assert.True(await books.Hear(t, report)); Assert.Equal(first, await Row());
+            return 0;
+        }, stop: Stop);
+    }
     [Fact] public async Task NothingWithoutHisYes()
     {
         var kim = Guid.NewGuid(); var a = (await T.Buy(kim)).Ok; Assert.Equal("asked", (await T.Finish(kim, a.Order)).Ok.State); Assert.Equal(0, (await T.Purse(kim)).Coins);
@@ -69,6 +84,34 @@ public sealed class TillBuy(TillShared s) : IClassFixture<TillShared>
         var kim = Guid.NewGuid(); var o = (await T.Buy(kim)).Ok.Order; await T.Lie(new(o, "", "small", "charged", 1, 0, 0, true, default)); Assert.Equal("failed", (await T.Finish(kim, o)).Ok.State); Assert.Equal(0, (await T.Purse(kim)).Coins);
         await T.Lie(new("9223372036854775806", "", "small", "charged", 499, 0, 0, true, default)); await T.Lie(new("rubbish", "", "small", "charged", 499, 0, 0, true, default));
         await TillShared.Until(async () => (await T.State()).Strange.Select(x => x.Order).Intersect([o, "9223372036854775806", "rubbish"]).Count() == 3, "staff see all three");
+    }
+    [Fact] public async Task UnknownStateAfterTheEndIsKept()
+    {
+        var kim = Guid.NewGuid(); var id = (await T.Buy(kim)).Ok.Order;
+        var begun = (await T.Sales()).Single(x => x.Order == id);
+        foreach (var state in new[] { "failed", "unknown" }) { await T.Lie(begun with { State = state }); Assert.Equal("failed", (await T.Finish(kim, id)).Ok.State); }
+        await T.Lie(begun with { State = "charged", Agreed = true });
+        Assert.Equal("paid", (await T.Finish(kim, id)).Ok.State);
+        var p = await T.Purse(kim); Assert.Equal((0, 500), (p.Coins, p.Frozen));
+    }
+    [Fact] public async Task UnknownStateEndsAnOpenOrder()
+    {
+        var kim = Guid.NewGuid(); var id = (await T.Buy(kim)).Ok.Order;
+        var begun = (await T.Sales()).Single(x => x.Order == id);
+        await T.Lie(begun with { State = "unknown" });
+        Assert.Equal("failed", (await T.Finish(kim, id)).Ok.State);
+        Assert.Contains((await T.State()).Strange, x => x.Order == id && x.Said.Contains("unknown"));
+
+        await T.Lie(begun with { Agreed = true });
+        Assert.Equal("failed", (await T.Finish(kim, id)).Ok.State);
+        Assert.Equal("begun", (await T.Sales()).Single(x => x.Order == id).State);
+        Assert.Equal(0, (await T.Purse(kim)).Coins);
+
+        await T.Lie(begun with { State = "charged", Agreed = true });
+        for (var i = 0; i < 2; i++) Assert.Equal("paid", (await T.Finish(kim, id)).Ok.State);
+        var p = await T.Purse(kim); Assert.Equal((0, 500), (p.Coins, p.Frozen));
+        Say.Yes(await T.Send<Yes>("/staff/till/release", new ReleaseAsk(Guid.NewGuid().ToString(), id, 0, "tester", ["unknown 499 0"])));
+        Assert.Equal(500, (await T.Purse(kim)).Coins);
     }
 }
 

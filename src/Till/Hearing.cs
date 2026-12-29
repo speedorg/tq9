@@ -33,8 +33,8 @@ public sealed partial class Books
                 }
                 break;
             case "back": await Back(t, o); return true;
-            case not ("none" or "begun" or "failed") when o.State == "paid": return await Odd(t, o, said);
-            default: if (o.State == "asked" && o.Made < t.Now.AddDays(-1)) await t.Do("update till.orders set state = 'failed', ask_at = null where id = @id", new { id }); await Strange(t, said.Order, "a word we do not know: " + said.State); return false;
+            case not ("none" or "begun" or "failed") when o.State != "back": return await Odd(t, o, said);
+            default: await Strange(t, said.Order, "a word we do not know: " + said.State); return false;
         }
         await Quiet(t, id); return true;
     }
@@ -57,7 +57,7 @@ public sealed partial class Books
     const string Unjudged = "exists (select from till.doubt where order_id = @id and not judged)";
     static Task<List<string>> Doubts(Tx t, long id) => t.Many<string>("select word from till.doubt where order_id = @id and not judged", new { id });
     /// <summary>Nothing more to ask the shop, unless a wish still waits.</summary>
-    static Task Quiet(Tx t, long id) => t.Do("update till.orders set ask_at = null where id = @id and not exists (select from till.lot l where l.id = orders.id and l.hold = 'wish')", new { id });
+    static Task Quiet(Tx t, long id) => t.Do("update till.orders set ask_at = null where id = @id and ask_at is not null and not exists (select from till.lot l where l.id = orders.id and l.hold = 'wish')", new { id });
     static async Task Paid(Tx t, Order o)
     {
         if (o.State is "paid" or "back") return;             // heard before; "back" is the last word
