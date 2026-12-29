@@ -98,7 +98,7 @@ public sealed partial class Books
     static async Task SetHold(Tx t, HoldEntry e)
     {
         var id = long.Parse(e.Order);
-        await t.Do("update till.lot set wishes = wishes + case when @Hold = 'wish' and (hold is distinct from 'wish' or @By::text is not null) then 1 else 0 end, hold = @Hold, hold_why = @Why, denied = denied or @Denied where id = @id and not gone", new { id, e.Hold, e.Why, e.Denied, e.By });
+        await t.Do("update till.lot set wishes = wishes + case when @Hold = 'wish' and (hold is distinct from 'wish' or @By::text is not null) then 1 else 0 end, his_wish = @Hold = 'wish' and case when hold = 'wish' then his_wish else @By::text is null end, hold = @Hold, hold_why = @Why, denied = denied or @Denied where id = @id and not gone", new { id, e.Hold, e.Why, e.Denied, e.By });
         await t.Do("update till.orders set part_cents = greatest(part_cents, @PartCents), ask_at = case when @Hold = 'wish' then ask_at end, back_why = coalesce(@Said, back_why) where id = @id", new { id, e.PartCents, e.Hold, e.Said });
     }
     /// <summary>The shop said no for good: the coins are free again, and he cannot wish it a second time. If a part went back before, a person looks at it again.</summary>
@@ -141,6 +141,9 @@ public sealed partial class Books
         var hit = await t.Many<Guid>("select s.id from till.spending s join till.part p on p.spending = s.id where p.lot = @id and s.ended is null", new { id });
         await t.Do("update till.lot l set free = l.free + x.coins from (select lot, sum(coins)::bigint as coins from till.part where spending = any(@hit) group by lot) x where l.id = x.lot and l.id <> @id and not l.gone", new { hit = hit.ToArray(), id });
         await t.Do("update till.spending set ended = @at where id = any(@hit)", new { hit = hit.ToArray(), at });
+        await t.Do("update till.lot set his_wish = exists (select from till.journal where kind = 'hold' and body->>'order' = @Order and body->>'hold' = 'wish' and body->>'by' is null) where id = @id and hold = 'wish' and his_wish is null", new { id, e.Order });
+        if (await t.One<(Guid Account, long Size)?>("select account, size from till.lot where id = @id and not gone and not (hold is not distinct from 'wish' and his_wish)", new { id }) is { } news)
+            await Waits(t, news.Account, "back", e.Order, news.Size, [.. await t.Many<string>("select sku from till.spending where id = any(@hit) order by made, id", new { hit = hit.ToArray() })], at);
         await t.Do("update till.lot set free = 0, gone = true, hold = null, hold_why = null where id = @id", new { id });
     }
 }

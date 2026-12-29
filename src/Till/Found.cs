@@ -42,5 +42,6 @@ public sealed partial class Books
         await Hold(t, e.Account); var lot = long.Parse(e.Lot);
         await t.Do("insert into till.lot (id, account, bought, found, size, free, made) values (@lot, @Account, false, true, @Coins, @Coins, @made)", new { lot, e.Account, e.Coins, made });
         await t.Do("insert into till.found (account, day, reason, coins, lot) values (@Account, @day, @Reason, @Coins, @lot)", new { e.Account, day, e.Reason, e.Coins, lot });
+        await Waits(t, e.Account, "found", e.Lot, e.Coins, [], made);
     }
 }
