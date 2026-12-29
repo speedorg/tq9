@@ -47,3 +47,8 @@ leave stayNotLogged HisLastWordCounts breaks
 leave oldWordOpens OldWordsOpenNothing breaks
 leave lateAskIsNew HisLastWordCounts breaks
 leave stayNamesNone HisLastWordCounts breaks
+limit none all holds
+limit lateOverTheLimit NotOver breaks
+limit heldNotCounted NotOver breaks
+limit failNotLogged NotOver breaks
+limit wishNotInTheLine WishStays breaks
