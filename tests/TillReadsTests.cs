@@ -67,6 +67,19 @@ public sealed class TillReads(TillShared s) : IClassFixture<TillShared>
         var (kim, lee) = (Guid.NewGuid(), Guid.NewGuid()); foreach (var who in new[] { kim, lee }) { await T.Purse(who); await T.Stack.Sql($"insert into till.purse (account) values ('{who}') on conflict do nothing; insert into till.waits (account, why, lot, coins, ended, at) select '{who}', 'gift', n::text, 5, '{{}}', now() from generate_series(1, 2) n"); }
         await Again("seen", new SeenEntry(kim, ["gift:1", "gift:9"])); Assert.Equal("2", await T.Stack.Ask<string>($"select string_agg(lot, ' ' order by lot) from till.waits where account = '{kim}'")); Assert.Equal(2, await T.Stack.Ask<long>($"select count(*) from till.waits where account = '{lee}'"));
     }
+    /// <summary>What the next program lets several people pay together: held until all have paid, back when it ends, and over for all when the money of one goes back.</summary>
+    [Fact] public async Task SharesAreHis()
+    {
+        var (kim, lee, place) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid()); var gift = (await T.Gift(kim, 200)).Ok.Order; var order = await T.Bought(lee);
+        async Task<(Guid Id, Guid Share)> Opens() { var e = new CommonEntry(Guid.NewGuid(), kim, Guid.NewGuid(), "hat", 300, place, [new(kim, 150), new(lee, 150)], Guid.NewGuid(), [new(gift, 150)]); await Again("common", e); return (e.Id, e.Share); }
+        async Task Has(Guid who, long coins, long held, int things) { var p = await T.Purse(who); Assert.Equal((coins, held, things), (p.Coins, p.Held, p.Things.Length)); }
+        Task Joins(Guid id) => Again("joined", new JoinedEntry(Guid.NewGuid(), id, lee, Guid.NewGuid(), [new(order, 150)]));
+        var first = await Opens(); await Has(kim, 50, 150, 0); Say.Is(Refusals.NotEnough, await T.Spend(kim)); await Again("left", new LeftEntry(first.Share, kim)); await Has(kim, 200, 0, 0); await Joins(first.Id); await Has(lee, 350, 150, 0);
+        await Again("void", new VoidEntry(first.Id, "time")); await Has(lee, 500, 0, 0); var told = (await T.Purse(lee)).Waits!.Single(); Assert.Equal(("share", 150L), (told.Why, told.Coins)); Say.Yes(await T.Seen(lee, told.No)); Assert.Empty((await T.Purse(lee)).Waits!);
+        var second = await Opens(); await Joins(second.Id); await Has(kim, 50, 0, 1); await Has(lee, 350, 0, 1); await Again("left", new LeftEntry(second.Share, kim)); await Has(kim, 50, 0, 1); await TillShared.Sound(T);
+        await T.Bank(order, why: "support"); await TillShared.Until(async () => (await T.Purse(lee)).Orders.Single().State == "back", "it went back"); await Has(lee, 0, 0, 0); await Has(kim, 200, 0, 0);
+        Assert.Equal(["hat"], (await T.Purse(kim)).Waits!.Single(w => w.Why == "share").Ended); Assert.Equal(2, (await T.Out()).Count(r => r.Account == kim.ToString() || r.Account == lee.ToString())); await TillShared.Sound(T);
+    }
     [Fact] public async Task LocksAndWhy()
     {
         var id = await T.Bought(Guid.NewGuid());
