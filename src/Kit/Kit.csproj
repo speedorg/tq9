@@ -5,6 +5,7 @@
     <RootNamespace>Online.Kit</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="Online.Tests" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <ProjectReference Include="../Door/Door.csproj" />
     <ProjectReference Include="../Till/Till.csproj" />

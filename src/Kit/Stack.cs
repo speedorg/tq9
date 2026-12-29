@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using Npgsql;
 using Online.Contract;
@@ -178,17 +179,29 @@ public sealed class Stack
     // ---- the copies of the program
     static string Dotnet => Path.GetFullPath(Path.Combine(Path.GetDirectoryName(typeof(object).Assembly.Location)!, "../../..", OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet"));
     /// <summary>A copy of the program as it was built, so that building again does not meet a running one.</summary>
-    static readonly Lazy<string> Program = new(() =>
+    static readonly Lazy<string> Program = new(() => CopyProgram(AppContext.BaseDirectory, Path.Combine(Pg.Run, "program")));
+    internal static string CopyProgram(string from, string all)
     {
-        var from = AppContext.BaseDirectory; var sum = Convert.ToHexStringLower(SHA256.HashData(new[] { "Online.Door.dll", "Online.Shell.dll", "Online.Contract.dll", "Online.Till.dll", "Online.PretendShop.dll", "Online.Keeper.dll" }.SelectMany(f => System.IO.File.ReadAllBytes(Path.Combine(from, f))).ToArray()))[..12];
-        var all = Path.Combine(Pg.Run, "program"); var to = Path.Combine(all, sum); var dll = Path.Combine(to, "Online.Door.dll");
+        // the command line and the tests bring different files: neither removes the copies of the other
+        all = Path.Combine(all, Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(from))))[..12]);
+        var files = Directory.GetFiles(from).Where(f => Path.GetExtension(f) is ".dll" or ".json").Order(StringComparer.Ordinal).ToArray();
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        foreach (var f in files)
+        {
+            hash.AppendData(Encoding.UTF8.GetBytes(Path.GetFileName(f) + "\0"));
+            using var input = System.IO.File.OpenRead(f);
+            hash.AppendData(SHA256.HashData(input));
+        }
+        var sum = Convert.ToHexStringLower(hash.GetHashAndReset())[..12];
+        var to = Path.Combine(all, sum); var dll = Path.Combine(to, "Online.Door.dll");
         if (System.IO.File.Exists(dll)) return dll;
-        if (Directory.Exists(all)) foreach (var old in Directory.GetDirectories(all)) try { System.IO.File.Delete(Path.Combine(old, "Online.Door.dll")); Directory.Delete(old, true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }   // still running
+        if (Directory.Exists(all)) foreach (var old in Directory.GetDirectories(all).Where(d => d != to && !Path.HasExtension(d))) try { System.IO.File.Delete(Path.Combine(old, "Online.Door.dll")); Directory.Delete(old, true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }   // still running
         var half = to + "." + Environment.ProcessId; Directory.CreateDirectory(half);
-        foreach (var f in Directory.GetFiles(from).Where(f => Path.GetExtension(f) is ".dll" or ".json")) System.IO.File.Copy(f, Path.Combine(half, Path.GetFileName(f)));
+        foreach (var f in files) System.IO.File.Copy(f, Path.Combine(half, Path.GetFileName(f)), overwrite: true);
+        if (Directory.Exists(to) && !System.IO.File.Exists(dll)) Directory.Delete(to, true);          // somebody was stopped while he removed it
         try { Directory.Move(half, to); } catch (IOException) when (System.IO.File.Exists(dll)) { Directory.Delete(half, true); }
         return dll;
-    });
+    }
     public string Log(string copy) => Path.Combine(Folder, $"log-{copy}.txt");
     public string Address(string copy) => "http://127.0.0.1:" + Ports[Array.IndexOf(Everything, copy)];
     public string StaffAddress(string copy) => "http://127.0.0.1:" + Ports[6 + Array.IndexOf(Everything, copy)];
