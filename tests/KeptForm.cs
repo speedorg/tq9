@@ -28,7 +28,7 @@ static class KeptForm
             foreach (var x in t.GenericTypeArguments) Keep(x);
             if (t.HasElementType) { Keep(t.GetElementType()!); return; }
             if (t.IsEnum || t.Assembly.GetName().Name?.StartsWith("Online.") != true || kept.ContainsKey(t.FullName!)) return;
-            var fields = t.GetProperties(BindingFlags.Public | BindingFlags.Instance); var nulls = new NullabilityInfoContext(); kept[t.FullName!] = [.. fields.Select(f => $"{f.Name}: {f.PropertyType}" + (!f.PropertyType.IsValueType && nulls.Create(f).ReadState == NullabilityState.Nullable ? "?" : "")).Order(StringComparer.Ordinal)];
+            var fields = t.GetProperties(BindingFlags.Public | BindingFlags.Instance); var nulls = new NullabilityInfoContext(); kept[t.FullName!] = [.. fields.Select(f => $"{f.Name}: {Nullable.GetUnderlyingType(f.PropertyType) ?? f.PropertyType}" + (Nullable.GetUnderlyingType(f.PropertyType) != null || !f.PropertyType.IsValueType && nulls.Create(f).ReadState == NullabilityState.Nullable ? "?" : "")).Order(StringComparer.Ordinal)];
             foreach (var f in fields) Keep(f.PropertyType);
         }
     }
