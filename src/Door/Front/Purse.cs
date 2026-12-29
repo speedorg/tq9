@@ -52,7 +52,7 @@ public sealed class TillLine : IDisposable
     {
         if (!There) return false;
         var (status, text, _) = await Ask("/v1/purse", "{}", account, "", 5);
-        return status == 200 && JsonSerializer.Deserialize(text, typeof(PurseAnswer), Json.Default) is PurseAnswer p ? p.Coins > 0 || p.Frozen > 0 || p.Orders.Any(o => o.State == "asked") : throw new Refuse(Refusals.TryAgain, 503) { RetryAfter = 2 };
+        return status == 200 && JsonSerializer.Deserialize(text, typeof(PurseAnswer), Json.Default) is PurseAnswer p ? p.Coins > 0 || p.Frozen > 0 || p.Orders.Any(o => o.State == "asked" || o.State == "failed" && o.Hold != null) : throw new Refuse(Refusals.TryAgain, 503) { RetryAfter = 2 };
     }
     public void Dispose() => http.Dispose();
 }

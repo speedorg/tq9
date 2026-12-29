@@ -158,7 +158,7 @@ namespace Online.Contract
     /// <param name="Ended">Set when this very thing ended since, because the money for it went back.</param>
     public sealed record SpendAnswer(string Id, long Coins, bool Again, DateTimeOffset? Ended);
     public sealed record PurseThing(string Id, string Thing, long Coins, DateTimeOffset Since);
-    /// <param name="Hold">wish = the shop is asked to pay back; staff = a person looks at it.</param>
+    /// <param name="Hold">wish = the shop is asked to pay back; staff = a person looks at it, also at an order that ended with a word of the shop we do not know.</param>
     public sealed record PurseOrder(string Order, string Pack, long Coins, long Cents, string State, string? Hold, DateTimeOffset Made);
     public sealed record PurseAnswer(long Coins, long Frozen, PurseThing[] Things, PurseOrder[] Orders);
     public sealed record GiftAsk(string Request, string Account, long Coins, string By, string Reason);

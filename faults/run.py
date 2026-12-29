@@ -287,7 +287,9 @@ FAULTS = [  # line of SPEC, name, tests that must fail, [(file, old, new)]
  ('DEL-6', 'missingTillOwesNothing', ['TillDoorAlone.TillNot'], [('src/Door/Front/Requests.cs', 'if (!h.Of<TillLine>().There && await', 'if (false && await')]),
  ('DEL-6', 'oldCardForgetsBuyer', ['TillDoorAlone.Paying'], [('src/Door/Front/Requests.cs', 'await h.Of<Accounts>().Bought(t, me.Account) ? throw new Refuse(Refusals.SessionOver, 401) : (null, none)', '(null, none)')]),
  ('TILL-9', 'chargesWhileShut', ['TillTrouble.ShutTakes'], [(T+'Program.cs', 'if (state != "failed" && salesOpen && young) try', 'if (state != "failed" && young) try')]),
- ('TILL-4', 'unknownStaysOpen', ['TillBuy.UnknownState'], [(T+'Hearing.cs', 'when o.State is "asked" or "paid": return', 'when o.State == "paid": return')]),
+ ('TILL-4', 'unknownStaysOpen', ['TillBuy.UnknownStateEnds'], [(T+'Hearing.cs', 'when o.State != "back": return', 'when o.State is "paid" or "failed": return')]),
+ ('TILL-4', 'unknownAfterTheEnd', ['TillBuy.UnknownStateAfter'], [(T+'Hearing.cs', 'when o.State != "back": return', 'when o.State is "asked" or "paid": return')]),
+ ('DEL-6', 'doubtIsNothing', ['TillDoor.CoinsDo'], [('src/Door/Front/Purse.cs', 'o.State == "failed" && o.Hold != null', 'false')]),
  ('TILL-4', 'believesNextYear', ['TillTrouble.BrokenLine'], [(T+'Program.cs', 'greatest(report_to, least(@seen, @Now))', 'greatest(report_to, @seen)')]),
  ('TILL-4', 'oneLineStopsAll', ['TillTrouble.BrokenLine'], [(T+'Program.cs', '{ await HearOne(o);', '{ await Hear(o);')]),
  ('TILL-13', 'anybodyIsTheDoor', ['TillSpend.OnlyDoor'], [(T+'Program.cs', 'Inside(h, h.Of<TillSettings>().Port, "Door", h.Of<TillKeys>().Door);', '')]),
@@ -297,7 +299,7 @@ FAULTS = [  # line of SPEC, name, tests that must fail, [(file, old, new)]
  ('SHELL-15', 'oneKeyForAll', ['Keeper.OnlyGrows'], [('src/Shell/Place.cs', 'HMACSHA256.HashData(keepers, System.Text.Encoding.UTF8.GetBytes(journal))', 'keepers')]),
  ('SHELL-15', 'diskAwayIsGone', ['Keeper.OnlyGrows'], [('src/Keeper/Program.cs', "|| !make && !Directory.Exists(folder)) return", ") return")]),
  ('SHELL-15', 'onePieceOnly', ['Keeper.OnlyGrows'], [('src/Shell/Place.cs', 'if (a.Body.Length < want || all.Length >= most) return', 'return')]),
- ('DEL-6', 'orderIsNothing', ['TillDoor.CoinsDo'], [('src/Door/Front/Purse.cs', ' || p.Orders.Any(o => o.State == "asked")', '')]),
+ ('DEL-6', 'orderIsNothing', ['TillDoor.CoinsDo'], [('src/Door/Front/Purse.cs', ' || p.Orders.Any(o => o.State == "asked" ||', ' || p.Orders.Any(o =>')]),
 ]
 
 def one(f):

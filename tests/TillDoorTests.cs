@@ -52,6 +52,8 @@ public sealed class TillDoor(TillShared s) : IClassFixture<TillShared>
         // an order nobody has heard of yet may be paid all the same; and the yes also counts when it comes without a length
         var ann = await C.Enter(Name()); _ = (await Buy(C, ann)).Ok; Say.Is(Refusals.HasCoins, await C.Delete(ann));
         using var h = new HttpClient(); using var q = new HttpRequestMessage(HttpMethod.Post, s.Stack.Address("a") + "/v1/me/delete") { Content = new StreamContent(new Slow("{\"request\":\"7a1f0c52-3c5e-4d0b-9a63-0f6f3f1f5a11\",\"evenCoins\":true}"u8.ToArray())) { Headers = { ContentType = new("application/json") } } }; q.Headers.TryAddWithoutValidation("Authorization", Client.Bearer(ann)); Assert.True((await h.SendAsync(q, TestContext.Current.CancellationToken)).IsSuccessStatusCode); Say.Is(Refusals.SessionOver, await C.Me(ann));
+        var odd = await C.Enter(Name()); var word = (await Buy(C, odd)).Ok.Order; await T.Lie((await T.Sales()).Single(x => x.Order == word) with { State = "unknown" });
+        Assert.Equal("failed", (await C.As<OrderAnswer>(odd, "/v1/purse/finish", new OrderAsk(word))).Ok.State); Say.Is(Refusals.HasCoins, await C.Delete(odd));
         // an order that is on its way while the till is asked: nobody is deleted then, whatever he says
         var eve = await C.Enter(Name()); await s.Stack.Sql($"insert into door.buying (id, account, began) values (gen_random_uuid(), '{eve.Account}', clock_timestamp())");
         Say.Is(Refusals.TryAgain, await new Client(s.Stack) { Patience = 0 }.Delete(eve, true)); Say.Yes(await C.Me(eve));

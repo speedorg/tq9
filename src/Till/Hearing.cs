@@ -33,7 +33,7 @@ public sealed partial class Books
                 }
                 break;
             case "back": await Back(t, o); return true;
-            case not ("none" or "begun" or "failed") when o.State is "asked" or "paid": return await Odd(t, o, said);
+            case not ("none" or "begun" or "failed") when o.State != "back": return await Odd(t, o, said);
             default: await Strange(t, said.Order, "a word we do not know: " + said.State); return false;
         }
         await Quiet(t, id); return true;

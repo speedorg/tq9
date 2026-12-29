@@ -85,6 +85,15 @@ public sealed class TillBuy(TillShared s) : IClassFixture<TillShared>
         await T.Lie(new("9223372036854775806", "", "small", "charged", 499, 0, 0, true, default)); await T.Lie(new("rubbish", "", "small", "charged", 499, 0, 0, true, default));
         await TillShared.Until(async () => (await T.State()).Strange.Select(x => x.Order).Intersect([o, "9223372036854775806", "rubbish"]).Count() == 3, "staff see all three");
     }
+    [Fact] public async Task UnknownStateAfterTheEndIsKept()
+    {
+        var kim = Guid.NewGuid(); var id = (await T.Buy(kim)).Ok.Order;
+        var begun = (await T.Sales()).Single(x => x.Order == id);
+        foreach (var state in new[] { "failed", "unknown" }) { await T.Lie(begun with { State = state }); Assert.Equal("failed", (await T.Finish(kim, id)).Ok.State); }
+        await T.Lie(begun with { State = "charged", Agreed = true });
+        Assert.Equal("paid", (await T.Finish(kim, id)).Ok.State);
+        var p = await T.Purse(kim); Assert.Equal((0, 500), (p.Coins, p.Frozen));
+    }
     [Fact] public async Task UnknownStateEndsAnOpenOrder()
     {
         var kim = Guid.NewGuid(); var id = (await T.Buy(kim)).Ok.Order;
