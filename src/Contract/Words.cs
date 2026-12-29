@@ -157,7 +157,10 @@ namespace Online.Contract
     /// <param name="Most">So many coins he saw as the price; if it costs more now, nothing happens.</param>
     public sealed record SpendAsk(string Request, string Thing, long Most);
     /// <param name="Ended">Set when this very thing ended since, because the money for it went back.</param>
-    public sealed record SpendAnswer(string Id, long Coins, bool Again, DateTimeOffset? Ended);
+    /// <param name="From">Which of his coins paid for it.</param>
+    public sealed record SpendAnswer(string Id, long Coins, bool Again, DateTimeOffset? Ended, CoinsFrom? From = null);
+    /// <summary>Coins he found while playing, coins we gave him, coins he paid for.</summary>
+    public sealed record CoinsFrom(long Found, long Gift, long Bought);
     public sealed record PurseThing(string Id, string Thing, long Coins, DateTimeOffset Since);
     /// <param name="Hold">wish = the shop is asked to pay back; staff = a person looks at it, also at an order that ended with a word of the shop we do not know.</param>
     public sealed record PurseOrder(string Order, string Pack, long Coins, long Cents, string State, string? Hold, DateTimeOffset Made);

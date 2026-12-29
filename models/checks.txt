@@ -38,6 +38,8 @@ till keepsTheThing NothingForNothing breaks
 till backNotLogged EndedStays breaks
 till opensAtOnce PaidStays breaks
 till newNumber OnePayBack breaks
+till oldestFirst BoughtLast breaks
+till giftNotLogged PaidStays breaks
 till forgetsRequests EndedStays breaks
 leave none all holds
 leave doesNotLookAgain HisLastWordCounts breaks
