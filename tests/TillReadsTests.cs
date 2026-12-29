@@ -36,6 +36,16 @@ public sealed class TillReads(TillShared s) : IClassFixture<TillShared>
         await T.Lie((await T.Sales()).Single(x => x.Order == id) with { State = "charged" }); await TillShared.Until(async () => (await Row()).State == "back", "it goes back by itself", 90);
         Assert.Equal((0, 0), ((await T.Purse(kim)).Coins, (await T.Purse(kim)).Frozen)); Assert.Equal(1, (await T.Sales()).Single(x => x.Order == id).Paybacks); await TillShared.Sound(T);
     }
+    /// <summary>An order by the price table: what the next program wrote about it stays as it was, and this one brings it to its end.</summary>
+    [Fact] public async Task OrderWithAPrice()
+    {
+        var kim = Guid.NewGuid(); const string Id = "4294967000", Late = "4294967002"; var at = new DateTimeOffset(2026, 1, 2, 3, 4, 5, TimeSpan.Zero);
+        Task<string?> Row(string id) => T.Stack.Ask<string>($"select concat_ws(' ', coins, cents, country, currency, price_no, tax, extract(epoch from charged_at)::bigint, state) from till.orders where id = {id}");
+        foreach (var id in new[] { Id, Late }) await Again("asked", new AskedEntry(id, kim, Guid.NewGuid(), "", 138, 20_700, "JP", "JPY", 7)); Assert.Equal("138 20700 JP JPY 7 asked", await Row(Id));
+        await Again("paid", new PaidEntry(Id, Tax: 1881, Charged: at)); Assert.Equal($"138 20700 JP JPY 7 1881 {at.ToUnixTimeSeconds()} paid", await Row(Id)); Assert.Equal(138, (await T.Purse(kim)).Coins);
+        await Again("back", new BackEntry(Id, "shop", "support", 5, at.AddDays(1))); Assert.Equal($"138 20700 JP JPY 7 1881 {at.ToUnixTimeSeconds()} back", await Row(Id));
+        await Again("back", new BackEntry(Late, "shop", "support", 1881, at)); Assert.Equal($"138 20700 JP JPY 7 1881 {at.ToUnixTimeSeconds()} back", await Row(Late)); await TillShared.Sound(T);
+    }
     [Fact] public async Task LocksAndWhy()
     {
         var id = await T.Bought(Guid.NewGuid());
