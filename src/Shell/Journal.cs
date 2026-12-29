@@ -143,9 +143,17 @@ public sealed class Gate(Work work, JournalFile file, Settings s, ILogger<Gate> 
 
     async Task Look()
     {
+        // before anything else is asked: without its steps the database may not even have what we ask for (SHELL-9)
+        if (!open) { await using var c = await work.Db.OpenConnectionAsync(); if (await Lacks(c)) return; }
         // the first look at a journal of years takes a while: before the lock, for the other copies write meanwhile
         if (!compared) await Ahead();
         if (!await Locked()) { await Ahead(); await Locked(); }
+    }
+    /// <summary>A database without all our steps stays shut, and opens by itself when somebody ran them.</summary>
+    async Task<bool> Lacks(NpgsqlConnection c)
+    {
+        if (await Steps.Missing(c) is not { } steps) return false;
+        more = false; Shut("steps-missing: " + steps); return true;
     }
     /// <summary>Reads the file and compares it with the database, act by act. What comes later is a small rest, under the lock.</summary>
     async Task Ahead()
@@ -189,6 +197,7 @@ public sealed class Gate(Work work, JournalFile file, Settings s, ILogger<Gate> 
             var row = await c.QuerySingleAsync<Row>("select life, open, beat, written, why, " + Here + $" as home from {s.Books}.gate", transaction: t);
             if (!Mine(row.Home, row.Life)) return false;
             if (!row.Open) { Shut(row.Why ?? "shut"); return true; }
+            if (!open && await Lacks(c)) return true;                // once more: it may be another database than a moment ago
             var why = wrong ?? await Misfit(c, t, row);
             if (why != null) { await c.ExecuteAsync($"update {s.Books}.gate set open = false, why = @why", new { why }, t); await t.CommitAsync(); Shut(why); return true; }
             (before, beatBefore) = ([], -1);
