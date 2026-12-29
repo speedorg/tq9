@@ -340,6 +340,8 @@ FAULTS = [  # line of SPEC, name, tests that must fail, [(file, old, new)]
  ('SHELL-19', 'lockIsNothing', ['TillReads.LockIsObeyed'], [(T+'Books.cs', 'if (await Locked(t, account)) throw', 'if (false) throw')]),
  ('SHELL-19', 'chargesTheLocked', ['TillReads.LockIsObeyed'], [(T+'Program.cs', 'salesOpen && young && !locked) try', 'salesOpen && young) try')]),
  ('SHELL-19', 'tooLateIsHis', ['TillReads.GivenUp'], [(T+'Hearing.cs', "case when @back then 'wish' when", "case when")]),
+ ('SHELL-19', 'forgetsThePrice', ['TillReads.OrderWithAPrice'], [(T+'Books.cs', 'e.Country, e.Currency, e.PriceNo, made,', 'e.Country, e.Currency, PriceNo = e.PriceNo - 1, made,')]),
+ ('SHELL-19', 'backTakesTheTax', ['TillReads.OrderWithAPrice'], [(T+'Hearing.cs', 'tax = coalesce(tax, @Tax)', 'tax = @Tax')]),
  ('SHELL-19', 'judgedLocksAgain', ['TillReads.LocksAndWhy'], [(T+'Locks.cs', 'on conflict do nothing', 'on conflict (order_id, why) do update set judged = false')]),
  ('TILL-17', 'chargesAllTheSame', ['TillWords.AfterFraud'], [(T+'Program.cs', 'salesOpen && young && !locked) try', 'salesOpen && young) try')]),
  ('TILL-17', 'oddSumHidesFraud', ['TillWords.OddSum'], [(T+'Hearing.cs', 'var why = said.Why != null || said.BackCents != 0 || said.State is "back" or "part" ? await Because(t, o, said.Why) : null;', 'var why = said.Why;')]),

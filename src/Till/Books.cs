@@ -6,9 +6,11 @@ namespace Online.Till;
 
 // ---- the lines of the journal: a refund can be worked out from them alone (TILL-8)
 public sealed record Part(string Lot, long Coins);
-public sealed record AskedEntry(string Order, Guid Account, Guid Request, string Pack, long Coins, long Cents);
+/// <param name="PriceNo">The number of the price table; without one the order was made from a pack.</param>
+public sealed record AskedEntry(string Order, Guid Account, Guid Request, string Pack, long Coins, long Cents, string? Country = null, string? Currency = null, long? PriceNo = null);
 /// <param name="Back">There was no room for it any more: frozen and to be given back, in this one line. Two lines would be half of it after a crash (TILL-11).</param>
-public sealed record PaidEntry(string Order, bool? Back = null);
+/// <param name="Tax">So much of the cents is tax, and when the shop took the money: its own words.</param>
+public sealed record PaidEntry(string Order, bool? Back = null, long? Tax = null, DateTimeOffset? Charged = null);
 /// <summary>Given up: its room is free for others.</summary>
 public sealed record FailedEntry(string Order);
 public sealed record SpentEntry(Guid Id, Guid Account, Guid Request, string Thing, long Coins, Part[] Parts);
@@ -18,7 +20,7 @@ public sealed record HoldEntry(string Order, string Hold, string? Why, long Part
 /// <summary>A word of the shop that cannot be true, about money that went back.</summary>
 public sealed record DoubtEntry(string Order, string Word);
 public sealed record FreeEntry(string Order, bool Denied, string? By);
-public sealed record BackEntry(string Order, string How, string? Why = null);
+public sealed record BackEntry(string Order, string How, string? Why = null, long? Tax = null, DateTimeOffset? Charged = null);
 public sealed record GiftEntry(string Lot, Guid Account, long Coins, string By, string Reason);
 public sealed record SalesEntry(string Till, bool Open, string By);
 public sealed record LetEntry(string Till, string By);
@@ -74,8 +76,8 @@ public sealed partial class Books(TillSettings set)
     static async Task SetAsked(Tx t, AskedEntry e, DateTimeOffset made)
     {
         await Hold(t, e.Account);
-        await t.Do("insert into till.orders (id, account, request, pack, coins, cents, state, made, ask_at) values (@id, @Account, @Request, @Pack, @Coins, @Cents, 'asked', @made, @at)",
-            new { id = long.Parse(e.Order), e.Account, e.Request, e.Pack, e.Coins, e.Cents, made, at = made.AddSeconds(5) });
+        await t.Do("insert into till.orders (id, account, request, pack, coins, cents, country, currency, price_no, state, made, ask_at) values (@id, @Account, @Request, @Pack, @Coins, @Cents, @Country, @Currency, @PriceNo, 'asked', @made, @at)",
+            new { id = long.Parse(e.Order), e.Account, e.Request, e.Pack, e.Coins, e.Cents, e.Country, e.Currency, e.PriceNo, made, at = made.AddSeconds(5) });
     }
 
     // ---------------------------------------------------------------- spending
