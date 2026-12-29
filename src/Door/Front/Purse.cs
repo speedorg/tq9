@@ -93,6 +93,6 @@ static class Purse
                 if (buys) await Act(h, async t => { await h.Of<Accounts>().Ordered(t, order); return 0; });
                 if (after != null) h.Response.Headers.RetryAfter = after;
                 return Results.Text(text, "application/json", null, status);
-            }).WithMetadata(new May(Who.Player, path));
+            }).WithMetadata(path == "/v1/purse/give-back" ? [new May(Who.Player, path), LongList] : [new May(Who.Player, path)]);
     }
 }

@@ -189,7 +189,11 @@ sealed class Commands
     /// <summary>Takes a thing for coins: hat, coat, pin, car.</summary>
     public async Task Spend([Argument] string who, [Argument] string thing = "hat") => Show(await new Client(Here()).As<SpendAnswer>(Who(Read(), who), "/v1/purse/spend", new SpendAsk(Guid.NewGuid().ToString(), thing, 1_000_000)));
     /// <summary>Gives an order back: the money goes back, what it paid for ends.</summary>
-    public async Task GiveBack([Argument] string who, [Argument] string order) => Show(await new Client(Here()).As<OrderAnswer>(Who(Read(), who), "/v1/purse/give-back", new OrderAsk(order)));
+    public async Task GiveBack([Argument] string who, [Argument] string order) 
+    {
+        var c = new Client(Here()); var p = Who(Read(), who); var row = (await c.As<PurseAnswer>(p, "/v1/purse")).Ok.Orders.FirstOrDefault(o => o.Order == order);
+        Show(await c.As<OrderAnswer>(p, "/v1/purse/give-back", new GiveBackAsk(order, row?.Ends)));
+    }
     /// <summary>Staff: may the sales go on, what waits, what needs a person.</summary>
     public async Task Till() => Show(await new Shopping(Here()).Send<TillAnswer>("/staff/till"));
     /// <summary>Staff give coins.</summary>
