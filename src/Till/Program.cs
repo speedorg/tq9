@@ -93,6 +93,7 @@ static class Requests
         app.Staff<StaffOrderAsk, Yes>("/staff/till/give-back", async (h, t, a) => { await h.Of<Books>().Wish(t, Order(a.Order), null, Short(a.By), Id(a.Request)); return new(); });
         // what he saw may be old: the shop is asked first, then the sums are compared
         app.Staff<ReleaseAsk, Yes>("/staff/till/release", first: async (h, a) => { try { await h.Of<Counter>().BeforeRelease(Order(a.Order), Id(a.Request)); } catch (ShopAway) { throw Away; } }, act: async (h, t, a) => { await h.Of<Books>().Release(t, Order(a.Order), a.Back, a.Doubts ?? [], Short(a.By), Id(a.Request)); return new(); });
+        app.Staff<UnlockAsk, Yes>("/staff/till/unlock", async (h, t, a) => { await Books.Unlock(t, Order(a.Order), a.Why ?? [], Short(a.By), Id(a.Request)); return new(); });
         app.Staff<LetAsk, Yes>("/staff/till/let", async (h, t, a) => { await Books.Let(t, Short(a.By), Id(a.Request)); return new(); });
         app.Staff<SalesAsk, Yes>("/staff/till/sales", async (h, t, a) => { await Books.Sales(t, a.Open, Short(a.By), Id(a.Request)); return new(); });
         app.Staff<Yes, TillAnswer>("/staff/till", (h, t, _) => Books.State(t));
@@ -162,7 +163,7 @@ public sealed class Counter(Work work, Gate gate, IShop shop, Books books, TillS
             if (more) continue;
             // nothing but one moment, and nothing new in it. Did the shop show all of it?
             if (got.Length >= most && most < Largest) { most *= 2; continue; }
-            if (got.Length >= Least) stuck ??= since;       // a shop that shows only so many looks just the same
+            if (got.Distinct().Count() >= Least) stuck ??= since;       // a shop that shows only so many looks just the same
             if (far < since) { if (got.Length > 0) { blind = true; stuck ??= since; } break; }      // empty: the end. Only lines without a time: nobody knows what comes after them
             if (since == DateTimeOffset.MaxValue) break;
             since = since.AddTicks(1); at = []; most = Page;
