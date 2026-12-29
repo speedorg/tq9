@@ -69,3 +69,12 @@ price newTableOldOrder KeepsItsPrice breaks
 price takesAnyPrice KeepsItsPrice breaks
 price priceNotLogged KeepsItsPrice breaks
 price oldTableSells NoOldTable breaks
+share none all holds
+share twoLastShares WholeIsExact breaks
+share leaveSawOpen WholeIsExact breaks
+share voidForgetsOne CoinsStay breaks
+share backTwice CoinsStay breaks
+share thingStays NothingForNothing breaks
+share frozenJoins NothingForNothing breaks
+share doesNotLookAgain OnlyWhatItHolds breaks
+share anyOrder NoCircle breaks

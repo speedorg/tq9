@@ -76,6 +76,7 @@ public sealed partial class Books(TillSettings set)
     public async Task<Order> Buy(Tx t, Guid account, Guid request, Deal d, Buyer? buyer, long life)
     {
         if (await Known(t, account, request, d) is { } had) return had;
+        if (await t.Did(request, "again", "account", account)) throw new Refuse(Refusals.BadRequest);       // nor coins
         if (buyer == null) throw new Refuse(Refusals.TryAgain, 503) { RetryAfter = 1 };
         if (buyer.Locked) throw new Refuse(Refusals.BuyerLocked, 409);
         if (await Closed(t, buyer.Country)) throw new Refuse(Refusals.ClosedHere, 409);
@@ -107,16 +108,24 @@ public sealed partial class Books(TillSettings set)
         await Hold(t, account);
         if (await t.One<(Guid Id, string Sku, long Coins, DateTimeOffset? Ended, Guid? Common)?>("select id, sku, coins, ended, common from till.spending where account = @account and request = @request", new { account, request }) is { } had)
             return had.Sku == thing && had.Common == null ? new(had.Id.ToString(), had.Coins, true, had.Ended, await From(t, had.Id)) : throw new Refuse(Refusals.BadRequest);
+        if (await t.Did(request, "again", "account", account)) throw new Refuse(Refusals.BadRequest);       // SHARE-3: this number has had its yes and pays nothing
         if (await t.One<long?>("select coins from till.thing where sku = @thing and for_sale", new { thing }) is not { } price) throw new Refuse(Refusals.NoSuchWare, 404);
         if (price > most) throw new Refuse(Refusals.PriceChanged, 409);
-        var parts = new List<Part>(); var need = price;
+        var parts = await Pick(t, account, price);
+        var e = new SpentEntry(t.Chance.Id(), account, request, thing, price, parts);
+        await t.Journal("spent", e); await SetSpent(t, e, t.Now); return new(e.Id.ToString(), price, false, null, await From(t, e.Id));
+    }
+    /// <summary>Which of his lots pay: his own, free ones, in the order of TILL-6.</summary>
+    /// <param name="before">Coins he paid for after this do not count yet (SHARE-6).</param>
+    static async Task<Part[]> Pick(Tx t, Guid account, long need, DateTimeOffset? before = null)
+    {
+        var parts = new List<Part>(); var fresh = 0L;
         foreach (var l in await t.Many<Lot>(LotRow + " where account = @account and hold is null and free > 0 order by bought, not found, made, id", new { account }))
         {
+            if (l.Bought && l.Made > before) { fresh += l.Free; continue; }
             var take = Math.Min(l.Free, need); parts.Add(new(l.Id.ToString(), take)); need -= take; if (need == 0) break;
         }
-        if (need > 0) throw new Refuse(Refusals.NotEnough);
-        var e = new SpentEntry(t.Chance.Id(), account, request, thing, price, [.. parts]);
-        await t.Journal("spent", e); await SetSpent(t, e, t.Now); return new(e.Id.ToString(), price, false, null, await From(t, e.Id));
+        return need == 0 ? [.. parts] : throw (fresh >= need ? new Refuse(Refusals.TooFresh, 409) : new Refuse(Refusals.NotEnough));
     }
     static Task<CoinsFrom> From(Tx t, Guid spending) => t.One<CoinsFrom>("select coalesce(sum(p.coins) filter (where l.found), 0)::bigint as found, coalesce(sum(p.coins) filter (where not l.found and not l.bought), 0)::bigint as gift, coalesce(sum(p.coins) filter (where l.bought), 0)::bigint as bought from till.part p join till.lot l on l.id = p.lot where p.spending = @spending", new { spending })!;
     /// <param name="common">It is his share of this common purchase, held until everybody has paid.</param>

@@ -49,6 +49,8 @@ static class Requests
         Inside(h, h.Of<TillSettings>().StaffPort, "Staff", h.Of<TillKeys>().Staff); var ask = await Body<TAsk>(h); if (first != null) await first(h, ask); return Say(await Safely(h, t => act(h, t, ask)));
     });
     static Guid Id(string? s) => Guid.TryParse(s, out var g) ? g : throw new Refuse(Refusals.BadRequest);
+    static async Task<Buyer> Lives(HttpContext h) { try { return await h.Of<IShop>().Who(BuyerName(h)); } catch (ShopAway) { throw Away; } }
+    static Guid Common(string? s) => Guid.TryParse(s, out var g) ? g : throw new Refuse(s == null ? Refusals.BadRequest : Refusals.NotInvited, s == null ? 400 : 403);
     static long Order(string? s) => long.TryParse(s, out var n) && n > 0 ? n : throw new Refuse(Refusals.NoSuchOrder, 404);
     static string Short(string? s, int most = 40) => s is { Length: > 0 } && s.Length <= most ? s : throw new Refuse(Refusals.BadRequest);
     static string BuyerName(HttpContext h) => Short(Uri.UnescapeDataString(h.Request.Headers[Heads.Buyer].ToString()), 100);
@@ -90,6 +92,20 @@ static class Requests
             return state != "asked" || salesOpen ? new(a.Order, state) : throw new Refuse(Refusals.SalesShut, 503) { RetryAfter = 60 };
         });
         app.Door<SpendAsk, SpendAnswer>("/v1/purse/spend", (h, who, a) => { var request = Id(a.Request); var thing = Short(a.Thing); return Safely(h, t => h.Of<Books>().Spend(t, who, request, thing, a.Most)); });
+        // SHARE: where he lives is asked before each new share, as before each order (TILL-24)
+        app.Door<TillShareAsk, ShareRow>("/v1/purse/share/open", async (h, who, a) =>
+        {
+            var (request, place, thing) = (Id(a.Request), Id(a.Place), Short(a.Thing)); Guid[] others = [.. (a.Accounts is { Length: > 0 and < 8 } ? a.Accounts : throw new Refuse(Refusals.BadRequest)).Select(Id)];
+            var his = await Act(h, t => Books.HadOpened(t, who, request, thing, place, others)) == null ? await Lives(h) : null;
+            return await Safely(h, t => h.Of<Books>().Open(t, who, request, thing, a.Most, place, others, his));
+        });
+        app.Door<ShareJoinAsk, ShareRow>("/v1/purse/share/join", async (h, who, a) =>
+        {
+            var (request, id) = (Id(a.Request), Common(a.Id)); var his = await Act(h, t => Books.HadJoined(t, who, request, id)) == null ? await Lives(h) : null;
+            return await Safely(h, t => h.Of<Books>().Join(t, who, request, id, a.Most, his));
+        });
+        app.Door<ShareLeaveAsk, ShareRow>("/v1/purse/share/leave", (h, who, a) => { var share = Common(a.Share); return Safely(h, t => Books.Leave(t, who, share)); });
+        app.Door<ShareCloseAsk, ShareRow>("/v1/purse/share/close", (h, who, a) => { var id = Common(a.Id); return Safely(h, t => Books.Close(t, who, id)); });
         app.Door<GiveBackAsk, OrderAnswer>("/v1/purse/give-back", async (h, who, a) =>
         {
             var id = Order(a.Order); await Safely(h, async t => { await h.Of<Books>().Wish(t, id, who, null, ends: a.Ends); return 0; });
@@ -119,7 +135,7 @@ static class Requests
 /// <summary>Asks the shop and writes down what it says. Never holds a connection of the database while the shop thinks.</summary>
 public sealed class Counter(Work work, Gate gate, IShop shop, Books books, TillSettings set, ILogger<Counter> log)
 {
-    Task<T> In<T>(Func<Tx, Task<T>> act, CancellationToken stop = default) => work.In(async t => { await gate.Same(t); return await act(t); }, stop: stop);
+    internal Task<T> In<T>(Func<Tx, Task<T>> act, CancellationToken stop = default) => work.In(async t => { await gate.Same(t); return await act(t); }, stop: stop);
     public async Task<bool> Look(long id) => await Hear(await shop.Ask(id));
     public Task<bool> Hear(ShopOrder said) => In(t => books.Hear(t, said));
     /// <summary>TILL-10: nothing is freed unless the shop's word fits. An order we do not know is no question for the shop, and a release that is done needs none.</summary>
@@ -218,7 +234,7 @@ sealed class TooLong(string why) : Exception(why);
 /// <summary>What every copy does again and again.</summary>
 sealed class Rounds(Counter counter, Gate gate, TillSettings set, TimeProvider clock, ILogger<Rounds> log) : BackgroundService
 {
-    protected override Task ExecuteAsync(CancellationToken stop) => Task.WhenAll(Loop("orders", set.RoundMilliseconds, Orders, stop), Loop("report", set.ReportSeconds * 1000, Report, stop), Loop("check", 1000, Check, stop));
+    protected override Task ExecuteAsync(CancellationToken stop) => Task.WhenAll(Loop("orders", set.RoundMilliseconds, Orders, stop), Loop("shares", set.RoundMilliseconds, Shares, stop), Loop("report", set.ReportSeconds * 1000, Report, stop), Loop("check", 1000, Check, stop));
     int reports;
     async Task Loop(string name, int pause, Func<CancellationToken, Task> act, CancellationToken stop)
     {
@@ -242,6 +258,14 @@ sealed class Rounds(Counter counter, Gate gate, TillSettings set, TimeProvider c
             });
             if (due.Count < Counter.AtOnce) return;
         }
+    }
+    /// <summary>SHARE-3: each in an act of its own, so that one that cannot be done holds up no other.</summary>
+    async Task Shares(CancellationToken stop)
+    {
+        foreach (var id in await counter.In(Books.TimesUp, stop))
+            try { await counter.In(async t => { await Books.TimeUp(t, id); return 0; }, stop); }
+            catch (PostgresException e) when (e.SqlState is PostgresErrorCodes.LockNotAvailable or PostgresErrorCodes.QueryCanceled or PostgresErrorCodes.DeadlockDetected) { log.LogWarning("SHARE: {Id} is closed later: {Why}", id, e.Message); }
+            catch (Exception e) when (e is PostgresException or InvalidOperationException) { log.LogError(e, "SHARE: this one cannot be closed: {Id}", id); }
     }
     Task Report(CancellationToken stop) => counter.Report(reports++ % 60 == 0 ? Counter.Long : TimeSpan.FromHours(1), stop);
     int tooLong; DateTimeOffset notBefore;
