@@ -68,7 +68,7 @@ public sealed partial class Books
     static async Task SetPaid(Tx t, PaidEntry e, DateTimeOffset at)
     {
         var id = long.Parse(e.Order); var back = e.Back == true && (await Doubts(t, id)).Count == 0;       // a doubt goes first: a person looks
-        if (await t.Do("update till.orders set state = 'paid', ask_at = case when @back then @at else ask_at end, asks = case when @back then 0 else asks end where id = @id and state in ('asked', 'failed')", new { id, back, at }) != 1) return;
+        if (await t.Do("update till.orders set state = 'paid', tax = @Tax, charged_at = @Charged, ask_at = case when @back then @at else ask_at end, asks = case when @back then 0 else asks end where id = @id and state in ('asked', 'failed')", new { id, back, e.Tax, e.Charged, at }) != 1) return;
         await t.Do("insert into till.lot (id, account, bought, size, free, made, hold, hold_why, wishes) select id, account, true, coins, coins, @at, case when @back then 'wish' when " + Unjudged + " then 'staff' end, case when @back then 'over-limit' when " + Unjudged + " then 'odd-word' end, case when @back then 1 else 0 end from till.orders where id = @id", new { id, at, back });
     }
     /// <summary>TILL-11: from now on its room is free for others, so it lies in the journal: a restore that forgot it would count an order that comes in late beside those that took its room.</summary>
@@ -136,7 +136,7 @@ public sealed partial class Books
     static async Task SetBack(Tx t, BackEntry e, DateTimeOffset at)
     {
         var id = long.Parse(e.Order);
-        if (await t.Do("update till.orders set state = 'back', ask_at = null, back_at = @at, back_how = @How, back_why = coalesce(@Why, back_why) where id = @id and state <> 'back'", new { id, at, e.How, e.Why }) != 1) return;
+        if (await t.Do("update till.orders set state = 'back', ask_at = null, back_at = @at, back_how = @How, back_why = coalesce(@Why, back_why), tax = coalesce(tax, @Tax), charged_at = coalesce(charged_at, @Charged) where id = @id and state <> 'back'", new { id, at, e.How, e.Why, e.Tax, e.Charged }) != 1) return;
         var hit = await t.Many<Guid>("select s.id from till.spending s join till.part p on p.spending = s.id where p.lot = @id and s.ended is null", new { id });
         await t.Do("update till.lot l set free = l.free + x.coins from (select lot, sum(coins)::bigint as coins from till.part where spending = any(@hit) group by lot) x where l.id = x.lot and l.id <> @id and not l.gone", new { hit = hit.ToArray(), id });
         await t.Do("update till.spending set ended = @at where id = any(@hit)", new { hit = hit.ToArray(), at });
