@@ -299,7 +299,7 @@ FAULTS = [  # line of SPEC, name, tests that must fail, [(file, old, new)]
  ('SHELL-15', 'oneKeyForAll', ['Keeper.OnlyGrows'], [('src/Shell/Place.cs', 'HMACSHA256.HashData(keepers, System.Text.Encoding.UTF8.GetBytes(journal))', 'keepers')]),
  ('SHELL-15', 'diskAwayIsGone', ['Keeper.OnlyGrows'], [('src/Keeper/Program.cs', "|| !make && !Directory.Exists(folder)) return", ") return")]),
  ('SHELL-15', 'onePieceOnly', ['Keeper.OnlyGrows'], [('src/Shell/Place.cs', 'if (a.Body.Length < want || all.Length >= most) return', 'return')]),
- ('DEL-6', 'orderIsNothing', ['TillDoor.CoinsDo'], [('src/Door/Front/Purse.cs', ' || p.Orders.Any(o => o.State == "asked" ||', ' || p.Orders.Any(o =>')]),
+ ('DEL-6', 'orderIsNothing', ['TillDoor.CoinsDo'], [('src/Door/Front/Purse.cs', ' || p.Orders.Any(o => o.State == "asked")', '')]),
 ]
 
 def one(f):
