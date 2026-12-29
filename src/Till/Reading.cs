@@ -25,7 +25,7 @@ public sealed partial class Books
                 with recursive had as ((select sku from till.spending where ended is null order by sku limit 1)
                     union all select (select s.sku from till.spending s where s.ended is null and s.sku > had.sku order by s.sku limit 1) from had where had.sku is not null)
                 select sku from had where sku is not null and not exists (select from till.thing g where g.sku = had.sku) limit 200
-                """)], await Backs(t), await t.One<long?>(InForce), await Missing(t) ? true : null);
+                """)], await Backs(t), await t.One<long?>(InForce), await Missing(t) ? true : null, await WhatIsShut(t));
     }
 
     /// <summary>TILL-25: how it stands, and once the money went back the receipt, the same one whenever he asks.</summary>
@@ -96,7 +96,7 @@ public sealed partial class Books
 /// <summary>After the journal was played: the shop is asked about everything that was under way, and nothing is on sale before the books were checked.</summary>
 public sealed class Replay : IReplay
 {
-    public string Acts => "orders, coins and refunds";
+    public string Acts => "orders, coins, refunds and what staff shut";
     public Task NewLife(Tx t, long life) => Task.CompletedTask;
     public Task Again(Tx t, Entry act) => Books.Again(t, act);
     public async Task<string> Done(Tx t, bool lost)
