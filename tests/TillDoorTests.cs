@@ -129,4 +129,25 @@ public sealed class TillDoorAlone
         s.KillAll(); await s.Restore(); foreach (var till in new[] { false, true }) { var (code, said) = await s.Open(till: till); Assert.True(code == 0, said); } foreach (var l in await s.StartAll()) Assert.StartsWith("READY", l);
         var again = await c.Enter("76561"); Assert.Equal(kim.Account, again.Account); Assert.Equal(400, (await c.As<PurseAnswer>(again, "/v1/purse")).Ok.Coins); Say.Yes(await t.Send<OrderAnswer>("/staff/till/gift", gift)); Assert.Equal(400, (await c.As<PurseAnswer>(again, "/v1/purse")).Ok.Coins);
     }
+    /// <summary>TILL-20: a day with a pass brings coins once, however many passes; a till that is away then hears of it later; whoever is gone leaves no days behind.</summary>
+    [Fact] public async Task VisitsAreFound()
+    {
+        await using var o = await OwnTill.Make(new() { ["VisitCoins"] = "10" }); var (t, s, c) = (o.T, o.Stack, new Client(o.Stack)); var kim = await o.Enter(); var city = await c.NewCity(kim); var other = await c.NewCity(kim); foreach (var till in Stack.Tills) s.Kill(till);
+        foreach (var x in new[] { city, other, city }) Say.Yes(await c.Pass(kim, x.Id)); await Task.Delay(1500); foreach (var till in Stack.Tills) Assert.StartsWith("READY", await s.Start(till));
+        await TillShared.Until(async () => (await t.Purse(Guid.Parse(kim.Account))).Coins == 10, "the visit counted"); Say.Yes(await c.Pass(kim, city.Id)); await Task.Delay(6000); Assert.Equal(10, (await t.Purse(Guid.Parse(kim.Account))).Coins);
+        Assert.Equal(1, await s.Ask<long>("select count(*) from door.visit")); Assert.Equal(1, await s.Ask<long>("select count(*) from door.buyer")); foreach (var x in new[] { city, other }) Say.Yes(await c.As<Yes>(kim, "/v1/communities/close", new CommunityAsk(x.Id))); Say.Yes(await c.Delete(kim, true)); Assert.Equal(0, await s.Ask<long>("select count(*) from door.visit"));
+    }
+    /// <summary>DEL-6: coins of a day are on their way while he deletes himself: he is not told that he has none. Whoever has said that they may go does not wait.</summary>
+    [Fact] public async Task DeletedWhileCoinsAreOnTheirWay()
+    {
+        await using var o = await OwnTill.Make(new() { ["VisitCoins"] = "10" }); var (t, s, c) = (o.T, o.Stack, new Client(o.Stack) { Patience = 0 }); var kim = await o.Enter(); var lee = await new Client(o.Stack).Enter("lee"); var ann = await new Client(o.Stack).Enter("ann");
+        foreach (var p in new[] { kim, lee }) foreach (var told in new[] { true, false })       // told after the till was asked, and not told yet
+        {
+            await s.Sql($"delete from door.visit where account = '{p.Account}'"); await s.Sql($"insert into door.visit (account, day, coins, told, ask_at) values ('{p.Account}', (now() at time zone 'utc')::date, 10, {told}, now() + interval '1 hour')"); Say.Is(Refusals.TryAgain, await c.Delete(p));
+        }
+        await s.Sql($"update door.visit set told = false where account = '{kim.Account}'");
+        Say.Yes(await c.Delete(lee, true)); await s.Sql("update door.visit set ask_at = now()"); await TillShared.Until(async () => (await t.Purse(Guid.Parse(kim.Account))).Coins == 10, "the day counted"); Say.Is(Refusals.HasCoins, await c.Delete(kim)); Say.Yes(await c.Delete(kim, true));
+        // a door whose clock is slow says by the clock of the database when the till was told
+        await c.MoveClock(TimeSpan.FromMinutes(-10)); await s.Sql($"insert into door.visit (account, day, coins, told, ask_at) values ('{ann.Account}', (now() at time zone 'utc')::date, 10, false, now() - interval '1 hour')"); await TillShared.Until(() => s.Ask<bool>($"select told from door.visit where account = '{ann.Account}'"), "the till was told"); Assert.True(await s.Ask<bool>($"select ask_at > now() - interval '5 minutes' from door.visit where account = '{ann.Account}'"));
+    }
 }
