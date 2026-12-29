@@ -123,7 +123,15 @@ public sealed class RestoreOld : RestoreBase
     {
         // the same without chance: every number in the copy is what this program saw a moment ago, only the database is another one
         await using var o = await Own.Make(); var s = o.Stack; s.KillAll(); await using var db = NpgsqlDataSource.Create(await s.AdminLine()); var (work, set) = await Large.Ours(db, s);
-        var gate = new Gate(work, s.File, set, NullLogger<Gate>.Instance); Assert.True(await gate.Push(), gate.Why); async Task<int> Ask() { for (; ; ) try { return await work.In(async t => { await gate.Same(t); return 1; }); } catch (NpgsqlException) { } }
+        var gate = new Gate(work, s.File, set, NullLogger<Gate>.Instance); Assert.True(await gate.Push(), gate.Why);
+        async Task<int> Ask()
+        {
+            using var end = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+            end.CancelAfter(TimeSpan.FromSeconds(30));
+            for (; ; )
+                try { return await work.In(async t => { await gate.Same(t); return 1; }, stop: end.Token); }
+                catch (NpgsqlException) when (!end.IsCancellationRequested) { await Task.Delay(50, end.Token); }
+        }
         Assert.Equal(1, await Ask()); await s.Backup(); Assert.Equal(1, await Ask()); await s.Restore(); Assert.Equal(Refusals.Shut, (await Assert.ThrowsAsync<Refuse>(Ask)).Refusal);
     }
     [Fact] public async Task OldCopyUnderARunningRequest() => await Task.WhenAll(Enumerable.Range(0, 3).Select(OldCopy));
@@ -202,6 +210,21 @@ public sealed class RestoreJournal : RestoreBase
 
 public sealed class Crash : RestoreBase
 {
+    [Fact] public async Task JournalAwayCannotWaitForever()
+    {
+        await using var o = await Own.Make(); var p = await o.C.Enter(N("kim")); var request = Guid.NewGuid();
+        o.Stack.JournalAway(true);
+        try
+        {
+            Say.Is(Refusals.JournalAway, await o.C.Ban(p.Account, request: request));
+            using var run = new CrashRun(TimeSpan.FromSeconds(3));
+            var c = new Client(o.Stack) { Stop = run.Stop };
+            var error = await Assert.ThrowsAsync<TimeoutException>(() => run.Together(
+                () => Task.CompletedTask, _ => run.Answer(() => c.Ban(p.Account, request: request))).WaitAsync(TimeSpan.FromSeconds(10)));
+            Assert.Contains(Refusals.JournalAway, error.Message);
+        }
+        finally { o.Stack.JournalAway(false); }
+    }
     [Fact] public async Task DatabaseAway()
     {
         await using var o = await Own.Make(); var c = o.C; var p = await c.Enter(N("kim")); var city = await c.NewCity(p); Say.Yes(await city.Alive()); await Later.Until(async () => { var n = 0; foreach (var x in Stack.Copies) n += (await c.Cities(x)).Length; return n == 2; });
@@ -221,6 +244,51 @@ public sealed class Crash : RestoreBase
     }
 }
 
+/// <summary>One deadline for the restarts and the requests that have to survive them.</summary>
+sealed class CrashRun : IDisposable
+{
+    readonly CancellationTokenSource end = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+    volatile string last = "no refusal yet";
+    volatile string? broken;
+    string Diagnosis => last + (broken == null ? "" : ", last connection error: " + broken);
+    public CancellationToken Stop => end.Token;
+    public CrashRun(TimeSpan limit) => end.CancelAfter(limit);
+    public void Dispose() => end.Dispose();
+
+    public async Task Together(Func<Task> restart, Func<Task, Task> work)
+    {
+        async Task Guard(Func<Task> act)
+        {
+            try { await act(); }
+            catch { end.Cancel(); throw; }
+        }
+        var killer = Guard(restart);
+        try { await Task.WhenAll(killer, Guard(() => work(killer))); }
+        catch (Exception) when (killer.Exception?.InnerException is { } failure)
+        { throw new InvalidOperationException($"Restart failed: {failure.Message}, last reply: {Diagnosis}", failure); }
+        catch (OperationCanceledException) when (!TestContext.Current.CancellationToken.IsCancellationRequested)
+        { throw new TimeoutException("Crash test timed out, last reply: " + Diagnosis); }
+    }
+
+    /// <param name="cut">Only a test that kills the door itself expects broken connections and one that is shut.</param>
+    public async Task<Said<T>> Answer<T>(Func<Task<Said<T>>> ask, Action? cut = null)
+    {
+        for (; ; )
+        {
+            Stop.ThrowIfCancellationRequested();
+            try
+            {
+                var a = await ask();
+                if (a.Refusal is not (Refusals.TryAgain or Refusals.JournalAway) && !(cut != null && a.Refusal == Refusals.Shut)) return a;
+                last = $"{a.Refusal} (trace {a.Trace})";
+            }
+            catch (Exception e) when (cut != null && !Stop.IsCancellationRequested && e is HttpRequestException or TaskCanceledException)
+            { cut(); broken = e.Message; await Task.Delay(20, Stop); continue; }
+            await Task.Delay(100, Stop);
+        }
+    }
+}
+
 /// <summary>Kills the program in the middle, 100 times in all, while people log in, register, get passes, are banned and deleted. Then: is everything true that we said yes to?</summary>
 public abstract class KillBase : RestoreBase
 {
@@ -229,20 +297,19 @@ public abstract class KillBase : RestoreBase
     protected static async Task Run(int kills, int seed)
     {
         await using var o = await Own.Make(new() { ["BeatSeconds"] = "1", ["Connections"] = "10" }); var (c, s) = (o.C, o.Stack); var luck = new Random(seed);
-        var town = await c.NewCity(await c.Enter(N("mayor"))); var people = new ConcurrentBag<Kim>(); var stop = false; var broken = 0; var acts = 0; var wrong = new ConcurrentQueue<string>();
+        using var run = new CrashRun(TimeSpan.FromMinutes(5)); var town = await c.NewCity(await c.Enter(N("mayor"))); var people = new ConcurrentBag<Kim>(); var broken = 0; var acts = 0; var wrong = new ConcurrentQueue<string>();
 
         // asks until there is an answer. An answer that was lost may have counted or not: asking again must be harmless
         async Task<Said<T>> Sure<T>(Func<Task<Said<T>>> ask)
         {
-            for (var i = 0; ; i++)
-                try { var a = await ask(); if (a.Refusal is not (Refusals.TryAgain or Refusals.JournalAway or Refusals.Shut)) { Interlocked.Increment(ref acts); return a; } await Task.Delay(100); }
-                catch (Exception e) when (e is HttpRequestException or TaskCanceledException && i < 6000) { Interlocked.Increment(ref broken); await Task.Delay(20); }
+            var a = await run.Answer(ask, () => Interlocked.Increment(ref broken));
+            Interlocked.Increment(ref acts); return a;
         }
         void Want<T>(string? refusal, Said<T> a, string what) { if (a.Refusal != refusal) wrong.Enqueue($"{what}: wanted {refusal ?? "yes"}, got {a.Refusal ?? "yes"} (trace {a.Trace})"); }
-        async Task Life(int n)
+        async Task Life(int n, Task killer, Client c)
         {
             var my = new Random(seed * 100 + n);
-            while (!Volatile.Read(ref stop))
+            while (!killer.IsCompleted)
             {
                 var k = new Kim(new Person(N("kim"))); Want(null, await Sure(() => c.TryEnter(k.P)), "login"); var me = await Sure(() => c.Me(k.P)); Want(null, me, "me"); if (me.No != null) continue; k.P.Account = me.Ok.Account; people.Add(k);
                 var r = await Sure(() => c.Register(k.P, "City", k.Request)); Want(null, r, "register"); k.City = r.Value?.Community;
@@ -253,13 +320,22 @@ public abstract class KillBase : RestoreBase
                 if (what == 1) { Want(null, await Sure(() => c.As<Yes>(k.P, "/v1/communities/close", new CommunityAsk(k.City!))), "close"); Want(null, await Sure(() => c.Delete(k.P)), "delete"); k.Gone = true; }
             }
         }
-        var lives = Enumerable.Range(0, 5).Select(n => Task.Run(() => Life(n))).ToArray();
-        for (var i = 0; i < kills; i++)
+        async Task Restart()
         {
-            await Task.Delay(luck.Next(20, 500)); var which = luck.Next(4) switch { 0 => Stack.Copies, 1 => ["a"], _ => new[] { "b" } };
-            Parallel.ForEach(which, s.Kill); foreach (var said in await Task.WhenAll(which.Select(s.Start))) Assert.EndsWith("open", said);
+            for (var i = 0; i < kills; i++)
+            {
+                await Task.Delay(luck.Next(20, 500), run.Stop); var which = luck.Next(4) switch { 0 => Stack.Copies, 1 => ["a"], _ => new[] { "b" } };
+                Parallel.ForEach(which, s.Kill);
+                await Task.WhenAll(which.Select(async copy =>
+                {
+                    var line = await s.Start(copy, run.Stop, seconds: 60);
+                    Assert.True(line.StartsWith("READY") && line.EndsWith("open"), $"{copy} restart: {line}");
+                }));
+            }
         }
-        Volatile.Write(ref stop, true); await Task.WhenAll(lives); Assert.Empty(wrong); Assert.True(broken >= kills / 3, $"only {broken} requests were cut");
+        var during = new Client(s) { Stop = run.Stop };
+        await run.Together(Restart, killer => Task.WhenAll(Enumerable.Range(0, 5).Select(n => Life(n, killer, during))));
+        Assert.Empty(wrong); Assert.True(broken >= kills / 3, $"only {broken} requests were cut");
 
         // everything we said yes to
         var news = new List<Order>(); for (var after = 0L; ;) { var n = await town.Read(after.ToString()); news.AddRange(n.Orders); if (n.Next == after) break; after = n.Next; }
