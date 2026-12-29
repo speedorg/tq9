@@ -117,12 +117,15 @@ public sealed class Places(DoorSettings set, Signers signers)
     bool Relay(string s) => s.Split(':') is [var kind, var n] && set.Relays.Split(',').Contains(kind) && kind != "" && ulong.TryParse(n, out var v) && v > 0 && v.ToString() == n;
 
     /// <summary>COMM-7: the number is taken by changing the community's own row, which stays held until the commit. So no higher one is ever seen first.</summary>
-    public async Task Tell(Tx t, Guid community, string kind, Guid? person, DateTimeOffset? until, long? deletion = null)
+    public async Task Tell(Tx t, Guid community, string kind, Guid? person, DateTimeOffset? until, long? deletion = null, long? taken = null)
     {
         var n = await t.One<long>("update communities.community set news = news + 1 where id = @community returning news", new { community });
         if (n == 0) return;                                        // the copy that was put back is older than the community
-        await t.Do("insert into communities.news (community, n, kind, person, until, entry, at, deletion) values (@community, @n, @kind, @person, @until, @Entry, @Now, @deletion)", new { community, n, kind, person, until, t.Entry, t.Now, deletion });
+        await t.Do("insert into communities.news (community, n, kind, person, until, entry, at, deletion, taken) values (@community, @n, @kind, @person, @until, @Entry, @Now, @deletion, @taken)", new { community, n, kind, person, until, t.Entry, t.Now, deletion, taken });
     }
+    /// <summary>The city says with its question which news it knows. One that would not understand that something was taken back gets no statement with something bought in it.</summary>
+    public Task Knows(Tx t, Guid community, bool looks) => t.Do("update communities.community set knows_looks = @looks where id = @community and knows_looks <> @looks", new { community, looks });
+    public Task<bool> KnowsLooks(Tx t, Guid community) => t.One<bool>("select knows_looks from communities.community where id = @community", new { community });
     /// <summary>One order for all communities, or for one that is new.</summary>
     public async Task TellAll(Tx t, Guid bulk, Guid? only = null)
     {
@@ -141,16 +144,16 @@ public sealed class Places(DoorSettings set, Signers signers)
     public async Task<OrdersBody> News(Tx t, Guid community, string? after, string? ask, string world, long life)
     {
         if (!long.TryParse(after ?? "0", out var from) || from < 0 || ask is { Length: > 43 } || ask != null && !ask.All(x => char.IsAsciiLetterOrDigit(x) || x is '-' or '_')) throw new Refuse(Refusals.BadRequest);
-        var rows = await t.Many<(long N, string Kind, Guid? Person, DateTimeOffset? Until, DateTimeOffset At, long? Deletion, string? What, string? Text)>("""
-            select n, news.kind, person, until, at, deletion, b.what, b.text from communities.news left join communities.bulk b on b.id = news.bulk where community = @community and n > @from
+        var rows = await t.Many<(long N, string Kind, Guid? Person, DateTimeOffset? Until, DateTimeOffset At, long? Deletion, long? Taken, string? What, string? Text)>("""
+            select n, news.kind, person, until, at, deletion, taken, b.what, b.text from communities.news left join communities.bulk b on b.id = news.bulk where community = @community and n > @from
               and n < coalesce((select min(w.n) from communities.news w join shell.journal j on j.id = w.entry where w.community = @community and not j.written), 9223372036854775807)
             order by n limit 500
             """, new { community, from });
         // a page is one signed text and has at most 1.4 MB: what does not fit comes with the next question
         var size = 0; rows = [.. rows.TakeWhile(r => (size += r.Text?.Length ?? 0) <= 700_000)];
         var next = rows.Count == 0 ? from : rows[^1].N;
-        // an end within a second counts to the end of that second: no ban ends early
-        return new(world, community.ToString(), Math.Max(next, 1), t.Now.ToUnixTimeSeconds(), life, from, next, t.Now.ToUnixTimeMilliseconds(), [.. rows.Select(r => new Order(r.N, r.Kind, r.Person?.ToString(), r.At.ToUnixTimeSeconds(), r.Until is { } u ? (u.UtcTicks + TimeSpan.TicksPerSecond - 1) / TimeSpan.TicksPerSecond - DateTimeOffset.UnixEpoch.Ticks / TimeSpan.TicksPerSecond : null, r.Deletion, r.What, r.Text))], ask);
+        // an end within a second counts to the end of that second: no ban ends early. And of what was taken back only the day is told, as in the statements: by the second two cities could find the same person
+        return new(world, community.ToString(), Math.Max(next, 1), t.Now.ToUnixTimeSeconds(), life, from, next, t.Now.ToUnixTimeMilliseconds(), [.. rows.Select(r => new Order(r.N, r.Kind, r.Person?.ToString(), r.At.ToUnixTimeSeconds() is var on && r.Kind == NewsKinds.LooksChanged ? on - on % 86_400 : on, r.Until is { } u ? (u.UtcTicks + TimeSpan.TicksPerSecond - 1) / TimeSpan.TicksPerSecond - DateTimeOffset.UnixEpoch.Ticks / TimeSpan.TicksPerSecond : null, r.Deletion, r.What, r.Text, r.Taken))], ask);
     }
     /// <summary>DEL-9: the last word this community was told about a deletion; like the news only when its journal line is written.</summary>
     /// <summary>Have communities heard of this deletion about anybody but these?</summary>

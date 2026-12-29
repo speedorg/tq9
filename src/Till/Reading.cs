@@ -43,7 +43,7 @@ public sealed partial class Books
         DateTimeOffset? Until(Order o) => lots.FirstOrDefault(l => l.Id == o.Id) is { Hold: null, Denied: false } && o.Made >= t.Now.AddDays(-set.WishDays) ? o.Made.AddDays(set.WishDays) : null;       // the same rule as in Wish
         var (waits, more) = await Waiting(t, account);
         return new(lots.Where(l => l.Hold == null).Sum(l => l.Free), lots.Where(l => l.Hold != null).Sum(l => l.Free), [.. things.Select(x => new PurseThing(x.Id.ToString(), x.Sku, x.Coins, x.Made))],
-            [.. orders.Select(o => new PurseOrder(o.Id.ToString(), o.Pack, o.Coins, o.Cents, o.State, lots.FirstOrDefault(l => l.Id == o.Id)?.Hold ?? (odd.Contains(o.Id) ? "staff" : null), o.Made, Until(o), [.. hangs[o.Id]], receipts.GetValueOrDefault(o.Id), o.Currency))], waits, more);
+            [.. orders.Select(o => new PurseOrder(o.Id.ToString(), o.Pack, o.Coins, o.Cents, o.State, lots.FirstOrDefault(l => l.Id == o.Id)?.Hold ?? (odd.Contains(o.Id) ? "staff" : null), o.Made, Until(o), [.. hangs[o.Id]], receipts.GetValueOrDefault(o.Id), o.Currency))], waits, more, await t.One<long>("select " + LooksNumber, new { account }));
     }
 
     /// <summary>TILL-9: do the books add up? One question, so that everything is seen at one moment. Null = yes.</summary>
