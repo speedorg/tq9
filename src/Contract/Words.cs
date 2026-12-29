@@ -16,7 +16,7 @@ namespace Online.Contract
         // said by the till
         public const string SalesShut = "sales-shut", ShopAway = "shop-away", PriceChanged = "price-changed", NoSuchWare = "no-such-ware", PurseFull = "purse-full", NotEnough = "not-enough",
             NoSuchOrder = "no-such-order", NotPaid = "not-paid", Frozen = "frozen", TooLate = "too-late", HasCoins = "has-coins", AmountChanged = "amount-changed", BuyingLocked = "buying-locked", LookAgain = "look-again",
-            NoPriceHere = "no-price-here", AmountNotAllowed = "amount-not-allowed", BuyerLocked = "buyer-locked";
+            NoPriceHere = "no-price-here", AmountNotAllowed = "amount-not-allowed", BuyerLocked = "buyer-locked", ClosedHere = "closed-here";
         // about trips
         public const string TripsShut = "trips-shut", OldLife = "old-life", OlderLifeRuns = "older-life-runs", NoSuchCall = "no-such-call", NoSuchRevision = "no-such-revision", SetBack = "set-back", TooEarly = "too-early";
         // said by a city, without us
@@ -35,7 +35,7 @@ namespace Online.Contract
         {
             BadRequest, SlowDown, TryAgain, Shut, TooOld, OtherWords, TicketBad, TicketOld, TicketUsed, WrongGame, Banned, SessionOver, OwnsCommunity, JournalAway,
             TooMany, BadName, NotYours, NoSuchCommunity, KeyUsedElsewhere, BadKey, NoSuchAccount,
-            SalesShut, ShopAway, PriceChanged, NoSuchWare, PurseFull, NotEnough, NoSuchOrder, NotPaid, Frozen, TooLate, HasCoins, AmountChanged, BuyingLocked, LookAgain, NoPriceHere, AmountNotAllowed, BuyerLocked,
+            SalesShut, ShopAway, PriceChanged, NoSuchWare, PurseFull, NotEnough, NoSuchOrder, NotPaid, Frozen, TooLate, HasCoins, AmountChanged, BuyingLocked, LookAgain, NoPriceHere, AmountNotAllowed, BuyerLocked, ClosedHere,
             TripsShut, OldLife, OlderLifeRuns, NoSuchCall, NoSuchRevision, SetBack, TooEarly,
             PassBad, PassOld, PassEarly, PassOtherServer, PassKeyUnknown, PassKeyWithdrawn, PassNotHolder, PassRenew, Gone, BeingSettled, NoSuchDeletion,
             NoSuchCode, SeatPassOver, TwoKeysNeeded, NotYet, ServiceEnded,
@@ -151,7 +151,7 @@ namespace Online.Contract
     public sealed record Pack(string Sku, long Coins, long Cents);
     /// <summary>A thing he may look at. Without a price, or not for sale, it is only shown.</summary>
     public sealed record Thing(string Sku, long? Coins, bool ForSale = true);
-    /// <param name="NoPrice">Why he can buy no coins now, if there is no price: shop-away, buyer-locked or no-price-here.</param>
+    /// <param name="NoPrice">Why he can buy no coins now, if there is no price: shop-away, buyer-locked, closed-here or no-price-here.</param>
     public sealed record WaresAnswer(Pack[] Packs, Thing[] Things, Price? Price = null, string? NoPrice = null);
     /// <param name="Request">His own number of this order: sent twice, it is one order.</param>
     /// <param name="Pack">For one release. Null = so many coins, for the price he saw in this currency.</param>
