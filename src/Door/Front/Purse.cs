@@ -73,6 +73,24 @@ static class Purse
     static LooksRow[] Rows(PurseThing[] things, byte[] key, Guid community) =>
         [.. things.GroupBy(x => x.Thing).Select(g => g.OrderBy(x => x.Since).ThenBy(x => x.Id, StringComparer.Ordinal).First()).Select(x => new LooksRow(Paper.Text(HMACSHA256.HashData(key, Encoding.UTF8.GetBytes($"looks:{community}:{x.Id}"))[..16]), x.Thing)).OrderBy(r => r.Id, StringComparer.Ordinal)];
 
+    /// <summary>SHARE-7: what the till says about others, with their numbers in that community instead of their accounts: the till alone knows accounts. What we cannot read goes to nobody.</summary>
+    static async Task<string> Named(HttpContext h, string path, string text)
+    {
+        if (path != "/v1/purse") return text;
+        var p = JsonSerializer.Deserialize(text, Json.Default.PurseAnswer) ?? throw new InvalidOperationException("the till said something else to " + path);
+        return p.Shares is { Length: > 0 } rows ? JsonSerializer.Serialize(p with { Shares = await Known(h, rows) }, Json.Default.PurseAnswer) : text;
+    }
+    static async Task<ShareRow[]> Known(HttpContext h, ShareRow[] rows)
+    {
+        var names = new Dictionary<(string, string), string>();
+        await Act(h, async t =>
+        {
+            foreach (var g in rows.GroupBy(r => r.Community)) foreach (var (account, person) in await h.Of<Passes>().As(t, Guid.Parse(g.Key), [.. g.SelectMany(r => r.Who).Select(w => Guid.Parse(w.Who!)).Distinct()])) names[(g.Key, account.ToString())] = person.ToString();
+            return 0;
+        });
+        return [.. rows.Select(r => r with { Who = [.. r.Who.Select(w => w with { Who = names.GetValueOrDefault((r.Community, w.Who!)) })] })];
+    }
+
     public static void Map(WebApplication app, Func<HttpContext, Task<Caller>> who)
     {
         app.MapPost("/v1/looks", async (HttpContext h) =>
@@ -108,7 +126,7 @@ static class Purse
                     : await Act(h, async t => { await h.Of<Accounts>().Hold(t, me); return (path == "/v1/purse/wares" ? await h.Of<Accounts>().Named(t, me.Account) : "", Guid.Empty); });
                 var (status, text, after) = await h.Of<TillLine>().Ask(path, body, me.Account, buyer);
                 if (buys) await Act(h, async t => { await h.Of<Accounts>().Ordered(t, order); return 0; });
-                if (after != null) h.Response.Headers.RetryAfter = after;
+                if (after != null) h.Response.Headers.RetryAfter = after; if (status == 200) text = await Named(h, path, text);
                 return Results.Text(text, "application/json", null, status);
             }).WithMetadata(path == "/v1/purse/give-back" ? [new May(Who.Player, path), LongList] : [new May(Who.Player, path)]);
     }

@@ -49,6 +49,12 @@ public sealed class Shopping(Stack s)
     public Task<Said<OrderAnswer>> Gift(Guid who, long coins) => Gift(new(Guid.NewGuid().ToString(), who.ToString(), coins, "tester", "sorry"));
     /// <summary>The door names him first.</summary>
     public async Task<Said<OrderAnswer>> Gift(GiftAsk a) { _ = (await Send<Yes>("/v1/known", null, Guid.Parse(a.Account))).Ok; return await Send<OrderAnswer>("/staff/till/gift", a); }
+    // SHARE: several people pay one thing together
+    public static readonly Guid Place = Guid.NewGuid();
+    public Task<Said<ShareRow>> Open(Guid who, Guid[] others, string thing = "hat", long most = 1_000_000, Guid? request = null) => Send<ShareRow>("/v1/purse/share/open", new TillShareAsk((request ?? Guid.NewGuid()).ToString(), Place.ToString(), thing, most, [.. others.Select(o => o.ToString())]), who);
+    public Task<Said<ShareRow>> Join(Guid who, string id, long most = 1_000_000, Guid? request = null) => Send<ShareRow>("/v1/purse/share/join", new ShareJoinAsk((request ?? Guid.NewGuid()).ToString(), id, most), who);
+    public Task<Said<ShareRow>> Leave(Guid who, string share) => Send<ShareRow>("/v1/purse/share/leave", new ShareLeaveAsk(share), who);
+    public Task<Said<ShareRow>> Close(Guid who, string id) => Send<ShareRow>("/v1/purse/share/close", new ShareCloseAsk(id), who);
     public async Task<PurseAnswer> Purse(Guid who) => (await Send<PurseAnswer>("/v1/purse", null, who)).Ok;
     public async Task<TillAnswer> State() => (await Send<TillAnswer>("/staff/till")).Ok;
     static string Name(Guid who) => "buyer%41-" + who.ToString("N")[..8];
