@@ -59,7 +59,7 @@ public sealed class Shopping(Stack s)
     public async Task MoveClock(TimeSpan by) { s.Ahead += by; foreach (var c in Stack.Tills) _ = (await Once<Yes>("/staff/clock?seconds=" + (long)by.TotalSeconds, null, null, c, null)).Ok; }
 
     // ---- the pretend shop
-    public sealed record Sale(string Order, string Buyer, string Pack, string State, long Cents, long BackCents, int Paybacks, bool Agreed, DateTimeOffset At, string? Why = null, string? Currency = "EUR", long? Tax = 0, DateTimeOffset? Charged = null);
+    public sealed record Sale(string Order, string Buyer, string Pack, string State, long Cents, long BackCents, int Paybacks, bool Agreed, DateTimeOffset At, string? Why = null, string? Currency = "EUR", long? Tax = 0, DateTimeOffset? Charged = null, string? Country = "DE");
     async Task Pretend(string what, object body) { using var q = Ask(HttpMethod.Post, "/pretend/" + what); q.Content = new StringContent(JsonSerializer.Serialize(body, JsonSerializerOptions.Web), new MediaTypeHeaderValue("application/json")); using var r = await Http.SendAsync(q); r.EnsureSuccessStatusCode(); }
     HttpRequestMessage Ask(HttpMethod how, string path) { var q = new HttpRequestMessage(how, s.Address("shop") + path); q.Headers.TryAddWithoutValidation("Authorization", "Shop " + s.TillKey("shop")); return q; }
     public Task Agree(string order) => Pretend("agree", new { order });

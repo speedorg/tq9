@@ -104,6 +104,7 @@ static class Requests
         app.Staff<UnlockAsk, Yes>("/staff/till/unlock", async (h, t, a) => { await Books.Unlock(t, Order(a.Order), a.Why ?? [], Short(a.By), Id(a.Request)); return new(); });
         app.Staff<LetAsk, Yes>("/staff/till/let", async (h, t, a) => { await Books.Let(t, Short(a.By), Id(a.Request)); return new(); });
         app.Staff<ShutAsk, Yes>("/staff/till/shut", async (h, t, a) => { await Books.Shut(t, new(Short(a.What), Short(a.Name), a.Shut, Short(a.By), Short(a.Reason, 200)), Id(a.Request)); return new(); });
+        app.Staff<SumsAsk, SumsAnswer>("/staff/till/sums", (h, t, a) => Books.Sums(t, a.Month));
         app.Staff<SalesAsk, Yes>("/staff/till/sales", async (h, t, a) => { await Books.Sales(t, a.Open, Short(a.By), Id(a.Request)); return new(); });
         app.Staff<Yes, TillAnswer>("/staff/till", (h, t, _) => Books.State(t));
         if (!set.Real) app.MapPost("/staff/clock", (HttpContext h, int seconds) => { Inside(h, set.StaffPort, "Staff", h.Of<TillKeys>().Staff); ((Clock)h.Of<TimeProvider>()).Move(TimeSpan.FromSeconds(seconds)); return Say(new Yes()); });
@@ -144,8 +145,10 @@ public sealed class Counter(Work work, Gate gate, IShop shop, Books books, TillS
     /// <summary>One line nobody can book must not hide the lines after it. A database that is away is no such line: then the whole report is read again.</summary>
     async Task HearOne(ShopOrder o)
     {
-        try { await Hear(o); }
-        catch (Exception e) when (e is PostgresException { SqlState: ['2', '2' or '3', ..] } or not (NpgsqlException or TimeoutException or Refuse or OperationCanceledException or IOException)) { log.LogError(e, "SHOP REPORT: this line cannot be booked: {Order} {State}", o.Order, o.State); }
+        // first as it was said: what we cannot book must still stand in the sums of the shop
+        foreach (var act in new Func<Task>[] { () => In(async t => { await Books.Note(t, o); return 0; }), () => Hear(o) })
+            try { await act(); }
+            catch (Exception e) when (e is PostgresException { SqlState: ['2', '2' or '3', ..] } or not (NpgsqlException or TimeoutException or Refuse or OperationCanceledException or IOException)) { log.LogError(e, "SHOP REPORT: this line cannot be booked: {Order} {State}", o.Order, o.State); }
     }
 
     public static readonly TimeSpan Long = TimeSpan.FromDays(7);
@@ -154,9 +157,10 @@ public sealed class Counter(Work work, Gate gate, IShop shop, Books books, TillS
     public async Task Report(TimeSpan overlap, CancellationToken stop)
     {
         // read on by the clock of the shop: what it told last is where we go on, but never from a time that has not come yet
-        var (last, was, deaf) = await In(t => t.One<(DateTimeOffset, DateTimeOffset?, bool)>("select coalesce(report_to, @from), stuck, heard is null from till.sales", new { from = t.Now.AddDays(-30) }), stop);
+        var (last, was, deaf, first) = await In(t => t.One<(DateTimeOffset, DateTimeOffset?, bool, DateTimeOffset?)>("select coalesce(report_to, @from), stuck, heard is null, case when not noted then (select min(made) from till.orders) end from till.sales", new { from = t.Now.AddDays(-30) }), stop);
         var since = last - overlap; var most = Page; var seen = last; DateTimeOffset? stuck = null; var blind = false;
         if ((deaf || overlap >= Long) && was < since) since = was.Value;     // the hole of a reading before must be read again, or this one would look whole; while we sell, the long reading does it
+        if (first < since) since = first.Value.AddMinutes(-10);       // TILL-19: once from our first order on, so that the shop's side of the sums has every line
         var looked = was == null || since <= was;       // only who began before the hole may say that it is closed
         HashSet<ShopOrder> at = [];                     // the lines of the moment "since" that this reading has heard. Never compared with our books: they may know a line that hides one they do not know
         while (true)
@@ -181,7 +185,7 @@ public sealed class Counter(Work work, Gate gate, IShop shop, Books books, TillS
         // a reading with a hole does not count as the first after a restore, and the next one starts no later. A hole that the other copy found meanwhile stays, too
         const string Hole = "least(@stuck, case when stuck is distinct from @was or not @looked then stuck end)";
         await In(t => t.Do($"""
-            update till.sales set stuck = {Hole}, holed = {Hole} is not null, checked = case when heard is null then null else checked end, heard = case when heard is null and {Hole} is not null then null else @Now end,
+            update till.sales set noted = true, stuck = {Hole}, holed = {Hole} is not null, checked = case when heard is null then null else checked end, heard = case when heard is null and {Hole} is not null then null else @Now end,
               report_to = case when heard is null and {Hole} is not null then report_to else greatest(report_to, least(@seen, @Now)) end
             """, new { seen, stuck, was, looked, t.Now }), stop);
     }
