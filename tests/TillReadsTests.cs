@@ -46,6 +46,14 @@ public sealed class TillReads(TillShared s) : IClassFixture<TillShared>
         await Again("back", new BackEntry(Id, "shop", "support", 5, at.AddDays(1))); Assert.Equal($"138 20700 JP JPY 7 1881 {at.ToUnixTimeSeconds()} back", await Row(Id));
         await Again("back", new BackEntry(Late, "shop", "support", 1881, at)); Assert.Equal($"138 20700 JP JPY 7 1881 {at.ToUnixTimeSeconds()} back", await Row(Late)); await TillShared.Sound(T);
     }
+    /// <summary>The next program may shut a country while this one still serves it: nothing new is sold there and nothing open is charged, by price or from a pack.</summary>
+    [Fact] public async Task ShutIsObeyed()
+    {
+        var (kim, ann) = (Guid.NewGuid(), Guid.NewGuid()); await T.Buyer(kim, "FR"); await T.Buyer(ann, "US", "USD"); var open = (await T.Order(kim)).Ok.Order; await T.Agree(open); ShutEntry Shut(bool shut) => new("country", "FR", shut, "tester", "the law there");
+        await Again("shut", Shut(true)); Say.Is(Refusals.ClosedHere, await T.Order(kim)); Say.Is(Refusals.ClosedHere, await T.Buy(kim)); Say.Is(Refusals.ClosedHere, await T.Finish(kim, open)); Assert.Equal("begun", (await T.Sales()).Single(x => x.Order == open).State);
+        var w = (await T.Send<WaresAnswer>("/v1/purse/wares", null, kim)).Ok; Assert.Equal((null, Refusals.ClosedHere), (w.Price, w.NoPrice)); await T.Ordered(ann, currency: "USD");
+        await Again("shut", Shut(false)); Assert.Equal("paid", (await T.Finish(kim, open)).Ok.State); await TillShared.Sound(T);
+    }
     [Fact] public async Task LocksAndWhy()
     {
         var id = await T.Bought(Guid.NewGuid());
