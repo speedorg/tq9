@@ -10,7 +10,7 @@ using Microsoft.Extensions.Logging;
 // PretendShop <port> <file it remembers in> <key>
 var (port, file, key) = (int.Parse(args[0]), args[1], args[2]);
 var form = new JsonSerializerOptions(JsonSerializerDefaults.Web);
-var all = new ConcurrentDictionary<string, Sale>(); var gate = new Lock(); var mood = new Mood();
+var all = new ConcurrentDictionary<string, Sale>(); var buyers = new ConcurrentDictionary<string, Who>(); var gate = new Lock(); var mood = new Mood();
 if (File.Exists(file)) foreach (var l in File.ReadAllLines(file)) try { var x = JsonSerializer.Deserialize<Sale>(l, form)!; all[x.Order] = x; } catch (JsonException) { }
 var notes = new StreamWriter(new FileStream(file, FileMode.Append, FileAccess.Write, FileShare.ReadWrite)) { AutoFlush = true };
 
@@ -19,7 +19,8 @@ var app = b.Build(); app.Urls.Add("http://127.0.0.1:" + port);
 app.Use(async (h, next) => { if (h.Request.Headers.Authorization != "Shop " + key) h.Response.StatusCode = 401; else await next(h); });
 
 // ---- what a shop offers to us
-app.MapPost("/shop/begin", (HttpContext h, BeginAsk a) => Day(h, "begin", () => Change(a.Order, s => s ?? new Sale(a.Order, a.Buyer, a.Pack, "begun", a.Cents, 0, 0, false, default))));
+app.MapPost("/shop/begin", (HttpContext h, BeginAsk a) => Day(h, "begin", () => Change(a.Order, s => s ?? new Sale(a.Order, a.Buyer, a.Pack ?? "", "begun", a.Cents, 0, 0, false, default, Currency: a.Currency ?? "EUR", Tax: TaxOf(Of(a.Buyer).Country, a.Cents)))));
+app.MapGet("/shop/buyer", (HttpContext h, string buyer) => Day(h, "buyer", () => Of(buyer)));
 app.MapPost("/shop/charge", (HttpContext h, OrderAsk a) => Day(h, "charge", () => Change(a.Order, s => s is { State: "begun", Agreed: true } ? s with { State = "charged" } : s)));
 app.MapPost("/shop/pay-back", (HttpContext h, OrderAsk a) => Day(h, "pay-back", () =>
 {
@@ -31,13 +32,14 @@ app.MapGet("/shop/report", (HttpContext h, string since, int most) => mood.Large
 {
     var from = DateTimeOffset.Parse(since, CultureInfo.InvariantCulture); var hidden = DateTimeOffset.UtcNow.AddMilliseconds(-mood.ReportLate);
     var rows = mood.Wide > 0 && from < mood.Tie ? Math.Min(most, mood.Wide) : mood.Rows > 0 ? Math.Min(most, mood.Rows) : most; DateTimeOffset At(Sale s) => mood.Tie is { } tie && s.At > tie ? tie : s.At;
-    lock (gate) return all.Values.Where(s => s.State != "begun" && At(s) >= from && (mood.ReportLate == 0 || s.At <= hidden)).OrderBy(s => s.At).SelectMany(s => mood.Again ? new[] { s, s } : [s]).Take(rows).Select(s => s with { At = At(s) }).Select(s => s.Pack switch { "torn" => (object?)new { s.Order, s.State, s.At }, "nothing" => null, "coded" => new { s.Order, s.State, s.Cents, s.BackCents, s.At, Why = new { Code = 4 } }, _ => s }).ToArray();
+    lock (gate) return all.Values.Where(s => s.State != "begun" && At(s) >= from && (mood.ReportLate == 0 || s.At <= hidden)).OrderBy(s => s.At).SelectMany(s => mood.Again ? new[] { s, s } : [s]).Take(rows).Select(s => s with { At = At(s) }).Select(s => s.Pack switch { "torn" => (object?)new { s.Order, s.State, s.At }, "nothing" => null, "untaxed" => new { s.Order, s.State, s.Cents, s.BackCents, s.At, s.Why, s.Currency, Tax = "79", Charged = "" }, "coded" => new { s.Order, s.State, s.Cents, s.BackCents, s.At, Why = new { Code = 4 } }, _ => s }).ToArray();
 }));
 
 // ---- what buyers, banks and tests do
 app.MapPost("/pretend/agree", (OrderAsk a) => Change(a.Order, s => s == null ? s : s with { Agreed = true }));
 app.MapPost("/pretend/refuse", (OrderAsk a) => Change(a.Order, s => s is { State: "begun" } ? s with { State = "failed" } : s));
 app.MapPost("/pretend/bank", (BankAsk a) => Change(a.Order, s => s is { State: "charged" or "part" } ? s with { BackCents = Math.Min(s.Cents, a.Cents), ByBank = a.Cents >= s.Cents, State = a.Cents >= s.Cents ? "back" : "part", Why = a.Why, Paybacks = s.Paybacks + (a.Cents >= s.Cents ? 1 : 0) } : s));
+app.MapPost("/pretend/buyer", (Who a) => { buyers[a.Buyer] = a; return true; });
 app.MapPost("/pretend/lie", (Sale a) => Change(a.Order, _ => a));
 app.MapPost("/pretend/mood", (Mood m) => { mood = m; return true; });
 app.MapPost("/pretend/pay-back-arrived", async (CancellationToken stop) => { await mood.Arrived.Task.WaitAsync(TimeSpan.FromSeconds(15), stop); return true; });
@@ -53,9 +55,13 @@ bool Change(string order, Func<Sale?, Sale?> how)
         // never two changes at one moment, so that a report can be read on from a time
         var soon = DateTimeOffset.UtcNow.AddMinutes(1);
         if (now.At < soon) now = now with { At = new(Math.Max(DateTimeOffset.UtcNow.UtcTicks / 10 * 10, all.Values.Select(s => s.At).Where(a => a < soon).DefaultIfEmpty().Max().UtcTicks + 10), TimeSpan.Zero) };      // a lie about next year stays one
+        if (now is { Charged: null, State: "charged" or "part" or "back" }) now = now with { Charged = now.At };
         all[order] = now; notes.WriteLine(JsonSerializer.Serialize(now, form)); return true;
     }
 }
+Who Of(string buyer) => buyers.GetValueOrDefault(buyer) ?? new Who(buyer);
+// the tax lies in the price
+static long TaxOf(string country, long cents) { var share = country switch { "DE" => 19, "JP" => 10, _ => 0 }; return cents * share / (100 + share); }
 // one call on a bad day: never heard, heard late, done twice, done but the answer is lost
 async Task<IResult> Day<T>(HttpContext h, string what, Func<T> act)
 {
@@ -77,8 +83,10 @@ async Task<IResult> Day<T>(HttpContext h, string what, Func<T> act)
 
 /// <param name="ByBank">The bank took it back. Whoever asks for it once more then gets it twice.</param>
 /// <param name="Paybacks">How often all the money really went back: more than once would be our worst mistake.</param>
-sealed record Sale(string Order, string Buyer, string Pack, string State, long Cents, long BackCents, int Paybacks, bool Agreed, DateTimeOffset At, bool ByBank = false, string? Why = null);
-sealed record BeginAsk(string Order, string Buyer, string Pack, long Cents);
+sealed record Sale(string Order, string Buyer, string Pack, string State, long Cents, long BackCents, int Paybacks, bool Agreed, DateTimeOffset At, bool ByBank = false, string? Why = null, string? Currency = "EUR", long? Tax = 0, DateTimeOffset? Charged = null);
+/// <summary>Somebody who buys, as the shop knows him.</summary>
+sealed record Who(string Buyer, string Country = "DE", string Currency = "EUR", bool Locked = false);
+sealed record BeginAsk(string Order, string Buyer, string? Pack, long Cents, string? Currency = null);
 sealed record OrderAsk(string Order);
 sealed record BankAsk(string Order, long Cents, string? Why = "bank");
 /// <param name="Rows">Never more lines in one answer of the report, whatever was asked for; 0 = as many as asked.</param>
@@ -86,7 +94,7 @@ sealed record BankAsk(string Order, long Cents, string? Why = "bank");
 /// <param name="Tie">Everything after this moment is reported as if it had happened at it.</param>
 /// <param name="Largest">Whoever asks for more lines than this gets this answer; 0 = never.</param>
 /// <param name="Again">Every line of the report comes twice.</param>
-/// <summary>Shares between 0 and 1 of the calls that go wrong in this way. Only = begin,charge,pay-back,order,report; empty = all.</summary>
+/// <summary>Shares between 0 and 1 of the calls that go wrong in this way. Only = buyer,begin,charge,pay-back,order,report; empty = all.</summary>
 sealed record Mood(double Never = 0, double Late = 0, int LateBy = 1500, double Lost = 0, double Twice = 0, double Down = 0, bool Denies = false, int ReportLate = 0, string Only = "", bool PausePayBack = false, int Rows = 0, DateTimeOffset? Tie = null, bool Again = false, int Wide = 0, int Largest = 0, int LargestIs = 400)
 {
     internal readonly TaskCompletionSource Arrived = new(TaskCreationOptions.RunContinuationsAsynchronously);

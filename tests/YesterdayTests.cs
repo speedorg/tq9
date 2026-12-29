@@ -40,7 +40,7 @@ public sealed class Yesterday
     sealed record Truth(Person Kim, Person Bad, Person Gone, City City, string Number, Land Land, string Call) { public string Purse = "", Stays = ""; }
 
     /// <summary>A bit of everything: begun at one copy, gone on with at the other. So each reads what the other one wrote.</summary>
-    static async Task<Truth> Together(Stack s, int one, int two)
+    static async Task<Truth> Together(Stack s, int one, int two, bool prices = false)
     {
         var (a, b) = (new Client(s) { Patience = 12, Only = Stack.Copies[one] }, new Client(s) { Patience = 12, Only = Stack.Copies[two] }); var t = new Shopping(s);
         // log-in, and the session goes on at the other one; also what comes out of it
@@ -56,9 +56,11 @@ public sealed class Yesterday
         // coins: ordered at the one till, paid at the other, spent, given back, and a present
         var who = Guid.Parse(kim.Account); var (x, y) = (Stack.Tills[one], Stack.Tills[two]); await TillShared.Ready(t);
         async Task<string> Bought() { var o = (await t.Send<OrderAnswer>("/v1/purse/buy", new BuyAsk(Guid.NewGuid().ToString(), "small", 499), who, x)).Ok.Order; await t.Agree(o); Assert.Equal("paid", (await t.Send<OrderAnswer>("/v1/purse/finish", new OrderAsk(o), who, y)).Ok.State); return o; }
+        // by the price table: made by today's till, finished by whoever comes
+        if (prices) { var o = (await t.Send<OrderAnswer>("/v1/purse/buy", new BuyAsk(Guid.NewGuid().ToString(), null, 100, 100, "EUR"), who, x)).Ok.Order; await t.Agree(o); Assert.Equal("paid", (await t.Send<OrderAnswer>("/v1/purse/finish", new OrderAsk(o), who, y)).Ok.State); }
         await Bought(); var back = await Bought(); await Bought(); Say.Yes(await t.Send<SpendAnswer>("/v1/purse/spend", new SpendAsk(Guid.NewGuid().ToString(), "hat", 300), who, y)); Say.Yes(await t.Send<OrderAnswer>("/v1/purse/give-back", new OrderAsk(back), who, x));
         Say.Yes(await t.Send<OrderAnswer>("/staff/till/gift", new GiftAsk(Guid.NewGuid().ToString(), kim.Account, 50, "tester", "for him"), null, y)); await TillShared.Until(async () => (await t.Purse(who)).Orders.Count(o => o.State == "back") == 1, "one order is back");
-        Say.Yes(await a.As<OrderAnswer>(kim, "/v1/purse/buy", new BuyAsk(Guid.NewGuid().ToString(), "small", 499))); Assert.Equal(750, (await b.As<PurseAnswer>(kim, "/v1/purse")).Ok.Coins);
+        Say.Yes(await a.As<OrderAnswer>(kim, "/v1/purse/buy", new BuyAsk(Guid.NewGuid().ToString(), "small", 499))); Assert.Equal(prices ? 850 : 750, (await b.As<PurseAnswer>(kim, "/v1/purse")).Ok.Coins);
         // a trip: asked at the one, answered at the other, home again and away once more
         var l = await Land.Make(a, 1, 2, 2); Task<Said<T>> Trip<T>(Client c, int town, string path, object ask) => c.Post<T>("/v1/trips/" + path, ask, l.Doors[town].Auth); var call = "";
         async Task Goes(Client first, Client then, long number)
@@ -92,7 +94,7 @@ public sealed class Yesterday
         await Later.Until(() => Task.FromResult(played > 0 || playing.IsCompleted)); slowest = TimeSpan.Zero; s.Older = []; var (code, said) = await s.Migrate(); await over.CancelAsync(); await playing; Assert.True(code == 0 && slowest.TotalSeconds < 6, $"{said}; the slowest player took {slowest}"); await Holds(s, first); await s.Backup("copy_after");
 
         // one copy after the other is replaced: for a while there is one of each, and each goes on with what the other one began
-        s.Kill("b"); s.Kill("till-b"); await Ready(s, "b", "till-b"); await Holds(s, first); var second = await Together(s, 0, 1); var third = await Together(s, 1, 0); foreach (var t in new[] { first, second, third }) await Holds(s, t);
+        s.Kill("b"); s.Kill("till-b"); await Ready(s, "b", "till-b"); await Holds(s, first); var second = await Together(s, 0, 1); var third = await Together(s, 1, 0, prices: true); foreach (var t in new[] { first, second, third }) await Holds(s, t);
 
         // the new one was no good, and the database is lost: the program of yesterday opens a copy from after the steps, and one from before them, with the journal of today
         FieldsAreKnown(s.File, "src/Door"); FieldsAreKnown(s.TillFile, "src/Till"); s.Older = [.. Stack.Copies, .. Stack.Tills];
@@ -104,7 +106,7 @@ public sealed class Yesterday
         // and today's once more: it opens the copy from before the steps, with everything both have written
         s.Older = []; s.KillAll(); await s.Restore("copy"); (code, said) = await s.Migrate(); Assert.True(code == 0, said);
         foreach (var till in new[] { false, true }) { (code, said) = await s.Open(till: till); Assert.True(code == 0, "today's program does not open the copy: " + said); }
-        await Ready(s, ["shop", .. Stack.Copies, .. Stack.Tills]); foreach (var t in new[] { first, second, third }) await Holds(s, t, t == first); await Together(s, 0, 1);
+        await Ready(s, ["shop", .. Stack.Copies, .. Stack.Tills]); foreach (var t in new[] { first, second, third }) await Holds(s, t, t == first); await Together(s, 0, 1, prices: true);
     }
 
     /// <summary>A new kind of act is read one release before it is written: else yesterday's program cannot open after a restore. It rightly does not guess what an act means that it does not know.</summary>
