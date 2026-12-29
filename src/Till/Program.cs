@@ -151,14 +151,17 @@ public sealed class Counter(Work work, Gate gate, IShop shop, Books books, TillS
         while (true)
         {
             stop.ThrowIfCancellationRequested();        // half a reading is none
-            var got = await shop.Report(since, most); foreach (var o in got) { await HearOne(o); if (o.At > seen) seen = o.At; }
+            ShopOrder[] got;
+            try { got = await shop.Report(since, most); }
+            catch (ShopRefuses) when (most > Page && since < DateTimeOffset.MaxValue) { stuck ??= since; since = since.AddTicks(1); at = []; most = Page; continue; }       // it does not show so much at once: the last page was all we get. Silence is no such no: then this reading is none
+            foreach (var o in got) { await HearOne(o); if (o.At > seen) seen = o.At; }
             var far = got.Length == 0 ? default : got.Max(o => o.At);
             if (far > since) { since = far; at = [.. got.Where(o => o.At == far)]; most = Page; continue; }
             var more = false; foreach (var o in got) more |= at.Add(o);
             if (more) continue;
             // nothing but one moment, and nothing new in it. Did the shop show all of it?
             if (got.Length >= most && most < Largest) { most *= 2; continue; }
-            if (got.Length >= Least) stuck ??= since;
+            if (got.Length >= Least) stuck ??= since;       // a shop that shows only so many looks just the same
             if (far < since) { if (got.Length > 0) { blind = true; stuck ??= since; } break; }      // empty: the end. Only lines without a time: nobody knows what comes after them
             if (since == DateTimeOffset.MaxValue) break;
             since = since.AddTicks(1); at = []; most = Page;
@@ -167,7 +170,7 @@ public sealed class Counter(Work work, Gate gate, IShop shop, Books books, TillS
         // a reading with a hole does not count as the first after a restore, and the next one starts no later. A hole that the other copy found meanwhile stays, too
         const string Hole = "least(@stuck, case when stuck is distinct from @was or not @looked then stuck end)";
         await In(t => t.Do($"""
-            update till.sales set stuck = {Hole}, checked = case when heard is null then null else checked end, heard = case when heard is null and {Hole} is not null then null else @Now end,
+            update till.sales set stuck = {Hole}, holed = {Hole} is not null, checked = case when heard is null then null else checked end, heard = case when heard is null and {Hole} is not null then null else @Now end,
               report_to = case when heard is null and {Hole} is not null then report_to else greatest(report_to, least(@seen, @Now)) end
             """, new { seen, stuck, was, looked, t.Now }), stop);
     }

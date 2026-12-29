@@ -54,6 +54,34 @@ public sealed class TillReport
         var (code, said) = await s.Open(till: true); Assert.True(code == 0, said); foreach (var c in Stack.Tills) Assert.StartsWith("READY", await s.Start(c));
         await TillShared.Ready(t); Assert.Equal("back", (await t.Purse(kim)).Orders.Single().State); Assert.True(await s.Ask<bool>("select stuck is null from till.sales")); await TillShared.Sound(t);
     }
+    /// <summary>More of one moment than a page holds: we ask for more at once. A shop that will not show so much hides that moment, not what comes after it.</summary>
+    [Theory, InlineData(0), InlineData(500)] public async Task LongMoment(int largest)
+    {
+        await using var o = await OwnTill.Make(); var t = o.T; var kim = Guid.NewGuid(); var (one, two) = (await t.Bought(kim), await t.Bought(kim)); var tie = DateTimeOffset.UtcNow;
+        await Parallel.ForAsync(0, 600, new ParallelOptions { MaxDegreeOfParallelism = 4 }, async (i, _) => await t.Lie(Row((9_000_000 + i).ToString(), default)));
+        await t.Bank(one); if (largest > 0) await t.Lie(Row("4711", DateTimeOffset.UtcNow.AddDays(1))); await t.Mood(new { tie, largest });
+        async Task<string> Of(string id) => (await t.Purse(kim)).Orders.Single(x => x.Order == id).State;
+        if (largest == 0) await TillShared.Until(async () => await Of(one) == "back", "the last of them is heard");
+        // a shop that shows no more than this would look just the same, so staff see the moment in both cases
+        await TillShared.Until(async () => (await t.State()).Stuck != null, "staff see the moment"); if (largest > 0) Assert.Equal("paid", await Of(one));
+        Assert.Equal("paid", await Of(two)); await TillShared.Sound(t);
+    }
+    /// <summary>No answer to a large page is not a no: nothing is passed over, and the next reading hears it.</summary>
+    [Fact] public async Task SilenceOnALargePage()
+    {
+        await using var o = await OwnTill.Make(); var t = o.T; var kim = Guid.NewGuid(); var one = await t.Bought(kim); var tie = DateTimeOffset.UtcNow;
+        await Parallel.ForAsync(0, 600, new ParallelOptions { MaxDegreeOfParallelism = 4 }, async (i, _) => await t.Lie(Row((9_000_000 + i).ToString(), default)));
+        await t.Bank(one); await t.Lie(Row("4711", DateTimeOffset.UtcNow.AddDays(1))); await t.Mood(new { tie, largest = 500, largestIs = 503 }); await Task.Delay(8000, TestContext.Current.CancellationToken);
+        Assert.Null((await t.State()).Stuck); await t.Mood(new { tie }); await TillShared.Until(async () => (await t.Purse(kim)).Orders.Single().State == "back", "heard after all"); await TillShared.Sound(t);
+    }
+    /// <summary>TILL-9: the copy knew a hole, and the shop is away. A person cannot open what nobody has read yet.</summary>
+    [Fact] public async Task NobodyOpensUnread()
+    {
+        await using var o = await OwnTill.Make(); var (t, s) = (o.T, o.Stack); s.KillAll(); await s.Sql("update till.sales set stuck = now() - interval '1 hour', holed = true"); await s.Backup(); await s.Restore();
+        var (code, said) = await s.Open(till: true); Assert.True(code == 0, said); foreach (var c in Stack.Tills) Assert.StartsWith("READY", await s.Start(c));
+        Say.Yes(await t.Send<Yes>("/staff/till/sales", new SalesAsk(Guid.NewGuid().ToString(), true, "tester"))); await Task.Delay(4000, TestContext.Current.CancellationToken); Assert.Null((await t.State()).SalesUntil);
+        Assert.StartsWith("READY", await s.Start("shop")); await TillShared.Ready(t); await TillShared.Sound(t);
+    }
     /// <summary>All of one moment, two at a time as asked: nothing is passed over, and what comes again counts once.</summary>
     [Fact] public async Task SameOrderTwiceOnAPage()
     {

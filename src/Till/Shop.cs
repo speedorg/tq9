@@ -22,7 +22,9 @@ public interface IShop
 }
 
 /// <summary>No clear answer: try again later, on the same road.</summary>
-public sealed class ShopAway(string why, Exception? inner = null) : Exception(why, inner);
+public class ShopAway(string why, Exception? inner = null) : Exception(why, inner);
+/// <summary>It heard the question and will not answer it, however often we ask.</summary>
+public sealed class ShopRefuses(string why) : ShopAway(why);
 
 /// <summary>Speaks to the pretend shop. A real one gets a class of its own beside this one.</summary>
 public sealed class PretendShop(TillSettings set, byte[] key) : IShop, IDisposable
@@ -39,6 +41,7 @@ public sealed class PretendShop(TillSettings set, byte[] key) : IShop, IDisposab
         {
             using var q = new HttpRequestMessage(how, path) { Content = body == null ? null : JsonContent.Create(body) };
             using var a = await http.SendAsync(q);
+            if ((int)a.StatusCode is 400 or 413 or 422) throw new ShopRefuses($"{path.Split('?')[0]}: {(int)a.StatusCode}");
             if (!a.IsSuccessStatusCode) throw new ShopAway($"{path.Split('?')[0]}: {(int)a.StatusCode}");
             return await a.Content.ReadFromJsonAsync<T>(All) ?? throw new ShopAway("an empty answer");
         }
