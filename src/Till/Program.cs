@@ -93,6 +93,7 @@ static class Requests
         app.Staff<StaffOrderAsk, Yes>("/staff/till/give-back", async (h, t, a) => { await h.Of<Books>().Wish(t, Order(a.Order), null, Short(a.By), Id(a.Request)); return new(); });
         // what he saw may be old: the shop is asked first, then the sums are compared
         app.Staff<ReleaseAsk, Yes>("/staff/till/release", first: async (h, a) => { try { await h.Of<Counter>().BeforeRelease(Order(a.Order), Id(a.Request)); } catch (ShopAway) { throw Away; } }, act: async (h, t, a) => { await h.Of<Books>().Release(t, Order(a.Order), a.Back, a.Doubts ?? [], Short(a.By), Id(a.Request)); return new(); });
+        app.Staff<UnlockAsk, Yes>("/staff/till/unlock", async (h, t, a) => { await Books.Unlock(t, Order(a.Order), a.Why ?? [], Short(a.By), Id(a.Request)); return new(); });
         app.Staff<LetAsk, Yes>("/staff/till/let", async (h, t, a) => { await Books.Let(t, Short(a.By), Id(a.Request)); return new(); });
         app.Staff<SalesAsk, Yes>("/staff/till/sales", async (h, t, a) => { await Books.Sales(t, a.Open, Short(a.By), Id(a.Request)); return new(); });
         app.Staff<Yes, TillAnswer>("/staff/till", (h, t, _) => Books.State(t));

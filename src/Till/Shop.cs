@@ -1,12 +1,26 @@
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace Online.Till;
 
 /// <summary>What is true at the shop about one order.</summary>
 /// <param name="State">none, begun, charged, failed, part, back</param>
 /// <param name="BackCents">So much of it was paid back.</param>
-public sealed record ShopOrder(string Order, string State, long Cents, long BackCents, DateTimeOffset At);
+/// <param name="Why">Why it went back: asked, support, bank, fraud. Null = the shop does not say.</param>
+public sealed record ShopOrder(string Order, string State, long Cents, long BackCents, DateTimeOffset At, [property: JsonConverter(typeof(Word))] string? Why = null);
+
+/// <summary>A reason that is no text, or text nobody can read, is a reason we do not know. It must not hide the money that went back.</summary>
+sealed class Word : JsonConverter<string>
+{
+    public const string Unread = "unreadable";
+    public override string Read(ref Utf8JsonReader r, Type type, JsonSerializerOptions o)
+    {
+        if (r.TokenType == JsonTokenType.String) try { return r.GetString()!; } catch (InvalidOperationException) { return Unread; }
+        r.Skip(); return Unread;
+    }
+    public override void Write(Utf8JsonWriter w, string value, JsonSerializerOptions o) => w.WriteStringValue(value);
+}
 
 /// <summary>The shop that takes the money. Each call may fail, come late, or have worked although no answer came. So an answer to
 /// <see cref="Begin"/> or <see cref="Charge"/> counts for nothing: what is true is only what <see cref="Ask"/> and <see cref="Report"/> say (TILL-3).</summary>

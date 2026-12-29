@@ -170,11 +170,15 @@ namespace Online.Contract
     public sealed record LetAsk(string Request, string By);
     public sealed record SalesAsk(string Request, bool Open, string By);
     /// <param name="Doubts">What the shop said that cannot be true, and nobody has judged.</param>
-    public sealed record HeldLot(string Order, string Account, string Hold, string? Why, long Size, long Cents, long BackCents, int Asks, string[] Doubts);
+    /// <param name="Said">Why money of it went back, in the shop's own word.</param>
+    public sealed record HeldLot(string Order, string Account, string Hold, string? Why, long Size, long Cents, long BackCents, int Asks, string[] Doubts, string? Said = null);
     public sealed record StrangeWord(string Order, string Said, DateTimeOffset At);
     /// <param name="Stuck">The shop shows not everything that happened at this moment.</param>
     /// <param name="Nameless">Things somebody has that our list does not know (any more).</param>
-    public sealed record TillAnswer(DateTimeOffset? SalesUntil, string? Why, long Waiting, HeldLot[] Held, StrangeWord[] Strange, DateTimeOffset? Stuck = null, string[]? Nameless = null);
+    public sealed record TillAnswer(DateTimeOffset? SalesUntil, string? Why, long Waiting, HeldLot[] Held, StrangeWord[] Strange, DateTimeOffset? Stuck = null, string[]? Nameless = null, BackRow[]? Backs = null);
+    /// <summary>Money that went back, and why. Locks = its owner cannot buy until a person has looked.</summary>
+    public sealed record BackRow(string Order, string Account, string? Why, bool Locks, DateTimeOffset? At);
+    public sealed record UnlockAsk(string Request, string Order, string[] Why, string By);
 
     /// <summary>A closed list: no order names money, goods, rights or land. What a city does not know it passes over.</summary>
     public static class NewsKinds { public const string Banned = "banned", Unbanned = "unbanned", Gone = "gone", Locked = "locked", Stays = "deletion-cancelled",
@@ -187,7 +191,7 @@ namespace Online.Contract
     [JsonSerializable(typeof(AliveAnswer)), JsonSerializable(typeof(NewsAnswer)), JsonSerializable(typeof(KeysAnswer)), JsonSerializable(typeof(ServersAnswer))]
     [JsonSerializable(typeof(WellAnswer)), JsonSerializable(typeof(BanAsk)), JsonSerializable(typeof(StaffAsk)), JsonSerializable(typeof(UnbanAsk))]
     [JsonSerializable(typeof(DeleteAsk)), JsonSerializable(typeof(StayAsk)), JsonSerializable(typeof(StaffStayAsk)), JsonSerializable(typeof(DeleteAnswer)), JsonSerializable(typeof(DeletionAnswer)), JsonSerializable(typeof(DeletionBody)), JsonSerializable(typeof(WaresAnswer)), JsonSerializable(typeof(BuyAsk)), JsonSerializable(typeof(OrderAsk)), JsonSerializable(typeof(OrderAnswer)), JsonSerializable(typeof(SpendAsk)), JsonSerializable(typeof(SpendAnswer))]
-    [JsonSerializable(typeof(PurseAnswer)), JsonSerializable(typeof(GiftAsk)), JsonSerializable(typeof(StaffOrderAsk)), JsonSerializable(typeof(SalesAsk)), JsonSerializable(typeof(LetAsk)), JsonSerializable(typeof(ReleaseAsk)), JsonSerializable(typeof(TillAnswer))]
+    [JsonSerializable(typeof(PurseAnswer)), JsonSerializable(typeof(GiftAsk)), JsonSerializable(typeof(StaffOrderAsk)), JsonSerializable(typeof(SalesAsk)), JsonSerializable(typeof(LetAsk)), JsonSerializable(typeof(UnlockAsk)), JsonSerializable(typeof(ReleaseAsk)), JsonSerializable(typeof(TillAnswer))]
     [JsonSerializable(typeof(PassHead)), JsonSerializable(typeof(PassBody)), JsonSerializable(typeof(GateMemory)), JsonSerializable(typeof(KeysMemory)), JsonSerializable(typeof(KeysBody)), JsonSerializable(typeof(OrdersBody)), JsonSerializable(typeof(CitiesBody))]
     [JsonSerializable(typeof(SeatCodeAsk)), JsonSerializable(typeof(SeatCodeAnswer)), JsonSerializable(typeof(SeatAsk)), JsonSerializable(typeof(SeatLookAnswer)), JsonSerializable(typeof(SeatPassAsk)), JsonSerializable(typeof(SeatPassAnswer)), JsonSerializable(typeof(SeatBody))]
     [JsonSerializable(typeof(LooksAsk)), JsonSerializable(typeof(LooksAnswer)), JsonSerializable(typeof(LooksBody)), JsonSerializable(typeof(BulkAsk)), JsonSerializable(typeof(BulkBody)), JsonSerializable(typeof(PlaceAsk)), JsonSerializable(typeof(WordAsk)), JsonSerializable(typeof(PlayingAsk)), JsonSerializable(typeof(PlayingAnswer))]

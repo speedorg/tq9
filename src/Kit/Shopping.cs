@@ -51,13 +51,13 @@ public sealed class Shopping(Stack s)
     public async Task MoveClock(TimeSpan by) { s.Ahead += by; foreach (var c in Stack.Tills) _ = (await Once<Yes>("/staff/clock?seconds=" + (long)by.TotalSeconds, null, null, c, null)).Ok; }
 
     // ---- the pretend shop
-    public sealed record Sale(string Order, string Buyer, string Pack, string State, long Cents, long BackCents, int Paybacks, bool Agreed, DateTimeOffset At);
+    public sealed record Sale(string Order, string Buyer, string Pack, string State, long Cents, long BackCents, int Paybacks, bool Agreed, DateTimeOffset At, string? Why = null);
     async Task Pretend(string what, object body) { using var q = Ask(HttpMethod.Post, "/pretend/" + what); q.Content = new StringContent(JsonSerializer.Serialize(body, JsonSerializerOptions.Web), new MediaTypeHeaderValue("application/json")); using var r = await Http.SendAsync(q); r.EnsureSuccessStatusCode(); }
     HttpRequestMessage Ask(HttpMethod how, string path) { var q = new HttpRequestMessage(how, s.Address("shop") + path); q.Headers.TryAddWithoutValidation("Authorization", "Shop " + s.TillKey("shop")); return q; }
     public Task Agree(string order) => Pretend("agree", new { order });
     public Task Refuse(string order) => Pretend("refuse", new { order });
     /// <summary>The bank or the shop takes money back by itself.</summary>
-    public Task Bank(string order, long cents = 1_000_000) => Pretend("bank", new { order, cents });
+    public Task Bank(string order, long cents = 1_000_000, string? why = "bank") => Pretend("bank", new { order, cents, why });
     /// <summary>The shop says something that is not so.</summary>
     public Task Lie(Sale s) => Pretend("lie", s);
     /// <summary>never, late, lateBy, lost, twice, down, denies, reportLate, only: see the pretend shop. {} = a good day.</summary>

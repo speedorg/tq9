@@ -9,7 +9,7 @@ public sealed record AskedEntry(string Order, Guid Account, Guid Request, string
 public sealed record PaidEntry(string Order);
 public sealed record SpentEntry(Guid Id, Guid Account, Guid Request, string Thing, long Coins, Part[] Parts);
 /// <param name="Ends">The things he said yes to losing (TILL-25). Not written yet.</param>
-/// <param name="Said">The shop's own word why money went back (TILL-17). Not written yet.</param>
+/// <param name="Said">The shop's own word why money went back (TILL-17).</param>
 public sealed record HoldEntry(string Order, string Hold, string? Why, long PartCents, string? By, bool Denied = false, string[]? Ends = null, string? Said = null);
 /// <summary>A word of the shop that cannot be true, about money that went back.</summary>
 public sealed record DoubtEntry(string Order, string Word);

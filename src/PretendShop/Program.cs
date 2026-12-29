@@ -24,20 +24,20 @@ app.MapPost("/shop/charge", (HttpContext h, OrderAsk a) => Day(h, "charge", () =
 app.MapPost("/shop/pay-back", (HttpContext h, OrderAsk a) => Day(h, "pay-back", () =>
 {
     if (mood.Denies) return false;
-    return Change(a.Order, s => s is { State: "charged" or "part" } ? s with { State = "back", BackCents = s.Cents, Paybacks = s.Paybacks + 1 } : s is { State: "back", ByBank: true } ? s with { Paybacks = s.Paybacks + 1 } : s) && all[a.Order].State == "back";
+    return Change(a.Order, s => s is { State: "charged" or "part" } ? s with { State = "back", BackCents = s.Cents, Paybacks = s.Paybacks + 1, Why = "asked" } : s is { State: "back", ByBank: true } ? s with { Paybacks = s.Paybacks + 1 } : s) && all[a.Order].State == "back";
 }));
 app.MapGet("/shop/order", (HttpContext h, string order) => Day(h, "order", () => all.GetValueOrDefault(order) ?? new Sale(order, "", "", "none", 0, 0, 0, false, DateTimeOffset.UtcNow)));
 app.MapGet("/shop/report", (HttpContext h, string since, int most) => mood.Largest > 0 && most > mood.Largest ? Task.FromResult(Results.StatusCode(mood.LargestIs)) : Day(h, "report", () =>
 {
     var from = DateTimeOffset.Parse(since, CultureInfo.InvariantCulture); var hidden = DateTimeOffset.UtcNow.AddMilliseconds(-mood.ReportLate);
     var rows = mood.Wide > 0 && from < mood.Tie ? Math.Min(most, mood.Wide) : mood.Rows > 0 ? Math.Min(most, mood.Rows) : most; DateTimeOffset At(Sale s) => mood.Tie is { } tie && s.At > tie ? tie : s.At;
-    lock (gate) return all.Values.Where(s => s.State != "begun" && At(s) >= from && (mood.ReportLate == 0 || s.At <= hidden)).OrderBy(s => s.At).SelectMany(s => mood.Again ? new[] { s, s } : [s]).Take(rows).Select(s => s with { At = At(s) }).Select(s => s.Pack switch { "torn" => (object?)new { s.Order, s.State, s.At }, "nothing" => null, _ => s }).ToArray();
+    lock (gate) return all.Values.Where(s => s.State != "begun" && At(s) >= from && (mood.ReportLate == 0 || s.At <= hidden)).OrderBy(s => s.At).SelectMany(s => mood.Again ? new[] { s, s } : [s]).Take(rows).Select(s => s with { At = At(s) }).Select(s => s.Pack switch { "torn" => (object?)new { s.Order, s.State, s.At }, "nothing" => null, "coded" => new { s.Order, s.State, s.Cents, s.BackCents, s.At, Why = new { Code = 4 } }, _ => s }).ToArray();
 }));
 
 // ---- what buyers, banks and tests do
 app.MapPost("/pretend/agree", (OrderAsk a) => Change(a.Order, s => s == null ? s : s with { Agreed = true }));
 app.MapPost("/pretend/refuse", (OrderAsk a) => Change(a.Order, s => s is { State: "begun" } ? s with { State = "failed" } : s));
-app.MapPost("/pretend/bank", (BankAsk a) => Change(a.Order, s => s is { State: "charged" or "part" } ? s with { BackCents = Math.Min(s.Cents, a.Cents), ByBank = a.Cents >= s.Cents, State = a.Cents >= s.Cents ? "back" : "part", Paybacks = s.Paybacks + (a.Cents >= s.Cents ? 1 : 0) } : s));
+app.MapPost("/pretend/bank", (BankAsk a) => Change(a.Order, s => s is { State: "charged" or "part" } ? s with { BackCents = Math.Min(s.Cents, a.Cents), ByBank = a.Cents >= s.Cents, State = a.Cents >= s.Cents ? "back" : "part", Why = a.Why, Paybacks = s.Paybacks + (a.Cents >= s.Cents ? 1 : 0) } : s));
 app.MapPost("/pretend/lie", (Sale a) => Change(a.Order, _ => a));
 app.MapPost("/pretend/mood", (Mood m) => { mood = m; return true; });
 app.MapPost("/pretend/pay-back-arrived", async (CancellationToken stop) => { await mood.Arrived.Task.WaitAsync(TimeSpan.FromSeconds(15), stop); return true; });
@@ -77,10 +77,10 @@ async Task<IResult> Day<T>(HttpContext h, string what, Func<T> act)
 
 /// <param name="ByBank">The bank took it back. Whoever asks for it once more then gets it twice.</param>
 /// <param name="Paybacks">How often all the money really went back: more than once would be our worst mistake.</param>
-sealed record Sale(string Order, string Buyer, string Pack, string State, long Cents, long BackCents, int Paybacks, bool Agreed, DateTimeOffset At, bool ByBank = false);
+sealed record Sale(string Order, string Buyer, string Pack, string State, long Cents, long BackCents, int Paybacks, bool Agreed, DateTimeOffset At, bool ByBank = false, string? Why = null);
 sealed record BeginAsk(string Order, string Buyer, string Pack, long Cents);
 sealed record OrderAsk(string Order);
-sealed record BankAsk(string Order, long Cents);
+sealed record BankAsk(string Order, long Cents, string? Why = "bank");
 /// <param name="Rows">Never more lines in one answer of the report, whatever was asked for; 0 = as many as asked.</param>
 /// <param name="Wide">So many lines instead, as long as it is asked from before the moment "Tie".</param>
 /// <param name="Tie">Everything after this moment is reported as if it had happened at it.</param>
