@@ -179,12 +179,15 @@ namespace Online.Contract
     public sealed record PurseOrder(string Order, string Pack, long Coins, long Cents, string State, string? Hold, DateTimeOffset Made, DateTimeOffset? Until = null, string[]? Ends = null, Receipt? Receipt = null, string? Currency = null);
     public sealed record PurseAnswer(long Coins, long Frozen, PurseThing[] Things, PurseOrder[] Orders, WaitRow[]? Waits = null, long MoreWait = 0, long? Looks = null, long Held = 0, ShareRow[]? Shares = null);
     // SHARE: several people of one community pay one thing together
+    /// <param name="People">The others, as this community knows them. The one who opens it is always in it, and his coins go in with this request.</param>
+    /// <param name="Most">So much the whole thing may cost at most.</param>
+    public sealed record ShareOpenAsk(string Request, string Community, string Thing, long Most, string[] People);
     /// <param name="Most">The share he saw.</param>
     public sealed record ShareJoinAsk(string Request, string Id, long Most);
     /// <param name="Share">The number of what he paid, not of the purchase: said late once more, it takes out nothing that he put in since.</param>
     public sealed record ShareLeaveAsk(string Share);
     public sealed record ShareCloseAsk(string Id);
-    /// <summary>What the door makes of a wish to open one for the till.</summary>
+    /// <summary>What the door makes of <see cref="ShareOpenAsk"/> for the till.</summary>
     public sealed record TillShareAsk(string Request, string Place, string Thing, long Most, string[] Accounts);
     /// <param name="State">open, whole, void (never came to be) or ended (the coins of one of them went back)</param>
     /// <param name="Mine">He opened it.</param>
@@ -247,7 +250,7 @@ namespace Online.Contract
     [JsonSerializable(typeof(AliveAnswer)), JsonSerializable(typeof(NewsAnswer)), JsonSerializable(typeof(KeysAnswer)), JsonSerializable(typeof(ServersAnswer))]
     [JsonSerializable(typeof(WellAnswer)), JsonSerializable(typeof(BanAsk)), JsonSerializable(typeof(StaffAsk)), JsonSerializable(typeof(UnbanAsk))]
     [JsonSerializable(typeof(DeleteAsk)), JsonSerializable(typeof(StayAsk)), JsonSerializable(typeof(StaffStayAsk)), JsonSerializable(typeof(DeleteAnswer)), JsonSerializable(typeof(DeletionAnswer)), JsonSerializable(typeof(DeletionBody)), JsonSerializable(typeof(WaresAnswer)), JsonSerializable(typeof(BuyAsk)), JsonSerializable(typeof(OrderAsk)), JsonSerializable(typeof(OrderAnswer)), JsonSerializable(typeof(SpendAsk)), JsonSerializable(typeof(SpendAnswer))]
-    [JsonSerializable(typeof(PurseAnswer)), JsonSerializable(typeof(GiftAsk)), JsonSerializable(typeof(SeenAsk)), JsonSerializable(typeof(TillShareAsk)), JsonSerializable(typeof(ShareJoinAsk)), JsonSerializable(typeof(ShareLeaveAsk)), JsonSerializable(typeof(ShareCloseAsk)), JsonSerializable(typeof(ShareRow)), JsonSerializable(typeof(OutAsk)), JsonSerializable(typeof(OutAnswer)), JsonSerializable(typeof(FoundAsk)), JsonSerializable(typeof(GiveBackAsk)), JsonSerializable(typeof(StaffOrderAsk)), JsonSerializable(typeof(SalesAsk)), JsonSerializable(typeof(ShutAsk)), JsonSerializable(typeof(SumsAsk)), JsonSerializable(typeof(SumsAnswer)), JsonSerializable(typeof(LetAsk)), JsonSerializable(typeof(UnlockAsk)), JsonSerializable(typeof(ReleaseAsk)), JsonSerializable(typeof(TillAnswer))]
+    [JsonSerializable(typeof(PurseAnswer)), JsonSerializable(typeof(GiftAsk)), JsonSerializable(typeof(SeenAsk)), JsonSerializable(typeof(ShareOpenAsk)), JsonSerializable(typeof(TillShareAsk)), JsonSerializable(typeof(ShareJoinAsk)), JsonSerializable(typeof(ShareLeaveAsk)), JsonSerializable(typeof(ShareCloseAsk)), JsonSerializable(typeof(ShareRow)), JsonSerializable(typeof(OutAsk)), JsonSerializable(typeof(OutAnswer)), JsonSerializable(typeof(FoundAsk)), JsonSerializable(typeof(GiveBackAsk)), JsonSerializable(typeof(StaffOrderAsk)), JsonSerializable(typeof(SalesAsk)), JsonSerializable(typeof(ShutAsk)), JsonSerializable(typeof(SumsAsk)), JsonSerializable(typeof(SumsAnswer)), JsonSerializable(typeof(LetAsk)), JsonSerializable(typeof(UnlockAsk)), JsonSerializable(typeof(ReleaseAsk)), JsonSerializable(typeof(TillAnswer))]
     [JsonSerializable(typeof(PassHead)), JsonSerializable(typeof(PassBody)), JsonSerializable(typeof(GateMemory)), JsonSerializable(typeof(KeysMemory)), JsonSerializable(typeof(KeysBody)), JsonSerializable(typeof(OrdersBody)), JsonSerializable(typeof(CitiesBody))]
     [JsonSerializable(typeof(SeatCodeAsk)), JsonSerializable(typeof(SeatCodeAnswer)), JsonSerializable(typeof(SeatAsk)), JsonSerializable(typeof(SeatLookAnswer)), JsonSerializable(typeof(SeatPassAsk)), JsonSerializable(typeof(SeatPassAnswer)), JsonSerializable(typeof(SeatBody))]
     [JsonSerializable(typeof(LooksAsk)), JsonSerializable(typeof(LooksAnswer)), JsonSerializable(typeof(LooksBody)), JsonSerializable(typeof(BulkAsk)), JsonSerializable(typeof(BulkBody)), JsonSerializable(typeof(PlaceAsk)), JsonSerializable(typeof(WordAsk)), JsonSerializable(typeof(PlayingAsk)), JsonSerializable(typeof(PlayingAnswer))]

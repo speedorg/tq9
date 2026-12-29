@@ -76,6 +76,7 @@ static class Purse
     /// <summary>SHARE-7: what the till says about others, with their numbers in that community instead of their accounts: the till alone knows accounts. What we cannot read goes to nobody.</summary>
     static async Task<string> Named(HttpContext h, string path, string text)
     {
+        if (path.StartsWith("/v1/purse/share/")) return JsonSerializer.Serialize((await Known(h, [JsonSerializer.Deserialize(text, Json.Default.ShareRow) ?? throw new InvalidOperationException("the till said something else to " + path)])).Single(), Json.Default.ShareRow);
         if (path != "/v1/purse") return text;
         var p = JsonSerializer.Deserialize(text, Json.Default.PurseAnswer) ?? throw new InvalidOperationException("the till said something else to " + path);
         return p.Shares is { Length: > 0 } rows ? JsonSerializer.Serialize(p with { Shares = await Known(h, rows) }, Json.Default.PurseAnswer) : text;
@@ -117,13 +118,28 @@ static class Purse
             var (status, _, _) = await h.Of<TillLine>().Ask("/v1/known", "{}", id, ""); return status == 200 ? Say(new Yes()) : throw new Refuse(Refusals.TryAgain, 503) { RetryAfter = 5 };
         }).WithMetadata(new May(Who.Staff, "/staff/known"));
 
-        foreach (var (path, buys) in new[] { ("/v1/purse", false), ("/v1/purse/wares", false), ("/v1/purse/buy", true), ("/v1/purse/finish", false), ("/v1/purse/spend", false), ("/v1/purse/give-back", false), ("/v1/purse/seen", false) })
+        // SHARE-7: the player names people as his community knows them
+        app.MapPost("/v1/purse/share/open", async (HttpContext h) =>
+        {
+            const string path = "/v1/purse/share/open"; var me = await who(h); var a = await Body<ShareOpenAsk>(h);
+            // first whether he may at all, then what he asks: a banned one hears that he is banned
+            var (community, others, buyer) = await Act(h, async t =>
+            {
+                await h.Of<Accounts>().Hold(t, me); if (!Guid.TryParse(a.Community, out var community) || a.People is not { Length: > 0 and < 8 }) throw new Refuse(Refusals.BadRequest);
+                Guid[] people = [.. a.People.Select(p => Guid.TryParse(p, out var g) ? g : throw new Refuse(Refusals.BadRequest))]; if (!(await h.Of<Passes>().As(t, community, [me.Account])).ContainsKey(me.Account)) throw new Refuse(Refusals.NotYours, 403);
+                var known = await h.Of<Passes>().Who(t, community, people); return (community, people.Select(p => known.TryGetValue(p, out var x) ? x.ToString() : throw new Refuse(Refusals.NoSuchAccount, 404)).ToArray(), await h.Of<Accounts>().Named(t, me.Account));
+            });
+            var (status, text, after) = await h.Of<TillLine>().Ask(path, JsonSerializer.Serialize(new TillShareAsk(a.Request, community.ToString(), a.Thing, a.Most, others), Json.Default.TillShareAsk), me.Account, buyer);
+            if (after != null) h.Response.Headers.RetryAfter = after; return Results.Text(status == 200 ? await Named(h, path, text) : text, "application/json", null, status);
+        }).WithMetadata(new May(Who.Player, "/v1/purse/share/open"));
+
+        foreach (var (path, buys) in new[] { ("/v1/purse", false), ("/v1/purse/wares", false), ("/v1/purse/buy", true), ("/v1/purse/finish", false), ("/v1/purse/spend", false), ("/v1/purse/give-back", false), ("/v1/purse/seen", false), ("/v1/purse/share/join", false), ("/v1/purse/share/leave", false), ("/v1/purse/share/close", false) })
             app.MapPost(path, async (HttpContext h) =>
             {
                 var me = await who(h); using var r = new StreamReader(h.Request.Body); var body = await r.ReadToEndAsync(h.RequestAborted);
                 // the journal first: whoever pays keeps his number, also if a restore forgets his account
                 var (buyer, order) = buys ? await Safely(h, async t => { await h.Of<Accounts>().Hold(t, me); return (await h.Of<Accounts>().Buyer(t, me.Account), await h.Of<Accounts>().Orders(t, me.Account)); })
-                    : await Act(h, async t => { await h.Of<Accounts>().Hold(t, me); return (path == "/v1/purse/wares" ? await h.Of<Accounts>().Named(t, me.Account) : "", Guid.Empty); });
+                    : await Act(h, async t => { await h.Of<Accounts>().Hold(t, me); return (path is "/v1/purse/wares" or "/v1/purse/share/join" ? await h.Of<Accounts>().Named(t, me.Account) : "", Guid.Empty); });
                 var (status, text, after) = await h.Of<TillLine>().Ask(path, body, me.Account, buyer);
                 if (buys) await Act(h, async t => { await h.Of<Accounts>().Ordered(t, order); return 0; });
                 if (after != null) h.Response.Headers.RetryAfter = after; if (status == 200) text = await Named(h, path, text);

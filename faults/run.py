@@ -430,6 +430,8 @@ FAULTS = [  # line of SPEC, name, tests that must fail, [(file, old, new)]
  ('SHARE-5', 'lostOnesNotHeld', ['Share.PayBackHoldsAllAfter'], [('src/Till/Shares.cs', 'await MaybeWorn(t, lot) ? await MaybeWhole(t, owner) : []', 'new List<Guid>()')]),
  ('SHARE-3', 'heldHoldsUpAll', ['Share.OneHolds'], [('src/Till/Program.cs', 'when (e.SqlState is PostgresErrorCodes.LockNotAvailable or PostgresErrorCodes.QueryCanceled or', 'when (e.SqlState is'), ('src/Till/Program.cs', 'when (e is PostgresException or InvalidOperationException) { log.LogError(e, "SHARE: this', 'when (e is InvalidOperationException) { log.LogError(e, "SHARE: this'), ('src/Till/Share.cs', 'order by random() limit 50', 'order by until limit 50')]),
  ('SHARE-7', 'tellsAccount', ['Share.TellsNo'], [('src/Door/Front/Purse.cs', 'Who = names.GetValueOrDefault((r.Community, w.Who!))', 'Who = w.Who ?? names.GetValueOrDefault((r.Community, w.Who!))')]),
+ ('SHARE-7', 'strangersNamed', ['ShareDoor.NamesPeople'], [('src/Door/Front/Purse.cs', 'out var x) ? x.ToString() : throw new Refuse(Refusals.NoSuchAccount, 404)', 'out var x) ? x.ToString() : p.ToString()')]),
+ ('DEL-6', 'heldIsForgotten', ['ShareDoor.NamesPeople'], [('src/Door/Front/Purse.cs', 'p.Held > 0 || ', '')]),
  ('SHARE-7', 'moreThanFive', ['Share.OnlyThe'], [('src/Till/Share.cs', 'MostOpen = 5', 'MostOpen = 50')]),
  ('SHARE-3', 'yesNotKept', ['Share.YesIs'], [('src/Till/Share.cs', 'await t.Journal("again", a, request);', '')]),
  ('SHARE-3', 'yesForAnother', ['Share.YesIs'], [('src/Till/Share.cs', ' && await t.Did(request, "again", "common", id)', '')]),
