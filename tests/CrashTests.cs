@@ -189,6 +189,19 @@ public sealed class RestoreJournal : RestoreBase
         (code, said) = await s.Open(); Assert.Equal(4, code); Assert.Contains("journal-gone", said); await OpenAgain(o, 0, lost: true); Say.Is(Refusals.Banned, await c.TryEnter(p)); Assert.True(s.File.Read().Lines.Count(l => l.Act != null) >= 2);
         byte[] Copy() { using var f = new FileStream(s.File.Path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite); var b = new byte[f.Length]; f.ReadExactly(b); return b; }
     }
+    /// <summary>SHELL-19: an act nobody here knows is not left out.</summary>
+    [Fact] public async Task UnknownActStopsTheOpening()
+    {
+        var s = await Own.New(till: true); await using var o = new Own { Stack = s, C = new Client(s) };
+        await s.Backup();
+        foreach (var (till, file, copy) in new[] { (false, s.File, "a"), (true, s.TillFile, "till-a") })
+        {
+            s.KillAll(); await s.Restore(); var body = System.Text.Json.JsonSerializer.SerializeToElement(new { a = 1 });
+            file.Append([new Line(new Entry(900, Guid.NewGuid(), DateTimeOffset.UnixEpoch, "of-tomorrow", body))]);
+            var (code, said) = await s.Open(till: till);
+            Assert.True(code != 0 && said.Contains("of-tomorrow"), said); said = await s.Start(copy); Assert.True(said.StartsWith("READY") && !said.EndsWith(" open"), said);
+        }
+    }
     [Fact] public async Task NewDatabaseWithoutOpeningIsShut()
     {
         await using var o = await Own.Make(start: false); await o.Stack.Sql("update shell.gate set open = false, why = 'never-opened'"); Assert.Contains("never-opened", (await o.Stack.StartAll())[0]); Say.Is(Refusals.Shut, await o.C.TryEnter(new Person("x")));

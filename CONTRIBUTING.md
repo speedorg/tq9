@@ -23,4 +23,11 @@ create index concurrently words on door.account (words);
 - If such an index stops half way, run `Door migrate` again soon: a broken unique one already refuses doubles.
 - A step that did well here and cannot run on the real tables holds up all that come after it, and it cannot be changed any more. Write a later step that reaches the same another way and harms nobody where the first one ran. Then the user of the steps sets the first one aside, `insert into public.schemaversions (scriptname, applied) values ('014-words.sql', now())`, and runs them again.
 
+## Yesterday's program
+
+While an update runs, and when it has to be undone, the program of yesterday works on what today's has written. `BASE=<commit> bash tools/check.sh yesterday` runs both side by side; on GitHub the base of the change is yesterday. This part and `tools/steps.sh` are not in the plain `check.sh`: they need a commit to compare with.
+
+- A new kind of act in the journal, or a new field that changes what an act means: one release reads it, the next one writes it. A field is left out only when the program of yesterday can do without it.
+- A request, an answer or a setting that yesterday's program needs stays for one release more.
+
 Never in this repository: names of people, products or companies, addresses of private networks, keys (also no test keys that look real). What was pushed once stays public, so the whole diff is searched before every push.

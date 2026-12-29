@@ -10,6 +10,7 @@ namespace Online.Communities;
 
 public sealed record CommunityEntry(Guid Id, Guid Owner, Guid Request, string Name, byte[] Hash, string Open, DateTimeOffset Made);
 public sealed record KeyEntry(Guid Community, byte[] Hash, string? Open);
+public sealed record CloseEntry(Guid Community);
 
 public sealed class Places(DoorSettings set, Signers signers)
 {
@@ -75,7 +76,7 @@ public sealed class Places(DoorSettings set, Signers signers)
         if (!r.Closed) await Shut(t, r.Id);
         return new();
     }
-    public async Task Shut(Tx t, Guid id) { await t.Journal("close", new { community = id }); await SetClosed(t, id); }
+    public async Task Shut(Tx t, Guid id) { await t.Journal("close", new CloseEntry(id)); await SetClosed(t, id); }
     public async Task SetClosed(Tx t, Guid id)
     {
         await t.Do("update communities.community set closed = true where id = @id", new { id });
