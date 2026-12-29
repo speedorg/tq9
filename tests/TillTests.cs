@@ -162,6 +162,30 @@ public sealed class TillSpend(TillShared s) : IClassFixture<TillShared>
             Assert.Equal("42501", (await Assert.ThrowsAsync<PostgresException>(() => Pg.Sql(till, sql))).SqlState);
         foreach (var sql in new[] { "select * from till.lot", "update till.lot set free = 1", "insert into till.purse values (gen_random_uuid())" }) Assert.Equal("42501", (await Assert.ThrowsAsync<PostgresException>(() => Pg.Sql(door, sql))).SqlState);
     }
+    Task<Said<OrderAnswer>> Gives(GiftAsk a) => T.Send<OrderAnswer>("/staff/till/gift", a);
+    /// <summary>The older lot is the one he paid for: his money stays refundable.</summary>
+    [Fact] public async Task GiftBeforeBought()
+    {
+        var kim = Guid.NewGuid(); var o = await T.Bought(kim); Say.Yes(await Gives(new(Guid.NewGuid().ToString(), kim.ToString(), 400, "tester", "sorry")));
+        Assert.Equal(new(0, 300, 0), (await T.Spend(kim)).Ok.From);
+        Assert.Equal("back", (await T.GiveBack(kim, o)).Ok.State);
+        var p = await T.Purse(kim); Assert.Equal(100, p.Coins); Assert.Single(p.Things); await TillShared.Sound(T);
+    }
+    /// <summary>The found lot is the youngest, and all the same it goes first.</summary>
+    [Fact] public async Task FoundBeforeGift()
+    {
+        var kim = Guid.NewGuid(); await T.Bought(kim); var lots = new List<string>();
+        foreach (var coins in new[] { 250, 100 }) lots.Add((await Gives(new(Guid.NewGuid().ToString(), kim.ToString(), coins, "tester", "sorry"))).Ok.Order);
+        await T.Stack.Sql($"update till.lot set found = true where id = {lots[1]}");
+        Assert.Equal(new(100, 200, 0), (await T.Spend(kim)).Ok.From); Assert.Equal(new(0, 50, 250), (await T.Spend(kim)).Ok.From);
+        Assert.Equal(250, (await T.Purse(kim)).Coins); await TillShared.Sound(T);
+    }
+    [Fact] public async Task GiftWithOtherContent()
+    {
+        var kim = Guid.NewGuid(); var a = new GiftAsk(Guid.NewGuid().ToString(), kim.ToString(), 400, "tester", "sorry"); Say.Yes(await Gives(a));
+        foreach (var other in new[] { a with { Coins = 401 }, a with { By = "lee" }, a with { Reason = "prize" } }) Say.Is(Refusals.BadRequest, await Gives(other));
+        Assert.Equal((await Gives(a)).Ok.Order, (await Gives(a)).Ok.Order); Assert.Equal(400, (await T.Purse(kim)).Coins);
+    }
     [Fact] public async Task Gift()
     {
         var kim = Guid.NewGuid(); var r = Guid.NewGuid().ToString(); GiftAsk Of(long coins) => new(r, kim.ToString(), coins, "tester", "sorry");

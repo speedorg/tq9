@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Online.Contract;
 using Online.Shell;
 
@@ -76,23 +77,24 @@ public sealed partial class Books(TillSettings set)
 
     // ---------------------------------------------------------------- spending
 
-    /// <summary>TILL-6: a thing for coins, once per request, whole, oldest lot first. Whoever asks says how much it may cost at most.</summary>
+    /// <summary>TILL-6: a thing for coins, once per request, whole, found coins first, then gifts, then what he paid for; inside each the oldest lot first. So his money stays refundable longest. Whoever asks says how much it may cost at most.</summary>
     public async Task<SpendAnswer> Spend(Tx t, Guid account, Guid request, string thing, long most)
     {
         await Hold(t, account);
         if (await t.One<(Guid Id, string Sku, long Coins, DateTimeOffset? Ended)?>("select id, sku, coins, ended from till.spending where account = @account and request = @request", new { account, request }) is { } had)
-            return had.Sku == thing ? new(had.Id.ToString(), had.Coins, true, had.Ended) : throw new Refuse(Refusals.BadRequest);
+            return had.Sku == thing ? new(had.Id.ToString(), had.Coins, true, had.Ended, await From(t, had.Id)) : throw new Refuse(Refusals.BadRequest);
         if (await t.One<long?>("select coins from till.thing where sku = @thing and for_sale", new { thing }) is not { } price) throw new Refuse(Refusals.NoSuchWare, 404);
         if (price > most) throw new Refuse(Refusals.PriceChanged, 409);
         var parts = new List<Part>(); var need = price;
-        foreach (var l in await t.Many<Lot>(LotRow + " where account = @account and hold is null and free > 0 order by made, id", new { account }))
+        foreach (var l in await t.Many<Lot>(LotRow + " where account = @account and hold is null and free > 0 order by bought, not found, made, id", new { account }))
         {
             var take = Math.Min(l.Free, need); parts.Add(new(l.Id.ToString(), take)); need -= take; if (need == 0) break;
         }
         if (need > 0) throw new Refuse(Refusals.NotEnough);
         var e = new SpentEntry(t.Chance.Id(), account, request, thing, price, [.. parts]);
-        await t.Journal("spent", e); await SetSpent(t, e, t.Now); return new(e.Id.ToString(), price, false, null);
+        await t.Journal("spent", e); await SetSpent(t, e, t.Now); return new(e.Id.ToString(), price, false, null, await From(t, e.Id));
     }
+    static Task<CoinsFrom> From(Tx t, Guid spending) => t.One<CoinsFrom>("select coalesce(sum(p.coins) filter (where l.found), 0)::bigint as found, coalesce(sum(p.coins) filter (where not l.found and not l.bought), 0)::bigint as gift, coalesce(sum(p.coins) filter (where l.bought), 0)::bigint as bought from till.part p join till.lot l on l.id = p.lot where p.spending = @spending", new { spending })!;
     static async Task SetSpent(Tx t, SpentEntry e, DateTimeOffset made)
     {
         await Hold(t, e.Account);
@@ -110,7 +112,11 @@ public sealed partial class Books(TillSettings set)
     public async Task<string> Gift(Tx t, Guid account, Guid request, long coins, string by, string reason, long life)
     {
         await Hold(t, account);
-        if (await t.Did(request, "gift", "account", account)) return (await t.One<string>("select body ->> 'lot' from till.journal where id = @request", new { request }))!;
+        if (await t.Did(request, "gift", "account", account))
+        {
+            var had = JsonSerializer.Deserialize<GiftEntry>((await t.One<string>("select body from till.journal where id = @request", new { request }))!, JournalFile.Form)!;
+            return (had.Coins, had.By, had.Reason) == (coins, by, reason) ? had.Lot : throw new Refuse(Refusals.BadRequest);
+        }
         if (coins is < 1 or > 1_000_000) throw new Refuse(Refusals.BadRequest);
         if (await Has(t, account) + coins > set.MostCoins) throw new Refuse(Refusals.PurseFull);
         long id; do id = Fresh(t, life, gift: true); while (await t.One<bool>("select exists (select from till.orders where id = @id) or exists (select from till.lot where id = @id)", new { id }));

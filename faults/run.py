@@ -349,6 +349,9 @@ FAULTS = [  # line of SPEC, name, tests that must fail, [(file, old, new)]
  ('TILL-17', 'wishIsAReason', ['TillTrouble.BankWasFaster'], [(T+'Locks.cs', 'var why = said ?? "not said";', 'var why = said ?? (await LotOf(t, o.Id) is { Hold: "wish" } ? "asked" : "not said");')]),
  ('TILL-17', 'zeroInTheReason', ['TillWords.EachWordOneAct'], [(T+'Hearing.cs', ', Why = Plain(said.Why)', '')]),
  ('TILL-17', 'opensUnseen', ['TillWords.AfterFraud'], [(T+'Locks.cs', 'if (!open.ToHashSet().SetEquals(why)) throw', 'if (false) throw')]),
+ ('TILL-6', 'oldestFirst', ['TillSpend.GiftBefore'], [(T+'Books.cs', 'order by bought, not found, made, id', 'order by made, id')]),
+ ('TILL-6', 'foundAsGift', ['TillSpend.FoundBefore'], [(T+'Books.cs', 'order by bought, not found, made, id', 'order by bought, made, id')]),
+ ('TILL-6', 'giftNotCompared', ['TillSpend.GiftWith'], [(T+'Books.cs', '(had.Coins, had.By, had.Reason) == (coins, by, reason)', 'had.Lot != ""')]),
  ('DEL-6', 'orderIsNothing', ['TillDoor.CoinsDo'], [('src/Door/Front/Purse.cs', ' || p.Orders.Any(o => o.State == "asked")', '')]),
 ]
 
