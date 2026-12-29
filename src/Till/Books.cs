@@ -72,6 +72,7 @@ public sealed partial class Books(TillSettings set)
         if (await Known(t, account, request, d) is { } had) return had;
         if (buyer == null) throw new Refuse(Refusals.TryAgain, 503) { RetryAfter = 1 };
         if (buyer.Locked) throw new Refuse(Refusals.BuyerLocked, 409);
+        if (await Closed(t, buyer.Country)) throw new Refuse(Refusals.ClosedHere, 409);
         var (coins, no) = d.Pack != "" ? (await InPack(t, d), (long?)null) : await AtPrice(t, d, buyer);
         if (await t.One<long>("select count(*) from till.orders where account = @account and state = 'asked'", new { account }) >= 5) throw new Refuse(Refusals.TooMany);
         if (await Has(t, account) + coins > set.MostCoins) throw new Refuse(Refusals.PurseFull);

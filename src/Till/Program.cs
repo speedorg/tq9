@@ -76,16 +76,17 @@ static class Requests
         // he said yes in the window of the shop; now the money is taken
         app.Door<OrderAsk, OrderAnswer>("/v1/purse/finish", async (h, who, a) =>
         {
-            var id = Order(a.Order); var (state, salesOpen, young, locked) = await Safely(h, async t => (await Books.StateOf(t, id, who), await Books.SalesOpen(t), await t.One<bool>("select made > @from from till.orders where id = @id", new { id, from = t.Now.AddHours(-23) }), await Books.LockedFor(t, id)));
+            var id = Order(a.Order); var (state, salesOpen, young, locked, closed) = await Safely(h, async t => (await Books.StateOf(t, id, who), await Books.SalesOpen(t), await t.One<bool>("select made > @from from till.orders where id = @id", new { id, from = t.Now.AddHours(-23) }), await Books.LockedFor(t, id), await Books.ClosedFor(t, id)));
             if (state is "paid" or "back") return await Safely(h, t => Books.Answer(t, id, who), snapshot: true);
             var shop = h.Of<IShop>();
             // an order given up counts no longer against his limit, so it is not charged any more, only asked about. Else: perhaps the call worked, we ask what is true
             // After a day it is given up; so nothing is charged in the hour before, and a slow charge is heard of in time.
             // While the sales are shut no new money is taken, only what is true already is heard
-            if (state != "failed" && salesOpen && young && !locked) try { await shop.Charge(id); } catch (ShopAway) { }
+            if (state != "failed" && salesOpen && young && !locked && !closed) try { await shop.Charge(id); } catch (ShopAway) { }
             try { await h.Of<Counter>().Look(id); } catch (ShopAway) { throw Away; }
             state = await Safely(h, t => Books.StateOf(t, id, who));
             if (state == "asked" && locked) throw new Refuse(Refusals.BuyingLocked, 409);
+            if (state == "asked" && closed) throw new Refuse(Refusals.ClosedHere, 409);
             if (state is "paid" or "back") return await Safely(h, t => Books.Answer(t, id, who), snapshot: true);       // what the shop just told us, with the receipt
             return state != "asked" || salesOpen ? new(a.Order, state) : throw new Refuse(Refusals.SalesShut, 503) { RetryAfter = 60 };
         });
