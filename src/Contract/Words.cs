@@ -16,7 +16,7 @@ namespace Online.Contract
         // said by the till
         public const string SalesShut = "sales-shut", ShopAway = "shop-away", PriceChanged = "price-changed", NoSuchWare = "no-such-ware", PurseFull = "purse-full", NotEnough = "not-enough",
             NoSuchOrder = "no-such-order", NotPaid = "not-paid", Frozen = "frozen", TooLate = "too-late", HasCoins = "has-coins", AmountChanged = "amount-changed", BuyingLocked = "buying-locked", LookAgain = "look-again",
-            NoPriceHere = "no-price-here", AmountNotAllowed = "amount-not-allowed", BuyerLocked = "buyer-locked", ClosedHere = "closed-here";
+            NoPriceHere = "no-price-here", AmountNotAllowed = "amount-not-allowed", BuyerLocked = "buyer-locked", ClosedHere = "closed-here", LimitReached = "limit-reached";
         // about trips
         public const string TripsShut = "trips-shut", OldLife = "old-life", OlderLifeRuns = "older-life-runs", NoSuchCall = "no-such-call", NoSuchRevision = "no-such-revision", SetBack = "set-back", TooEarly = "too-early";
         // said by a city, without us
@@ -35,7 +35,7 @@ namespace Online.Contract
         {
             BadRequest, SlowDown, TryAgain, Shut, TooOld, OtherWords, TicketBad, TicketOld, TicketUsed, WrongGame, Banned, SessionOver, OwnsCommunity, JournalAway,
             TooMany, BadName, NotYours, NoSuchCommunity, KeyUsedElsewhere, BadKey, NoSuchAccount,
-            SalesShut, ShopAway, PriceChanged, NoSuchWare, PurseFull, NotEnough, NoSuchOrder, NotPaid, Frozen, TooLate, HasCoins, AmountChanged, BuyingLocked, LookAgain, NoPriceHere, AmountNotAllowed, BuyerLocked, ClosedHere,
+            SalesShut, ShopAway, PriceChanged, NoSuchWare, PurseFull, NotEnough, NoSuchOrder, NotPaid, Frozen, TooLate, HasCoins, AmountChanged, BuyingLocked, LookAgain, NoPriceHere, AmountNotAllowed, BuyerLocked, ClosedHere, LimitReached,
             TripsShut, OldLife, OlderLifeRuns, NoSuchCall, NoSuchRevision, SetBack, TooEarly,
             PassBad, PassOld, PassEarly, PassOtherServer, PassKeyUnknown, PassKeyWithdrawn, PassNotHolder, PassRenew, Gone, BeingSettled, NoSuchDeletion,
             NoSuchCode, SeatPassOver, TwoKeysNeeded, NotYet, ServiceEnded,
@@ -179,6 +179,9 @@ namespace Online.Contract
     public sealed record PurseOrder(string Order, string Pack, long Coins, long Cents, string State, string? Hold, DateTimeOffset Made, DateTimeOffset? Until = null, string[]? Ends = null, Receipt? Receipt = null, string? Currency = null);
     public sealed record PurseAnswer(long Coins, long Frozen, PurseThing[] Things, PurseOrder[] Orders);
     public sealed record GiftAsk(string Request, string Account, long Coins, string By, string Reason);
+    /// <summary>The door asks the till: these coins he found.</summary>
+    /// <param name="Reason">What for, and the day: visit:2026-12-24. The same reason counts once.</param>
+    public sealed record FoundAsk(string Reason, long Coins);
     public sealed record StaffOrderAsk(string Request, string Order, string By);
     /// <param name="Back">The cents that had gone back when he looked.</param>
     /// <param name="Doubts">The odd words he saw and has judged.</param>
@@ -220,7 +223,7 @@ namespace Online.Contract
     [JsonSerializable(typeof(AliveAnswer)), JsonSerializable(typeof(NewsAnswer)), JsonSerializable(typeof(KeysAnswer)), JsonSerializable(typeof(ServersAnswer))]
     [JsonSerializable(typeof(WellAnswer)), JsonSerializable(typeof(BanAsk)), JsonSerializable(typeof(StaffAsk)), JsonSerializable(typeof(UnbanAsk))]
     [JsonSerializable(typeof(DeleteAsk)), JsonSerializable(typeof(StayAsk)), JsonSerializable(typeof(StaffStayAsk)), JsonSerializable(typeof(DeleteAnswer)), JsonSerializable(typeof(DeletionAnswer)), JsonSerializable(typeof(DeletionBody)), JsonSerializable(typeof(WaresAnswer)), JsonSerializable(typeof(BuyAsk)), JsonSerializable(typeof(OrderAsk)), JsonSerializable(typeof(OrderAnswer)), JsonSerializable(typeof(SpendAsk)), JsonSerializable(typeof(SpendAnswer))]
-    [JsonSerializable(typeof(PurseAnswer)), JsonSerializable(typeof(GiftAsk)), JsonSerializable(typeof(GiveBackAsk)), JsonSerializable(typeof(StaffOrderAsk)), JsonSerializable(typeof(SalesAsk)), JsonSerializable(typeof(ShutAsk)), JsonSerializable(typeof(SumsAsk)), JsonSerializable(typeof(SumsAnswer)), JsonSerializable(typeof(LetAsk)), JsonSerializable(typeof(UnlockAsk)), JsonSerializable(typeof(ReleaseAsk)), JsonSerializable(typeof(TillAnswer))]
+    [JsonSerializable(typeof(PurseAnswer)), JsonSerializable(typeof(GiftAsk)), JsonSerializable(typeof(FoundAsk)), JsonSerializable(typeof(GiveBackAsk)), JsonSerializable(typeof(StaffOrderAsk)), JsonSerializable(typeof(SalesAsk)), JsonSerializable(typeof(ShutAsk)), JsonSerializable(typeof(SumsAsk)), JsonSerializable(typeof(SumsAnswer)), JsonSerializable(typeof(LetAsk)), JsonSerializable(typeof(UnlockAsk)), JsonSerializable(typeof(ReleaseAsk)), JsonSerializable(typeof(TillAnswer))]
     [JsonSerializable(typeof(PassHead)), JsonSerializable(typeof(PassBody)), JsonSerializable(typeof(GateMemory)), JsonSerializable(typeof(KeysMemory)), JsonSerializable(typeof(KeysBody)), JsonSerializable(typeof(OrdersBody)), JsonSerializable(typeof(CitiesBody))]
     [JsonSerializable(typeof(SeatCodeAsk)), JsonSerializable(typeof(SeatCodeAnswer)), JsonSerializable(typeof(SeatAsk)), JsonSerializable(typeof(SeatLookAnswer)), JsonSerializable(typeof(SeatPassAsk)), JsonSerializable(typeof(SeatPassAnswer)), JsonSerializable(typeof(SeatBody))]
     [JsonSerializable(typeof(LooksAsk)), JsonSerializable(typeof(LooksAnswer)), JsonSerializable(typeof(LooksBody)), JsonSerializable(typeof(BulkAsk)), JsonSerializable(typeof(BulkBody)), JsonSerializable(typeof(PlaceAsk)), JsonSerializable(typeof(WordAsk)), JsonSerializable(typeof(PlayingAsk)), JsonSerializable(typeof(PlayingAnswer))]

@@ -98,6 +98,9 @@ static class Requests
             return await Safely(h, t => Books.Answer(t, id, who), snapshot: true);
         }).WithMetadata(LongList);
 
+        app.Door<Yes, Yes>("/v1/known", (h, who, _) => Safely(h, t => Books.Known(t, who)));
+        app.Door<FoundAsk, OrderAnswer>("/v1/found", async (h, who, a) => new(await Safely(h, t => h.Of<Books>().Found(t, who, a.Reason ?? "", a.Coins, h.Of<Gate>().Life)), "found"));
+
         app.Staff<GiftAsk, OrderAnswer>("/staff/till/gift", async (h, t, a) => new(await h.Of<Books>().Gift(t, Id(a.Account), Id(a.Request), a.Coins, Short(a.By), Short(a.Reason, 200), h.Of<Gate>().Life), "given"));
         app.Staff<StaffOrderAsk, Yes>("/staff/till/give-back", async (h, t, a) => { await h.Of<Books>().Wish(t, Order(a.Order), null, Short(a.By), Id(a.Request)); return new(); });
         // what he saw may be old: the shop is asked first, then the sums are compared
