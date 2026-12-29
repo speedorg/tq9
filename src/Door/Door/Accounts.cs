@@ -151,6 +151,15 @@ public sealed class Accounts(KeyFolder keys)
         t.One<bool>("select exists (select from door.buying where account = @account and (ended >= @asked or ended is null and began > @from))", new { account, asked, from = asked.AddSeconds(-40) });
     /// <summary>Did anybody ever have a purse at a till? Asked of the database, so that a door without the address of the till knows it too (DEL-6).</summary>
     public Task<bool> TillUsed(Tx t) => t.One<bool>("select door.till_used()");
+    /// <summary>TILL-20: today he got a pass. The till is told by itself, afterwards.</summary>
+    public Task Visited(Tx t, Guid account, long coins) => t.Do("insert into door.visit (account, day, coins, ask_at) values (@account, @day, @coins, @Now) on conflict do nothing", new { account, day = Today(t), coins, t.Now });
+    /// <summary>Days the till has not answered for. Taking one moves its next time on, so two copies do not do the same, and one that dies loses nothing. A day the till would not take any more is left to the sweep.</summary>
+    public Task<List<(Guid Account, DateOnly Day, long Coins)>> Visits(Tx t) =>
+        t.Many<(Guid, DateOnly, long)>("update door.visit set ask_at = @next where (account, day) in (select account, day from door.visit where not told and ask_at <= @Now and day >= @first order by ask_at limit 50 for update skip locked) returning account, day, coins", new { t.Now, next = t.Now.AddSeconds(10), first = Today(t).AddDays(-35) });
+    static DateOnly Today(Tx t) => DateOnly.FromDateTime(t.Now.UtcDateTime);
+    public Task Told(Tx t, Guid account, DateOnly day) => t.Do("update door.visit set told = true, ask_at = clock_timestamp() where account = @account and day = @day", new { account, day });
+    /// <summary>DEL-6: coins of a day are on their way to the till, or came there after it was asked: by the clock of the database, as with orders.</summary>
+    public Task<bool> Finding(Tx t, Guid account, DateTimeOffset asked) => t.One<bool>("select exists (select from door.visit where account = @account and (not told or ask_at >= @asked))", new { account, asked });
     public Task SetBuyer(Tx t, BuyerEntry e) => t.Do("insert into door.buyer (account, hash) values (@Account, @Hash) on conflict do nothing", e);
     /// <summary>The number this login paid under, if that account is gone since a restore.</summary>
     public Task<Guid?> Paid(Tx t, byte[] hash) => t.One<Guid?>("""select b.account from door.buyer b where b.hash = @hash and not exists (select from door.account a where a."Id" = b.account) limit 1""", new { hash });
@@ -214,7 +223,7 @@ public sealed class Accounts(KeyFolder keys)
             if (await Login(t, hash) == account) await t.Do("update door.login_hash set now_account = null where hash = @hash", new { hash });
             await t.Do("insert into door.gone_account (account, hash, kept_until) values (@account, @hash, @keep) on conflict do nothing", new { account, hash, keep });
         }
-        await t.Do("delete from door.buyer where account = @account", new { account }); await t.Do("delete from door.buying where account = @account", new { account }); await t.Do("delete from door.deletion where account = @account", new { account });
+        await t.Do("delete from door.buyer where account = @account", new { account }); await t.Do("delete from door.buying where account = @account", new { account }); await t.Do("delete from door.visit where account = @account", new { account }); await t.Do("delete from door.deletion where account = @account", new { account });
         await t.Do("""delete from door."OpenIddictTokens" where "Subject" = @s""", new { s = account.ToString() });
         await t.Do("""delete from door."OpenIddictAuthorizations" where "Subject" = @s""", new { s = account.ToString() });
         await t.Do("""delete from door.account where "Id" = @account""", new { account });
@@ -247,7 +256,7 @@ public sealed class Accounts(KeyFolder keys)
                 await t.Do($"delete from door.login_hash h where hash = any(@held) and {free}", new { held = held.ToArray() });
                 return some.Count == Batch ? some[^1] : null;
             });
-        await Over("buying", "began", TimeSpan.FromHours(1)); await Over("used_challenge", "until");
+        await Over("buying", "began", TimeSpan.FromHours(1)); await Over("used_challenge", "until"); await Over("visit", "ask_at", TimeSpan.FromDays(3));
         // a refresh token's row lives as long as the session could, also when it was used: a thief's late try must still be seen (DOOR-5)
         await Over("\"OpenIddictTokens\"", "\"ExpirationDate\"");
         for ((DateTimeOffset At, string Id)? last = (DateTimeOffset.UnixEpoch, ""); last is var (at, id);)

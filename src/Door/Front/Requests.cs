@@ -74,7 +74,7 @@ public static class Requests
         app.MapPost("/v1/pass", async (HttpContext h) =>
         {
             var me = await Token(h); var ask = await Body<PassAsk>(h);
-            var (person, city, now) = await Act(h, async t => { await h.Of<Accounts>().Hold(t, me); var c = await h.Of<Passes>().Card(t, me, ask); return (c.Person, c.City, t.Now); });
+            var (person, city, now) = await Act(h, async t => { await h.Of<Accounts>().Hold(t, me); var c = await h.Of<Passes>().Card(t, me, ask); if (set.VisitCoins > 0 && set.Till != "") await h.Of<Accounts>().Visited(t, me.Account, set.VisitCoins); return (c.Person, c.City, t.Now); });
             return Say(h.Of<Passes>().Sign(ask, person, city, h.Of<Gate>().Life, now, h.Of<Chance>()));
         }).WithMetadata(new May(Who.Player, "/v1/pass"));
 
@@ -124,6 +124,8 @@ public static class Requests
                 await h.Of<Accounts>().Hold(t, me, alone: true, settling: true); if (await h.Of<Forgetting>().Asked(t, me.Account, request) is { } d) return d;
                 // "there is no till" is only believed where nobody ever used one: else a setting is wrong, and nobody can say what he has
                 if (!h.Of<TillLine>().There && await h.Of<Accounts>().TillUsed(t)) throw new Refuse(Refusals.TryAgain, 503) { RetryAfter = 60 };
+                // whoever has said that his coins may go need not wait for those of today
+                if (!ask.EvenCoins && set.VisitCoins > 0 && h.Of<TillLine>().There && await h.Of<Accounts>().Finding(t, me.Account, then)) throw new Refuse(Refusals.TryAgain, 503) { RetryAfter = 5 };
                 if (await h.Of<Accounts>().Buying(t, me.Account, then)) throw new Refuse(Refusals.TryAgain, 503) { RetryAfter = 5 };
                 return await h.Of<Forgetting>().Lock(t, me.Account, request);
             }));
