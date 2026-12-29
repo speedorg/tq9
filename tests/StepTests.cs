@@ -20,7 +20,7 @@ public sealed class Migrating
     [Fact] public async Task OldPlaceComesUp()
     {
         // a place as it was three steps ago, with something in it
-        await using var o = await Own.Make(start: false); var s = o.Stack; await Pg.Drop(s.Database); await Pg.Sql(await Pg.Admin(), $"create database {s.Database} owner {Pg.Builder}");
+        await using var o = await Own.Make(start: false); var s = o.Stack; await Databases.Empty(s.Database);
         Assert.Null(Migrate.Run(await Builder(s), [.. Steps.All.Take(8)]).Why); await s.Sql("update shell.gate set open = true, why = null; " + Tokens(60_000)); var later = Steps.All.Skip(8).Select(x => x.Name).ToArray();
         // today's program changes nothing and lets nobody in, and says that steps are missing
         foreach (var said in await s.StartAll()) { Assert.StartsWith("READY", said); Assert.Contains("steps-missing: 013-steps.sql", said); }

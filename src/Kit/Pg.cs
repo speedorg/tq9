@@ -78,7 +78,7 @@ public static class Pg
     /// <summary>Changes whenever a file in db/ does.</summary>
     public static string Steps { get; } = Convert.ToHexStringLower(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(string.Concat(Shell.Steps.All.Select(x => x.Name + x.Sql)))))[..10];
     /// <summary>A new database. The steps run once into a template; every further one is a copy of it.</summary>
-    public static async Task Create(string name)
+    internal static async Task Create(string name)
     {
         var a = await Admin(); await One.WaitAsync();
         try
@@ -90,9 +90,11 @@ public static class Pg
             foreach (var who in new[] { "door", "till", Builder }) await Do($"do $$ begin create role {who} login; exception when duplicate_object then null; end $$; alter role {who} password '{Password(who)}'");
             if (!(bool)(await Ask($"select exists (select from pg_database where datname = '{template}' and datistemplate)"))!)
             {
-                await Do($"drop database if exists {template} with (force)"); await Do($"create database {template} owner {Builder}");
-                if (Online.Migrate.Run(With(a, template, Builder, Password(Builder))) is { Why: { } why } r) throw new InvalidOperationException($"step {r.Missing.FirstOrDefault()}: {why}");
-                await Do($"alter database {template} is_template true allow_connections false");
+                // built under a name that only this lock may use: whoever finds the template finds all of it
+                if ((bool)(await Ask($"select exists (select from pg_database where datname = '{template}')"))!) throw new InvalidOperationException($"{template} is there and is no template of ours: look at it, and drop it by hand");
+                var half = template + "_half"; if ((bool)(await Ask($"select exists (select from pg_database where datname = '{half}')"))!) await Do($"alter database {half} is_template false"); await Do($"drop database if exists {half} with (force)"); await Do($"create database {half} owner {Builder}");
+                if (Online.Migrate.Run(With(a, half, Builder, Password(Builder))) is { Why: { } why } r) throw new InvalidOperationException($"step {r.Missing.FirstOrDefault()}: {why}");
+                await Do($"alter database {half} is_template true allow_connections false"); await Do($"alter database {half} rename to {template}");
             }
             await Do($"create database {name} template {template} owner {Builder}");
             async Task Do(string sql) { await using var q = new NpgsqlCommand(sql, c) { CommandTimeout = 60 }; await q.ExecuteNonQueryAsync(); }
@@ -100,24 +102,10 @@ public static class Pg
         }
         finally { One.Release(); }
     }
-    /// <summary>A database without a single step, as at a new place.</summary>
-    public static async Task Empty(string name) { await Drop(name); await Sql(await Admin(), $"create database {name} owner {Builder}"); }
     /// <summary>Asked of the server itself, so it works also when our own database is gone.</summary>
     public static async Task<List<string>> Names(string sql)
     {
         await using var c = new NpgsqlConnection(With(await Admin(), "postgres")); await c.OpenAsync(); await using var q = new NpgsqlCommand(sql, c); await using var r = await q.ExecuteReaderAsync();
         var all = new List<string>(); while (await r.ReadAsync()) all.Add(r.GetString(0)); return all;
-    }
-    public static async Task Drop(string name) => await Sql(await Admin(), $"drop database if exists {name} with (force)");
-    /// <summary>A copy as it is this moment (stands for the backup of the host). Nobody may be connected. The old one goes only when the new one stands.</summary>
-    public static async Task Copy(string from, string to)
-    {
-        var a = await Admin();
-        await Drop(to + "_new");
-        // a program that still runs comes back each second, sometimes just between the two
-        for (var i = 0; ; i++)
-            try { await Sql(a, $"select pg_terminate_backend(pid) from pg_stat_activity where datname = '{from}'"); await Sql(a, $"create database {to}_new template {from} owner {Builder}"); break; }
-            catch (PostgresException e) when (e.SqlState == PostgresErrorCodes.ObjectInUse && i < 5) { }
-        await Drop(to); await Sql(a, $"alter database {to}_new rename to {to}");
     }
 }

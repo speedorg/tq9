@@ -37,7 +37,11 @@ public sealed class Stack
     public bool Old => !System.IO.File.Exists(Made) || System.IO.File.ReadAllText(Made) != Pg.Steps;
     public string Journal => Path.Combine(Folder, "journal");
     public string Traces => Path.Combine(Folder, "traces");
-    public string Database => "online_" + Name.Replace('-', '_');
+    string Named => Path.Combine(Folder, "database.txt");
+    /// <summary>Written down before the first database is there. A place from before that has none, and its databases are dropped by hand.</summary>
+    public string Database => database ??= System.IO.File.Exists(Named) ? System.IO.File.ReadAllText(Named) : "online_" + Name.Replace('-', '_');
+    string? database;
+    string Own => System.IO.File.Exists(Named) ? Database : throw new InvalidOperationException(Name + " is from before the names of databases were written down: vo reset makes it anew");
     public string World { get; }
     public string TillKeysFolder => Path.Combine(Folder, "till-keys");
     public string TillJournal => Path.Combine(Folder, "till-journal");
@@ -87,14 +91,15 @@ public sealed class Stack
         if (new Stack(name).File.There) throw new InvalidOperationException(name + " has a journal but no settings: vo reset throws all of it away");
         var s = new Stack(name) { Ports = port == 0 ? Free(10) : [.. Enumerable.Range(port, 10)], More = more ?? [], Till = till, Keeper = keeper, KeeperAt = keeper && !localKeeper && Elsewhere != null ? $"{Elsewhere}/{name}-{Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(3))}-" : null };
         Directory.CreateDirectory(s.Keys); Directory.CreateDirectory(s.Traces);
-        await Pg.Drop(s.Database); await Pg.Create(s.Database);        // what a broken first try left behind
+        if (System.IO.File.Exists(s.Named)) await Databases.Remove(s.Database);        // what a broken first try left behind
+        s.database = Databases.Fresh(name); System.IO.File.WriteAllText(s.Named + ".new", s.database); System.IO.File.Move(s.Named + ".new", s.Named, true); await Databases.Create(s.Database);
         foreach (var k in KeyFolder.Names) System.IO.File.WriteAllText(Path.Combine(s.Keys, k), Convert.ToHexString(RandomNumberGenerator.GetBytes(32)));
         using (var e = ECDsa.Create(ECCurve.NamedCurves.nistP256)) System.IO.File.WriteAllText(Path.Combine(s.Keys, "token.pem"), e.ExportPkcs8PrivateKeyPem());
         s.MakeRoots(); System.IO.File.Delete(s.ListFile); foreach (var (kind, kid) in new[] { (Kinds.Pass, "k1"), (Kinds.Orders, "o1"), (Kinds.Cities, "c1"), (Kinds.Deletion, "d1"), (Kinds.Seat, "s1"), (Kinds.Looks, "l1") }) s.NewKey(kind, kid);
         Directory.CreateDirectory(s.KeeperKeys); System.IO.File.WriteAllText(Path.Combine(s.KeeperKeys, "keeper.key"), (keeper && !localKeeper ? Environment.GetEnvironmentVariable("ONLINE_KEEPER_KEY") : null) ?? Convert.ToHexString(RandomNumberGenerator.GetBytes(32)));
         s.KeeperKey("journal", s.Keys); s.File.Create(); System.IO.File.WriteAllText(s.Made, Pg.Steps);
         // the whole place as it was yesterday: its form is made by yesterday's program too
-        if (yesterday) { s.Older = [.. Copies, .. Tills]; await Pg.Empty(s.Database); if (await s.Migrate() is { Code: not 0 } no) throw new InvalidOperationException("the steps of yesterday: " + no.Said); }
+        if (yesterday) { s.Older = [.. Copies, .. Tills]; await Databases.Empty(s.Database); if (await s.Migrate() is { Code: not 0 } no) throw new InvalidOperationException("the steps of yesterday: " + no.Said); }
         await s.Sql("update shell.gate set open = true, why = null");
         if (till)
         {
@@ -312,14 +317,15 @@ public sealed class Stack
     /// <summary>The place of the journal can be read but not written.</summary>
     public void JournalAway(bool away) => new FileInfo(File.Path) { IsReadOnly = away }.Refresh();
 
-    public Task Backup(string name = "copy") => Pg.Copy(Database, Database + "_" + name);
+    public Task Backup(string name = "copy") => Databases.Copy(Own, name, restore: false);
     /// <summary>Puts the copy in the place of the database, as a tired person would. The programs may even run.</summary>
-    public Task Restore(string name = "copy") => Pg.Copy(Database + "_" + name, Database);
+    public Task Restore(string name = "copy") => Databases.Copy(Own, name, restore: true);
 
     public async Task Remove()
     {
         KillAll();
-        foreach (var d in await Pg.Names($"select datname from pg_database where datname = '{Database}' or datname like '{Database}\\_copy%'")) await Pg.Drop(d);
+        if (System.IO.File.Exists(Named)) await Databases.Remove(Database);
+        else foreach (var d in await Pg.Names($"select datname from pg_database where datname = '{Database}' or starts_with(datname, '{Database}_copy')")) Console.WriteLine($"{d} stays: nothing says that this place made it. Drop it by hand");
         for (var i = 0; ; i++) try { Directory.Delete(Folder, true); return; } catch (Exception e) when (e is IOException or UnauthorizedAccessException && i < 50) { await Task.Delay(100); }
     }
 }
