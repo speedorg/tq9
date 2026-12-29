@@ -27,6 +27,15 @@ public sealed class TillReads(TillShared s) : IClassFixture<TillShared>
         Assert.Equal("begun", (await T.Sales()).Single(x => x.Order == open).State); Say.Yes(await T.Spend(kim)); Say.Yes(await T.Buy(Guid.NewGuid()));
         await Again("unlock", new UnlockEntry(id, ["bank"], "tester")); Assert.Equal("paid", (await T.Finish(kim, open)).Ok.State);
     }
+    /// <summary>An order given up, and one that was charged when its room was gone: frozen, and the wish to give it back goes to the shop from here too.</summary>
+    [Fact] public async Task GivenUpAndTooLate()
+    {
+        var kim = Guid.NewGuid(); var id = (await T.Buy(kim)).Ok.Order; Task<PurseOrder> Row() => T.Purse(kim).ContinueWith(p => p.Result.Orders.Single());
+        await Again("failed", new FailedEntry(id)); Assert.Equal("failed", (await Row()).State);
+        await Again("paid", new PaidEntry(id, true)); await Again("failed", new FailedEntry(id)); Assert.Equal(("paid", "wish"), ((await Row()).State, (await Row()).Hold));
+        await T.Lie((await T.Sales()).Single(x => x.Order == id) with { State = "charged" }); await TillShared.Until(async () => (await Row()).State == "back", "it goes back by itself", 90);
+        Assert.Equal((0, 0), ((await T.Purse(kim)).Coins, (await T.Purse(kim)).Frozen)); Assert.Equal(1, (await T.Sales()).Single(x => x.Order == id).Paybacks); await TillShared.Sound(T);
+    }
     [Fact] public async Task LocksAndWhy()
     {
         var id = await T.Bought(Guid.NewGuid());

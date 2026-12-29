@@ -7,7 +7,10 @@ namespace Online.Till;
 // ---- the lines of the journal: a refund can be worked out from them alone (TILL-8)
 public sealed record Part(string Lot, long Coins);
 public sealed record AskedEntry(string Order, Guid Account, Guid Request, string Pack, long Coins, long Cents);
-public sealed record PaidEntry(string Order);
+/// <param name="Back">There was no room for it any more: frozen and to be given back, in this one line. Two lines would be half of it after a crash (TILL-11). Not written yet.</param>
+public sealed record PaidEntry(string Order, bool? Back = null);
+/// <summary>Given up: its room is free for others. Not written yet.</summary>
+public sealed record FailedEntry(string Order);
 public sealed record SpentEntry(Guid Id, Guid Account, Guid Request, string Thing, long Coins, Part[] Parts);
 /// <param name="Ends">The things he said yes to losing (TILL-25).</param>
 /// <param name="Said">The shop's own word why money went back (TILL-17).</param>
