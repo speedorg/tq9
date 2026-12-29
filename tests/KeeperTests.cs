@@ -51,9 +51,26 @@ public sealed class Keeper
     /// <summary>The keeper is killed again and again while people are banned: every ban that was answered is in its file.</summary>
     [Fact] public async Task KilledInTheMiddle()
     {
-        await using var o = await Own.Make(keeper: true); var (c, s) = (o.C, o.Stack); var said = new System.Collections.Concurrent.ConcurrentBag<Guid>(); var people = await Task.WhenAll(Enumerable.Range(0, 40).Select(i => c.Enter("p" + i)));
-        var killer = Task.Run(async () => { for (var i = 0; i < 12; i++) { await Task.Delay(Random.Shared.Next(100, 700)); s.Kill("keeper"); Assert.StartsWith("READY", await s.Start("keeper")); } }, Stop);
-        await Parallel.ForEachAsync(people, new ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = Stop }, async (p, _) => { for (; ; ) { var r = Guid.NewGuid(); Said<Yes> a; do { a = await c.Ban(p.Account, request: r); await Task.Delay(100); } while (a.Refusal is Refusals.JournalAway or Refusals.TryAgain); Say.Yes(a); said.Add(r); if (killer.IsCompleted) return; r = Guid.NewGuid(); do { a = await c.Unban(p.Account, r); await Task.Delay(100); } while (a.Refusal is Refusals.JournalAway or Refusals.TryAgain); Say.Yes(a); said.Add(r); } });
-        await killer; Assert.Equal("open", await s.StateOf()); var file = s.File.Read().Lines.Where(l => l.Act != null).Select(l => l.Act!.Id).ToHashSet(); Assert.All(said, r => Assert.Contains(r, file)); Assert.True(said.Count >= 40);
+        await using var o = await Own.Make(keeper: true, localKeeper: true); var s = o.Stack; var said = new System.Collections.Concurrent.ConcurrentBag<Guid>(); var people = await Task.WhenAll(Enumerable.Range(0, 40).Select(i => o.C.Enter("p" + i)));
+        using var run = new CrashRun(TimeSpan.FromMinutes(5)); var c = new Client(s) { Stop = run.Stop };
+        async Task Restart()
+        {
+            for (var i = 0; i < 12; i++)
+            {
+                await Task.Delay(Random.Shared.Next(100, 700), run.Stop); s.Kill("keeper");
+                var line = await s.Start("keeper", run.Stop, seconds: 60); Assert.True(line.StartsWith("READY"), "keeper restart: " + line);
+            }
+        }
+        await run.Together(Restart, killer => Parallel.ForEachAsync(people, new ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = run.Stop }, async (p, stop) =>
+        {
+            for (; ; )
+            {
+                var r = Guid.NewGuid(); Say.Yes(await run.Answer(() => c.Ban(p.Account, request: r))); said.Add(r);
+                await Task.Delay(100, stop); if (killer.IsCompleted) return;
+                r = Guid.NewGuid(); Say.Yes(await run.Answer(() => c.Unban(p.Account, r))); said.Add(r);
+                await Task.Delay(100, stop);
+            }
+        }));
+        Assert.Equal("open", await s.StateOf()); var file = s.File.Read().Lines.Where(l => l.Act != null).Select(l => l.Act!.Id).ToHashSet(); Assert.All(said, r => Assert.Contains(r, file)); Assert.True(said.Count >= 40);
     }
 }
