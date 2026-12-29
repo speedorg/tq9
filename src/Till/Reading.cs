@@ -87,6 +87,7 @@ public sealed partial class Books
             case "unlock": { var e = Of<UnlockEntry>(); if (await Known(e.Order)) await SetUnlock(t, e); break; }
             case "shut": await SetShut(t, Of<ShutEntry>(), a.At); break;
             case "found": await SetFound(t, Of<FoundEntry>(), a.At); break;
+            case "seen": await SetSeen(t, Of<SeenEntry>()); break;
             case "sales": await SetSales(t, Of<SalesEntry>()); break;
             case "let": break;                                                   // an hour that is over; whoever still wants it says so again
             case "gift": await SetGift(t, Of<GiftEntry>(), a.At); break;
