@@ -328,6 +328,11 @@ FAULTS = [  # line of SPEC, name, tests that must fail, [(file, old, new)]
  ('TILL-15', 'longPageBefore', ['TillReport.SalesWait'], [(T+'Program.cs', 'var blind = false;', 'var blind = false; var widest = 0;'), (T+'Program.cs', '== far)]; most = Page; continue; }', '== far)]; most = Page; widest = Math.Max(widest, got.Length); continue; }'), (T+'Program.cs', 'if (got.Length >= Least) stuck', 'if (got.Length >= Least && got.Length >= widest) stuck')]),
  ('TILL-15', 'noTimeIsTheEnd', ['TillReport.SalesWait'], [(T+'Program.cs', '{ blind = true; stuck ??= since; }', '{ }')]),
  ('TILL-15', 'endOfTimeBreaksIt', ['TillReport.SalesWait'], [(T+'Program.cs', 'if (since == DateTimeOffset.MaxValue) break;', '')]),
+ ('TILL-22', 'soldThoughClosed', ['TillWares.ShownBut'], [(T+'Books.cs', 'where sku = @thing and for_sale', 'where sku = @thing')]),
+ ('TILL-22', 'soldThoughHidden', ['TillWares.NoPrice'], [('db/015-wares.sql', 'check (shown or not for_sale)', 'check (true)')]),
+ ('TILL-22', 'closedIsHidden', ['TillWares.ShownBut'], [(T+'Reading.cs', 'from till.thing where shown order', 'from till.thing where shown and for_sale order')]),
+ ('TILL-22', 'priceMayMiss', ['TillWares.NoPrice'], [('db/015-wares.sql', ', add constraint priced check (coins is not null or not for_sale)', '')]),
+ ('TILL-22', 'namelessInSilence', ['TillWares.ShownBut'], [(T+'Reading.cs', 'where sku is not null and not exists (', 'where false and not exists (')]),
  ('DEL-6', 'orderIsNothing', ['TillDoor.CoinsDo'], [('src/Door/Front/Purse.cs', ' || p.Orders.Any(o => o.State == "asked")', '')]),
 ]
 
