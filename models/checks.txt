@@ -55,6 +55,15 @@ limit wishNotInTheLine WishStays breaks
 limit foundOverTheLimit NotOver breaks
 limit dayCountsTwice DayOnce breaks
 limit dayNotLogged DayStays breaks
+out none all holds
+out afterTheCommit NoneMissing breaks
+out beforeJournal OnlyWritten breaks
+out counterBeforeCommit NothingSkipped breaks
+out sameLife GoodOnesLive breaks
+out markFirst NothingSkipped breaks
+out takesLower TwiceIsOnce breaks
+out clockOfTheDoor GoodOnesLive breaks
+out numberFirstThingsLater GoodOnesLive breaks
 price none all holds
 price newTableOldOrder KeepsItsPrice breaks
 price takesAnyPrice KeepsItsPrice breaks

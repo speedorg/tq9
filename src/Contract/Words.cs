@@ -183,6 +183,11 @@ namespace Online.Contract
     /// <param name="Ended">The things that ended with it.</param>
     public sealed record WaitRow(string No, string Why, long Coins, string[] Ended, DateTimeOffset At);
     public sealed record SeenAsk(string[] Nos);
+    /// <summary>The door asks the till what was taken back after this number (OUT).</summary>
+    public sealed record OutAsk(long After);
+    /// <param name="Looks">Statements with a lower number of looks name something he has no more.</param>
+    public sealed record OutRow(long N, string Account, long Looks);
+    public sealed record OutAnswer(OutRow[] Rows);
     public sealed record GiftAsk(string Request, string Account, long Coins, string By, string Reason);
     /// <summary>The door asks the till: these coins he found.</summary>
     /// <param name="Reason">What for, and the day: visit:2026-12-24. The same reason counts once.</param>
@@ -228,7 +233,7 @@ namespace Online.Contract
     [JsonSerializable(typeof(AliveAnswer)), JsonSerializable(typeof(NewsAnswer)), JsonSerializable(typeof(KeysAnswer)), JsonSerializable(typeof(ServersAnswer))]
     [JsonSerializable(typeof(WellAnswer)), JsonSerializable(typeof(BanAsk)), JsonSerializable(typeof(StaffAsk)), JsonSerializable(typeof(UnbanAsk))]
     [JsonSerializable(typeof(DeleteAsk)), JsonSerializable(typeof(StayAsk)), JsonSerializable(typeof(StaffStayAsk)), JsonSerializable(typeof(DeleteAnswer)), JsonSerializable(typeof(DeletionAnswer)), JsonSerializable(typeof(DeletionBody)), JsonSerializable(typeof(WaresAnswer)), JsonSerializable(typeof(BuyAsk)), JsonSerializable(typeof(OrderAsk)), JsonSerializable(typeof(OrderAnswer)), JsonSerializable(typeof(SpendAsk)), JsonSerializable(typeof(SpendAnswer))]
-    [JsonSerializable(typeof(PurseAnswer)), JsonSerializable(typeof(GiftAsk)), JsonSerializable(typeof(SeenAsk)), JsonSerializable(typeof(FoundAsk)), JsonSerializable(typeof(GiveBackAsk)), JsonSerializable(typeof(StaffOrderAsk)), JsonSerializable(typeof(SalesAsk)), JsonSerializable(typeof(ShutAsk)), JsonSerializable(typeof(SumsAsk)), JsonSerializable(typeof(SumsAnswer)), JsonSerializable(typeof(LetAsk)), JsonSerializable(typeof(UnlockAsk)), JsonSerializable(typeof(ReleaseAsk)), JsonSerializable(typeof(TillAnswer))]
+    [JsonSerializable(typeof(PurseAnswer)), JsonSerializable(typeof(GiftAsk)), JsonSerializable(typeof(SeenAsk)), JsonSerializable(typeof(OutAsk)), JsonSerializable(typeof(OutAnswer)), JsonSerializable(typeof(FoundAsk)), JsonSerializable(typeof(GiveBackAsk)), JsonSerializable(typeof(StaffOrderAsk)), JsonSerializable(typeof(SalesAsk)), JsonSerializable(typeof(ShutAsk)), JsonSerializable(typeof(SumsAsk)), JsonSerializable(typeof(SumsAnswer)), JsonSerializable(typeof(LetAsk)), JsonSerializable(typeof(UnlockAsk)), JsonSerializable(typeof(ReleaseAsk)), JsonSerializable(typeof(TillAnswer))]
     [JsonSerializable(typeof(PassHead)), JsonSerializable(typeof(PassBody)), JsonSerializable(typeof(GateMemory)), JsonSerializable(typeof(KeysMemory)), JsonSerializable(typeof(KeysBody)), JsonSerializable(typeof(OrdersBody)), JsonSerializable(typeof(CitiesBody))]
     [JsonSerializable(typeof(SeatCodeAsk)), JsonSerializable(typeof(SeatCodeAnswer)), JsonSerializable(typeof(SeatAsk)), JsonSerializable(typeof(SeatLookAnswer)), JsonSerializable(typeof(SeatPassAsk)), JsonSerializable(typeof(SeatPassAnswer)), JsonSerializable(typeof(SeatBody))]
     [JsonSerializable(typeof(LooksAsk)), JsonSerializable(typeof(LooksAnswer)), JsonSerializable(typeof(LooksBody)), JsonSerializable(typeof(BulkAsk)), JsonSerializable(typeof(BulkBody)), JsonSerializable(typeof(PlaceAsk)), JsonSerializable(typeof(WordAsk)), JsonSerializable(typeof(PlayingAsk)), JsonSerializable(typeof(PlayingAnswer))]

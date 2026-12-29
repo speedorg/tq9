@@ -44,6 +44,7 @@ public sealed class Shopping(Stack s)
     public Task<Said<SpendAnswer>> Spend(Guid who, string thing = "hat", long most = 1_000_000, Guid? request = null) => Send<SpendAnswer>("/v1/purse/spend", new SpendAsk((request ?? Guid.NewGuid()).ToString(), thing, most), who);
     public Task<Said<OrderAnswer>> GiveBack(Guid who, string order, string[]? ends = null) => Send<OrderAnswer>("/v1/purse/give-back", new GiveBackAsk(order, ends), who);
     public Task<Said<Yes>> Seen(Guid who, params string[] nos) => Send<Yes>("/v1/purse/seen", new SeenAsk(nos), who);
+    public async Task<OutRow[]> Out(long after = 0) => (await Send<OutAnswer>("/v1/out", new OutAsk(after), Guid.Empty)).Ok.Rows;
     public Task<Said<OrderAnswer>> Found(Guid who, string reason, long coins = 10) => Send<OrderAnswer>("/v1/found", new FoundAsk(reason, coins), who);
     public Task<Said<OrderAnswer>> Gift(Guid who, long coins) => Gift(new(Guid.NewGuid().ToString(), who.ToString(), coins, "tester", "sorry"));
     /// <summary>The door names him first.</summary>

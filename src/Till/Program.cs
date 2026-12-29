@@ -98,6 +98,7 @@ static class Requests
         }).WithMetadata(LongList);
 
         app.Door<SeenAsk, Yes>("/v1/purse/seen", (h, who, a) => Safely(h, t => Books.Seen(t, who, a.Nos)));
+        app.Door<OutAsk, OutAnswer>("/v1/out", (h, _, a) => Act(h, t => Books.Out(t, a.After)));
         app.Door<Yes, Yes>("/v1/known", (h, who, _) => Safely(h, t => Books.Known(t, who)));
         app.Door<FoundAsk, OrderAnswer>("/v1/found", async (h, who, a) => new(await Safely(h, t => h.Of<Books>().Found(t, who, a.Reason ?? "", a.Coins, h.Of<Gate>().Life)), "found"));
 
