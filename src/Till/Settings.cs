@@ -9,6 +9,8 @@ public sealed class TillSettings : Settings
     public string Shop { get; set; } = "";                   // address of the pretend shop
     public double ShopSeconds { get; set; } = 5;             // longer is no answer
     public long MostCoins { get; set; } = 50_000;            // in one purse, with what is being bought
+    public long LeastOrder { get; set; } = 100;              // coins in one order
+    public long MostOrder { get; set; } = 10_000;
     public int WishDays { get; set; } = 14;                  // so long a buyer may give back by himself
     public int MostBacks { get; set; } = 20;                 // paybacks in an hour that nobody here asked for; then a person looks (TILL-10)
     public int RoundMilliseconds { get; set; } = 1000;

@@ -17,21 +17,21 @@ public sealed partial class Books
     public static async Task<TillAnswer> State(Tx t)
     {
         var (until, why, stuck) = await t.One<(DateTimeOffset?, string?, DateTimeOffset?)>($"select {Until}, why, stuck from till.sales");
-        var held = await t.Many<(long Id, Guid Account, string Hold, string? Why, long Size, long Cents, long Back, int Asks, string? Said)>("select l.id, l.account, l.hold, l.hold_why, l.size, o.cents, o.part_cents, o.asks, o.back_why from till.lot l join till.orders o on o.id = l.id where l.hold is not null order by l.made limit 200");
+        var held = await t.Many<(long Id, Guid Account, string Hold, string? Why, long Size, long Cents, long Back, int Asks, string? Said, string? Currency)>("select l.id, l.account, l.hold, l.hold_why, l.size, o.cents, o.part_cents, o.asks, o.back_why, o.currency from till.lot l join till.orders o on o.id = l.id where l.hold is not null order by l.made limit 200");
         var odd = (await t.Many<(long Id, string Word)>("select order_id, word from till.doubt where not judged and order_id = any(@ids)", new { ids = held.Select(l => l.Id).ToArray() })).ToLookup(x => x.Id, x => x.Word);
-        return new(until, why, await t.One<long>("select count(*) from till.orders where ask_at is not null"), [.. held.Select(l => new HeldLot(l.Id.ToString(), l.Account.ToString(), l.Hold, l.Why, l.Size, l.Cents, l.Back, l.Asks, [.. odd[l.Id]], l.Said))],
+        return new(until, why, await t.One<long>("select count(*) from till.orders where ask_at is not null"), [.. held.Select(l => new HeldLot(l.Id.ToString(), l.Account.ToString(), l.Hold, l.Why, l.Size, l.Cents, l.Back, l.Asks, [.. odd[l.Id]], l.Said, l.Currency))],
             [.. (await t.Many<(string No, string Said, DateTimeOffset At)>("select order_no, said, at from till.strange order by at desc limit 200")).Select(x => new StrangeWord(x.No, x.Said, x.At))], stuck,
             [.. await t.Many<string>("""
                 with recursive had as ((select sku from till.spending where ended is null order by sku limit 1)
                     union all select (select s.sku from till.spending s where s.ended is null and s.sku > had.sku order by s.sku limit 1) from had where had.sku is not null)
                 select sku from had where sku is not null and not exists (select from till.thing g where g.sku = had.sku) limit 200
-                """)], await Backs(t));
+                """)], await Backs(t), await t.One<long?>(InForce), await Missing(t) ? true : null);
     }
 
     /// <summary>TILL-25: how it stands, and once the money went back the receipt, the same one whenever he asks.</summary>
     public static async Task<OrderAnswer> Answer(Tx t, long id, Guid account) => new(id.ToString(), await StateOf(t, id, account), (await Receipts(t, account, id)).GetValueOrDefault(id));
     static async Task<Dictionary<long, Receipt>> Receipts(Tx t, Guid account, long? id = null) =>
-        (await t.Many<(long Id, DateTimeOffset At, long Cents)>("select id, back_at, cents from till.orders where account = @account and state = 'back' and (@id::bigint is null or id = @id)", new { account, id })).ToDictionary(r => r.Id, r => new Receipt(r.Id.ToString(), r.At, r.Cents));
+        (await t.Many<(long Id, DateTimeOffset At, long Cents, string? Currency)>("select id, back_at, cents, currency from till.orders where account = @account and state = 'back' and (@id::bigint is null or id = @id)", new { account, id })).ToDictionary(r => r.Id, r => new Receipt(r.Id.ToString(), r.At, r.Cents, r.Currency));
 
     public async Task<PurseAnswer> Purse(Tx t, Guid account)
     {
@@ -42,9 +42,8 @@ public sealed partial class Books
         var receipts = await Receipts(t, account);
         DateTimeOffset? Until(Order o) => lots.FirstOrDefault(l => l.Id == o.Id) is { Hold: null, Denied: false } && o.Made >= t.Now.AddDays(-set.WishDays) ? o.Made.AddDays(set.WishDays) : null;       // the same rule as in Wish
         return new(lots.Where(l => l.Hold == null).Sum(l => l.Free), lots.Where(l => l.Hold != null).Sum(l => l.Free), [.. things.Select(x => new PurseThing(x.Id.ToString(), x.Sku, x.Coins, x.Made))],
-            [.. orders.Select(o => new PurseOrder(o.Id.ToString(), o.Pack, o.Coins, o.Cents, o.State, lots.FirstOrDefault(l => l.Id == o.Id)?.Hold ?? (odd.Contains(o.Id) ? "staff" : null), o.Made, Until(o), [.. hangs[o.Id]], receipts.GetValueOrDefault(o.Id)))]);
+            [.. orders.Select(o => new PurseOrder(o.Id.ToString(), o.Pack, o.Coins, o.Cents, o.State, lots.FirstOrDefault(l => l.Id == o.Id)?.Hold ?? (odd.Contains(o.Id) ? "staff" : null), o.Made, Until(o), [.. hangs[o.Id]], receipts.GetValueOrDefault(o.Id), o.Currency))]);
     }
-    public async Task<WaresAnswer> Wares(Tx t) => new([.. await t.Many<Pack>("select sku, coins, cents from till.pack where for_sale order by coins, sku")], [.. await t.Many<Thing>("select sku, coins, for_sale as forsale from till.thing where shown order by sku")]);
 
     /// <summary>TILL-9: do the books add up? One question, so that everything is seen at one moment. Null = yes.</summary>
     public static Task<string?> Check(Tx t) => t.One<string>("""
@@ -103,6 +102,6 @@ public sealed class Replay : IReplay
     {
         var n = await t.Do("update till.orders o set ask_at = @Now, asks = 0 where state = 'asked' or exists (select from till.lot l where l.id = o.id and (l.hold = 'wish' or l.hold_why = 'many-backs'))", new { t.Now });
         await t.Do("update till.sales set until = null, checked = null, heard = null, holed = false, let_until = null, why = case when why = 'staff' then why else 'restored' end");
-        return $"{n} orders to ask the shop about";
+        return $"{n} orders to ask the shop about" + await Books.TableMissing(t);
     }
 }

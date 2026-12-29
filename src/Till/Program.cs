@@ -51,19 +51,26 @@ static class Requests
     static Guid Id(string? s) => Guid.TryParse(s, out var g) ? g : throw new Refuse(Refusals.BadRequest);
     static long Order(string? s) => long.TryParse(s, out var n) && n > 0 ? n : throw new Refuse(Refusals.NoSuchOrder, 404);
     static string Short(string? s, int most = 40) => s is { Length: > 0 } && s.Length <= most ? s : throw new Refuse(Refusals.BadRequest);
+    static string BuyerName(HttpContext h) => Short(Uri.UnescapeDataString(h.Request.Headers[Heads.Buyer].ToString()), 100);
     static Refuse Away => new(Refusals.ShopAway, 503) { RetryAfter = 5 };
 
     public static void Map(WebApplication app, TillSettings set)
     {
         app.MapGet("/v1/well", (Gate g) => Say(new WellAnswer(g.Open, g.Life, set.Copy))); Ready.Map(app);
-        app.Door<Yes, WaresAnswer>("/v1/purse/wares", (h, _, _) => Act(h, t => h.Of<Books>().Wares(t)));
+        app.Door<Yes, WaresAnswer>("/v1/purse/wares", async (h, _, _) =>
+        {
+            Buyer? buyer = null; try { if (h.Request.Headers.ContainsKey(Heads.Buyer)) buyer = await h.Of<IShop>().Who(BuyerName(h)); } catch (ShopAway) { }           // the things can be looked at all the same
+            return await Act(h, t => h.Of<Books>().Wares(t, buyer));
+        });
         app.Door<Yes, PurseAnswer>("/v1/purse", (h, who, _) => Safely(h, t => h.Of<Books>().Purse(t, who), snapshot: true));
         app.Door<BuyAsk, OrderAnswer>("/v1/purse/buy", async (h, who, a) =>
         {
-            var buyer = Short(Uri.UnescapeDataString(h.Request.Headers[Heads.Buyer].ToString()), 100); var request = Id(a.Request); var pack = Short(a.Pack);
-            var o = await Safely(h, t => h.Of<Books>().Buy(t, who, request, pack, a.Cents, h.Of<Gate>().Life));       // in the file too, before the shop hears of it
+            var buyer = BuyerName(h); var request = Id(a.Request); var deal = a.Pack == null ? new Deal("", a.Coins, Short(a.Currency, 3), a.Cents) : new Deal(Short(a.Pack), 0, null, a.Cents);
+            // who he is at the shop, asked before each new order and never while we hold the database
+            Buyer? his = null; if (await Act(h, t => h.Of<Books>().Known(t, who, request, deal)) == null) try { his = await h.Of<IShop>().Who(buyer); } catch (ShopAway) { throw Away; }
+            var o = await Safely(h, t => h.Of<Books>().Buy(t, who, request, deal, his, h.Of<Gate>().Life));       // in the file too, before the shop hears of it
             if (o.State != "asked") return new(o.Id.ToString(), o.State);
-            try { await h.Of<IShop>().Begin(o.Id, buyer, o.Pack, o.Cents); } catch (ShopAway) { throw Away; }            // he asks again with the same number
+            try { await h.Of<IShop>().Begin(buyer, o); } catch (ShopAway) { throw Away; }            // he asks again with the same number
             return new(o.Id.ToString(), o.State);
         });
         // he said yes in the window of the shop; now the money is taken

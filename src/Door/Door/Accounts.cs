@@ -128,10 +128,13 @@ public sealed class Accounts(KeyFolder keys)
     }
     /// <summary>TILL-14: who pays is written down with his number, so that he gets the same one again if a restore forgets the account. Returns the name the shop knows him by.</summary>
     public async Task<string> Buyer(Tx t, Guid account) => await Lasts(t, account) ?? throw new Refuse(Refusals.SessionOver, 401);
+    /// <summary>The name the shop knows him by, for whoever only looks.</summary>
+    public async Task<string> Named(Tx t, Guid account) => (await Logins(t, account)).FirstOrDefault().K ?? throw new Refuse(Refusals.SessionOver, 401);
+    static Task<List<(string P, string K)>> Logins(Tx t, Guid account) => t.Many<(string P, string K)>("""select "LoginProvider", "ProviderKey" from door.login where "UserId" = @account order by "LoginProvider" = 'store' desc, 1, 2""", new { account });
     /// <summary>The same for whoever travels or owns a community. Null = a restore forgot his account and he has not come back yet: then the line is there already.</summary>
     public async Task<string?> Lasts(Tx t, Guid account)
     {
-        var logins = await t.Many<(string P, string K)>("""select "LoginProvider", "ProviderKey" from door.login where "UserId" = @account order by "LoginProvider" = 'store' desc, 1, 2""", new { account });
+        var logins = await Logins(t, account);
         foreach (var hash in logins.Select(l => Hash(l.P, l.K)))
             if (!await t.One<bool>("select exists (select from door.buyer where account = @account and hash = @hash)", new { account, hash })) { var e = new BuyerEntry(account, hash); await t.Journal("buyer", e); await SetBuyer(t, e); }
         return logins.Count > 0 ? logins[0].K : null;
