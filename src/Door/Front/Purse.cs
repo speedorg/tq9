@@ -88,7 +88,7 @@ static class Purse
                 var me = await who(h); using var r = new StreamReader(h.Request.Body); var body = await r.ReadToEndAsync(h.RequestAborted);
                 // the journal first: whoever pays keeps his number, also if a restore forgets his account
                 var (buyer, order) = buys ? await Safely(h, async t => { await h.Of<Accounts>().Hold(t, me); return (await h.Of<Accounts>().Buyer(t, me.Account), await h.Of<Accounts>().Orders(t, me.Account)); })
-                    : await Act(h, async t => { await h.Of<Accounts>().Hold(t, me); return ("", Guid.Empty); });
+                    : await Act(h, async t => { await h.Of<Accounts>().Hold(t, me); return (path == "/v1/purse/wares" ? await h.Of<Accounts>().Named(t, me.Account) : "", Guid.Empty); });
                 var (status, text, after) = await h.Of<TillLine>().Ask(path, body, me.Account, buyer);
                 if (buys) await Act(h, async t => { await h.Of<Accounts>().Ordered(t, order); return 0; });
                 if (after != null) h.Response.Headers.RetryAfter = after;

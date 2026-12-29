@@ -11,9 +11,10 @@ public sealed partial class Books
     /// <returns>True when it is a word about money that fits our order. Nothing may be freed after any other word.</returns>
     public async Task<bool> Hear(Tx t, ShopOrder said)
     {
-        said = said with { State = said.State.Length > 40 ? said.State[..40] : said.State, Why = Plain(said.Why) };
+        said = said with { State = said.State.Length > 40 ? said.State[..40] : said.State, Why = Plain(said.Why), Currency = Plain(said.Currency) };
         if (!long.TryParse(said.Order, out var id) || await Held(t, id) is not { } o) { await Strange(t, said.Order, $"{said.State} {said.Cents}: an order we do not know"); return false; }
-        if (said.State is "charged" && (said.Cents, said.BackCents) != (o.Cents, 0) || said.State is "back" && (said.Cents, said.BackCents) != (o.Cents, o.Cents) || said.State is "part" && (said.Cents != o.Cents || said.BackCents < 1 || said.BackCents >= o.Cents)) return await Odd(t, o, said);
+        if (o.PriceNo != null && said.State == "charged" && (said.Currency == null || said.Tax == null)) { await Strange(t, said.Order, "charged, without its currency or its tax"); return false; }      // a piece is missing: no answer, we ask again
+        if (said.State is "charged" or "part" or "back" && !(SameMoney(o, said) && (said.State switch { "charged" => said.BackCents == 0, "back" => said.BackCents == o.Cents, _ => said.BackCents > 0 && said.BackCents < o.Cents }))) return await Odd(t, o, said);
         switch (said.State)
         {
             case not ("charged" or "part" or "back") when said.BackCents != 0: return await Odd(t, o, said);
@@ -22,9 +23,9 @@ public sealed partial class Books
             case "failed" when o.State == "asked":
                 await GiveUp(t, o); return false;      // charged later all the same? then it still counts
             case "none" or "begun" or "failed": if (o.State == "paid" && (said.State != "begun" || o.Made < t.Now.AddHours(-1))) await Strange(t, said.Order, said.State + ", but it is paid for here"); return false;
-            case "charged": await Paid(t, o); break;
+            case "charged": await Paid(t, o, said); break;
             case "part":
-                await Paid(t, o); var part = await Because(t, o, said.Why);
+                await Paid(t, o, said); var part = await Because(t, o, said.Why);
                 if (said.BackCents > o.PartCents && await LotOf(t, id) is { Gone: false } l)
                 {
                     // a wish goes on, and money that went back whole stays frozen for that: only the sum is noted
@@ -32,7 +33,7 @@ public sealed partial class Books
                     var h = new HoldEntry(said.Order, stays ? l.Hold! : "staff", stays ? l.HoldWhy : "part-refund", said.BackCents, null, Said: part); await t.Journal("hold", h); await SetHold(t, h);
                 }
                 break;
-            case "back": var why = await Because(t, o, said.Why); await Back(t, o, why); return true;
+            case "back": var why = await Because(t, o, said.Why); await Back(t, o, why, said); return true;
             case not ("none" or "begun" or "failed") when o.State != "back": return await Odd(t, o, said);
             default: if (said.Why != null) await Because(t, o, said.Why); await Strange(t, said.Order, "a word we do not know: " + said.State); return false;
         }
@@ -43,9 +44,9 @@ public sealed partial class Books
     async Task<bool> Odd(Tx t, Order o, ShopOrder said)
     {
         var why = said.Why != null || said.BackCents != 0 || said.State is "back" or "part" ? await Because(t, o, said.Why) : null;       // the sums are in doubt, the reason is not
-        await Strange(t, said.Order, $"{said.State}: {said.Cents} cents, {said.BackCents} of them back. Our order is {o.Cents}" + (why == null ? "" : ". Why: " + why));
+        await Strange(t, said.Order, $"{said.State}: {said.Cents} cents, {said.BackCents} of them back{(o.PriceNo == null ? "" : $", {said.Tax} tax, {said.Currency}")}. Our order is {o.Cents}{(o.Currency == null ? "" : " " + o.Currency)}" + (why == null ? "" : ". Why: " + why));
         if (o.State == "asked") await GiveUp(t, o); await Quiet(t, o.Id);
-        var e = new DoubtEntry(said.Order, $"{said.State} {said.Cents} {said.BackCents}");
+        var e = new DoubtEntry(said.Order, $"{said.State} {said.Cents} {said.BackCents}" + (o.PriceNo == null || said.Currency == o.Currency ? "" : " " + (said.Currency ?? "?")) + (GoodTax(o, said) ? "" : $" tax {said.Tax}"));
         if ((said.State != "charged" || said.BackCents != 0) && o.State != "back" && !await t.One<bool>("select exists (select from till.doubt where order_id = @Id and word = @Word) or (select count(*) >= 20 from till.doubt where order_id = @Id and not judged)", new { o.Id, e.Word })) { await t.Journal("doubt", e); await SetDoubt(t, e); }
         return false;
     }
@@ -59,11 +60,11 @@ public sealed partial class Books
     static Task<List<string>> Doubts(Tx t, long id) => t.Many<string>("select word from till.doubt where order_id = @id and not judged", new { id });
     /// <summary>Nothing more to ask the shop, unless a wish still waits.</summary>
     static Task Quiet(Tx t, long id) => t.Do("update till.orders set ask_at = null where id = @id and ask_at is not null and not exists (select from till.lot l where l.id = orders.id and l.hold = 'wish')", new { id });
-    async Task Paid(Tx t, Order o)
+    async Task Paid(Tx t, Order o, ShopOrder said)
     {
         if (o.State is "paid" or "back") return;             // heard before; "back" is the last word
         var late = o.State == "failed" && await Has(t, o.Account) + o.Coins > set.MostCoins;
-        var e = new PaidEntry(o.Id.ToString(), late ? true : null); await t.Journal("paid", e); await SetPaid(t, e, t.Now);
+        var e = new PaidEntry(o.Id.ToString(), late ? true : null, TaxOf(o, said), When(said)); await t.Journal("paid", e); await SetPaid(t, e, t.Now);
     }
     static async Task SetPaid(Tx t, PaidEntry e, DateTimeOffset at)
     {
@@ -117,7 +118,7 @@ public sealed partial class Books
     }
 
     /// <summary>TILL-5, 10: the money went back at the shop. Too many of these in one hour, and a person looks first: the lot stays frozen until he says so, however long that takes.</summary>
-    async Task Back(Tx t, Order o, string? why)
+    async Task Back(Tx t, Order o, string? why, ShopOrder said)
     {
         if (o.State == "back") return;
         var lot = await LotOf(t, o.Id); var how = lot?.Hold == "wish" ? "wish" : "shop";
@@ -130,7 +131,7 @@ public sealed partial class Books
                 return;
             }
         }
-        var e = new BackEntry(o.Id.ToString(), how, why); await t.Journal("back", e); await SetBack(t, e, t.Now);
+        var e = new BackEntry(o.Id.ToString(), how, why, TaxOf(o, said), When(said)); await t.Journal("back", e); await SetBack(t, e, t.Now);
     }
     /// <summary>The rest of the lot goes; what it helped to buy ends; other lots get back what they had paid towards it.</summary>
     static async Task SetBack(Tx t, BackEntry e, DateTimeOffset at)
