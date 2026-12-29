@@ -10,10 +10,11 @@ namespace Online.Till;
 /// <param name="BackCents">So much of it was paid back.</param>
 /// <param name="Why">Why it went back: asked, support, bank, fraud. Null = the shop does not say.</param>
 /// <param name="Tax">So much of Cents is tax. It stays the same when money goes back.</param>
+/// <param name="Country">Where he paid.</param>
 /// <param name="Charged">When it took the money, by its own clock.</param>
 public sealed record ShopOrder(string Order, string State, long Cents, long BackCents, DateTimeOffset At, [property: JsonConverter(typeof(Word))] string? Why = null,
     [property: JsonConverter(typeof(Word))] string? Currency = null,
-    [property: JsonConverter(typeof(Sum))] long? Tax = null, [property: JsonConverter(typeof(Moment))] DateTimeOffset? Charged = null);
+    [property: JsonConverter(typeof(Sum))] long? Tax = null, [property: JsonConverter(typeof(Moment))] DateTimeOffset? Charged = null, [property: JsonConverter(typeof(Word))] string? Country = null);
 /// <summary>Who wants to buy, in the shop's words (TILL-16). Locked = the shop sells him nothing.</summary>
 public sealed record Buyer(string Country, string Currency, bool Locked);
 

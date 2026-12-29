@@ -104,6 +104,7 @@ static class Requests
         app.Staff<UnlockAsk, Yes>("/staff/till/unlock", async (h, t, a) => { await Books.Unlock(t, Order(a.Order), a.Why ?? [], Short(a.By), Id(a.Request)); return new(); });
         app.Staff<LetAsk, Yes>("/staff/till/let", async (h, t, a) => { await Books.Let(t, Short(a.By), Id(a.Request)); return new(); });
         app.Staff<ShutAsk, Yes>("/staff/till/shut", async (h, t, a) => { await Books.Shut(t, new(Short(a.What), Short(a.Name), a.Shut, Short(a.By), Short(a.Reason, 200)), Id(a.Request)); return new(); });
+        app.Staff<SumsAsk, SumsAnswer>("/staff/till/sums", (h, t, a) => Books.Sums(t, a.Month));
         app.Staff<SalesAsk, Yes>("/staff/till/sales", async (h, t, a) => { await Books.Sales(t, a.Open, Short(a.By), Id(a.Request)); return new(); });
         app.Staff<Yes, TillAnswer>("/staff/till", (h, t, _) => Books.State(t));
         if (!set.Real) app.MapPost("/staff/clock", (HttpContext h, int seconds) => { Inside(h, set.StaffPort, "Staff", h.Of<TillKeys>().Staff); ((Clock)h.Of<TimeProvider>()).Move(TimeSpan.FromSeconds(seconds)); return Say(new Yes()); });
@@ -144,8 +145,10 @@ public sealed class Counter(Work work, Gate gate, IShop shop, Books books, TillS
     /// <summary>One line nobody can book must not hide the lines after it. A database that is away is no such line: then the whole report is read again.</summary>
     async Task HearOne(ShopOrder o)
     {
-        try { await Hear(o); }
-        catch (Exception e) when (e is PostgresException { SqlState: ['2', '2' or '3', ..] } or not (NpgsqlException or TimeoutException or Refuse or OperationCanceledException or IOException)) { log.LogError(e, "SHOP REPORT: this line cannot be booked: {Order} {State}", o.Order, o.State); }
+        // first as it was said: what we cannot book must still stand in the sums of the shop
+        foreach (var act in new Func<Task>[] { () => In(async t => { await Books.Note(t, o); return 0; }), () => Hear(o) })
+            try { await act(); }
+            catch (Exception e) when (e is PostgresException { SqlState: ['2', '2' or '3', ..] } or not (NpgsqlException or TimeoutException or Refuse or OperationCanceledException or IOException)) { log.LogError(e, "SHOP REPORT: this line cannot be booked: {Order} {State}", o.Order, o.State); }
     }
 
     public static readonly TimeSpan Long = TimeSpan.FromDays(7);
