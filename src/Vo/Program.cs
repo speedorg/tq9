@@ -176,12 +176,12 @@ sealed class Commands
     /// <summary>What there is and what it costs.</summary>
     public async Task Wares([Argument] string who) => Show(await new Client(Here()).As<WaresAnswer>(Who(Read(), who), "/v1/purse/wares"));
     /// <summary>Orders coins, says yes at the pretend shop, and finishes the order.</summary>
-    /// <param name="pack">small, middle or big.</param>
+    /// <param name="coins">How many.</param>
     /// <param name="noYes">Leaves out the yes at the shop: the order stays open.</param>
-    public async Task Buy([Argument] string who, [Argument] string pack = "small", bool noYes = false)
+    public async Task Buy([Argument] string who, [Argument] long coins = 500, bool noYes = false)
     {
-        var s = Here(); var c = new Client(s); var p = Who(Read(), who); var wares = (await c.As<WaresAnswer>(p, "/v1/purse/wares")).Ok; var ware = wares.Packs.FirstOrDefault(x => x.Sku == pack) ?? throw new InvalidOperationException("no pack " + pack);
-        var a = await c.As<OrderAnswer>(p, "/v1/purse/buy", new BuyAsk(Guid.NewGuid().ToString(), pack, ware.Cents)); Show(a); if (a.Value == null || noYes) return;
+        var s = Here(); var c = new Client(s); var p = Who(Read(), who); var wares = (await c.As<WaresAnswer>(p, "/v1/purse/wares")).Ok; var price = wares.Price ?? throw new InvalidOperationException("no price: " + wares.NoPrice);
+        var a = await c.As<OrderAnswer>(p, "/v1/purse/buy", new BuyAsk(Guid.NewGuid().ToString(), null, coins / price.Coins * price.Cents, coins, price.Currency)); Show(a); if (a.Value == null || noYes) return;
         await new Shopping(s).Agree(a.Value.Order); Show(await c.As<OrderAnswer>(p, "/v1/purse/finish", new OrderAsk(a.Value.Order)));
     }
     /// <summary>Asks again how an order stands.</summary>
