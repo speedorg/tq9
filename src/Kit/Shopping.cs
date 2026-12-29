@@ -30,7 +30,7 @@ public sealed class Shopping(Stack s)
         var staff = path.StartsWith("/staff/");
         using var q = new HttpRequestMessage(HttpMethod.Post, (staff ? s.StaffAddress(copy) : s.Address(copy)) + path) { Content = new StringContent(body == null ? "{}" : JsonSerializer.Serialize(body, body.GetType(), Json.Default), Encoding.UTF8, "application/json") };
         q.Headers.TryAddWithoutValidation("Authorization", auth ?? (staff ? "Staff " + s.TillKey("staff") : "Door " + s.TillKey("door")));
-        if (who is { } w) { q.Headers.Add(Heads.Account, w.ToString()); q.Headers.Add(Heads.Buyer, Uri.EscapeDataString("buyer%41-" + w.ToString("N")[..8])); }
+        if (who is { } w) { q.Headers.Add(Heads.Account, w.ToString()); q.Headers.Add(Heads.Buyer, Uri.EscapeDataString(Name(w))); }
         using var r = await Http.SendAsync(q); var text = await r.Content.ReadAsStringAsync(); var trace = r.Headers.TryGetValues(Heads.Trace, out var t) ? t.First() : "";
         if (r.IsSuccessStatusCode) return new((int)r.StatusCode, (T?)JsonSerializer.Deserialize(text, typeof(T), Json.Default), null, trace);
         No? no = null; try { no = JsonSerializer.Deserialize(text, Json.Default.No); } catch (JsonException) { }
@@ -38,26 +38,36 @@ public sealed class Shopping(Stack s)
     }
 
     public Task<Said<OrderAnswer>> Buy(Guid who, string pack = "small", long cents = 499, Guid? request = null) => Send<OrderAnswer>("/v1/purse/buy", new BuyAsk((request ?? Guid.NewGuid()).ToString(), pack, cents), who);
+    /// <summary>So many coins for the price he saw.</summary>
+    public Task<Said<OrderAnswer>> Order(Guid who, long coins = 500, long cents = 500, string currency = "EUR", Guid? request = null) => Send<OrderAnswer>("/v1/purse/buy", new BuyAsk((request ?? Guid.NewGuid()).ToString(), null, cents, coins, currency), who);
     public Task<Said<OrderAnswer>> Finish(Guid who, string order) => Send<OrderAnswer>("/v1/purse/finish", new OrderAsk(order), who);
     public Task<Said<SpendAnswer>> Spend(Guid who, string thing = "hat", long most = 1_000_000, Guid? request = null) => Send<SpendAnswer>("/v1/purse/spend", new SpendAsk((request ?? Guid.NewGuid()).ToString(), thing, most), who);
     public Task<Said<OrderAnswer>> GiveBack(Guid who, string order, string[]? ends = null) => Send<OrderAnswer>("/v1/purse/give-back", new GiveBackAsk(order, ends), who);
     public async Task<PurseAnswer> Purse(Guid who) => (await Send<PurseAnswer>("/v1/purse", null, who)).Ok;
     public async Task<TillAnswer> State() => (await Send<TillAnswer>("/staff/till")).Ok;
+    static string Name(Guid who) => "buyer%41-" + who.ToString("N")[..8];
     /// <summary>A whole order on a good day.</summary>
     public async Task<string> Bought(Guid who, string pack = "small", long cents = 499)
     {
-        var o = (await Buy(who, pack, cents)).Ok.Order; await Agree(o); var a = (await Finish(who, o)).Ok; return a.State == "paid" ? o : throw new InvalidOperationException("the order is " + a.State);
+        return await Pay(who, (await Buy(who, pack, cents)).Ok.Order);
+    }
+    public async Task<string> Ordered(Guid who, long coins = 500, long cents = 500, string currency = "EUR") => await Pay(who, (await Order(who, coins, cents, currency)).Ok.Order);
+    async Task<string> Pay(Guid who, string o)
+    {
+        await Agree(o); var a = (await Finish(who, o)).Ok; return a.State == "paid" ? o : throw new InvalidOperationException("the order is " + a.State);
     }
     public async Task MoveClock(TimeSpan by) { s.Ahead += by; foreach (var c in Stack.Tills) _ = (await Once<Yes>("/staff/clock?seconds=" + (long)by.TotalSeconds, null, null, c, null)).Ok; }
 
     // ---- the pretend shop
-    public sealed record Sale(string Order, string Buyer, string Pack, string State, long Cents, long BackCents, int Paybacks, bool Agreed, DateTimeOffset At, string? Why = null);
+    public sealed record Sale(string Order, string Buyer, string Pack, string State, long Cents, long BackCents, int Paybacks, bool Agreed, DateTimeOffset At, string? Why = null, string? Currency = "EUR", long? Tax = 0, DateTimeOffset? Charged = null);
     async Task Pretend(string what, object body) { using var q = Ask(HttpMethod.Post, "/pretend/" + what); q.Content = new StringContent(JsonSerializer.Serialize(body, JsonSerializerOptions.Web), new MediaTypeHeaderValue("application/json")); using var r = await Http.SendAsync(q); r.EnsureSuccessStatusCode(); }
     HttpRequestMessage Ask(HttpMethod how, string path) { var q = new HttpRequestMessage(how, s.Address("shop") + path); q.Headers.TryAddWithoutValidation("Authorization", "Shop " + s.TillKey("shop")); return q; }
     public Task Agree(string order) => Pretend("agree", new { order });
     public Task Refuse(string order) => Pretend("refuse", new { order });
     /// <summary>The bank or the shop takes money back by itself.</summary>
     public Task Bank(string order, long cents = 1_000_000, string? why = "bank") => Pretend("bank", new { order, cents, why });
+    /// <summary>What the shop says of him.</summary>
+    public Task Buyer(Guid who, string country = "DE", string currency = "EUR", bool locked = false) => Pretend("buyer", new { buyer = Name(who), country, currency, locked });
     /// <summary>The shop says something that is not so.</summary>
     public Task Lie(Sale s) => Pretend("lie", s);
     /// <summary>never, late, lateBy, lost, twice, down, denies, reportLate, only: see the pretend shop. {} = a good day.</summary>

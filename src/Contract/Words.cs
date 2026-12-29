@@ -15,7 +15,8 @@ namespace Online.Contract
         public const string KeyUsedElsewhere = "key-used-elsewhere", BadKey = "bad-key", NoSuchAccount = "no-such-account";
         // said by the till
         public const string SalesShut = "sales-shut", ShopAway = "shop-away", PriceChanged = "price-changed", NoSuchWare = "no-such-ware", PurseFull = "purse-full", NotEnough = "not-enough",
-            NoSuchOrder = "no-such-order", NotPaid = "not-paid", Frozen = "frozen", TooLate = "too-late", HasCoins = "has-coins", AmountChanged = "amount-changed", BuyingLocked = "buying-locked", LookAgain = "look-again";
+            NoSuchOrder = "no-such-order", NotPaid = "not-paid", Frozen = "frozen", TooLate = "too-late", HasCoins = "has-coins", AmountChanged = "amount-changed", BuyingLocked = "buying-locked", LookAgain = "look-again",
+            NoPriceHere = "no-price-here", AmountNotAllowed = "amount-not-allowed", BuyerLocked = "buyer-locked";
         // about trips
         public const string TripsShut = "trips-shut", OldLife = "old-life", OlderLifeRuns = "older-life-runs", NoSuchCall = "no-such-call", NoSuchRevision = "no-such-revision", SetBack = "set-back", TooEarly = "too-early";
         // said by a city, without us
@@ -34,7 +35,7 @@ namespace Online.Contract
         {
             BadRequest, SlowDown, TryAgain, Shut, TooOld, OtherWords, TicketBad, TicketOld, TicketUsed, WrongGame, Banned, SessionOver, OwnsCommunity, JournalAway,
             TooMany, BadName, NotYours, NoSuchCommunity, KeyUsedElsewhere, BadKey, NoSuchAccount,
-            SalesShut, ShopAway, PriceChanged, NoSuchWare, PurseFull, NotEnough, NoSuchOrder, NotPaid, Frozen, TooLate, HasCoins, AmountChanged, BuyingLocked, LookAgain,
+            SalesShut, ShopAway, PriceChanged, NoSuchWare, PurseFull, NotEnough, NoSuchOrder, NotPaid, Frozen, TooLate, HasCoins, AmountChanged, BuyingLocked, LookAgain, NoPriceHere, AmountNotAllowed, BuyerLocked,
             TripsShut, OldLife, OlderLifeRuns, NoSuchCall, NoSuchRevision, SetBack, TooEarly,
             PassBad, PassOld, PassEarly, PassOtherServer, PassKeyUnknown, PassKeyWithdrawn, PassNotHolder, PassRenew, Gone, BeingSettled, NoSuchDeletion,
             NoSuchCode, SeatPassOver, TwoKeysNeeded, NotYet, ServiceEnded,
@@ -143,19 +144,25 @@ namespace Online.Contract
     /// <param name="Text">Signed, kind deletion: for a city that does not hear us any more.</param>
     public sealed record DeletionAnswer(string Keys, string Text);
 
-    // ---- the till. Coins and cents are whole numbers; order numbers are text
+    // ---- the till. Coins and cents are whole numbers; order numbers are text. "Cents" = the smallest unit of the currency, whatever its name
+    /// <summary>What he pays: each step of so many coins costs so many cents, and an order is a whole number of steps.</summary>
+    public sealed record Price(string Currency, long Coins, long Cents, long Least, long Most);
+    /// <summary>For one release: what a game buys that knows no price yet.</summary>
     public sealed record Pack(string Sku, long Coins, long Cents);
     /// <summary>A thing he may look at. Without a price, or not for sale, it is only shown.</summary>
     public sealed record Thing(string Sku, long? Coins, bool ForSale = true);
-    public sealed record WaresAnswer(Pack[] Packs, Thing[] Things);
+    /// <param name="NoPrice">Why he can buy no coins now, if there is no price: shop-away, buyer-locked or no-price-here.</param>
+    public sealed record WaresAnswer(Pack[] Packs, Thing[] Things, Price? Price = null, string? NoPrice = null);
     /// <param name="Request">His own number of this order: sent twice, it is one order.</param>
+    /// <param name="Pack">For one release. Null = so many coins, for the price he saw in this currency.</param>
     /// <param name="Cents">The price he saw. Another one now is refused.</param>
-    public sealed record BuyAsk(string Request, string Pack, long Cents);
+    /// <param name="Coins">A whole number of the steps his wares name. After amount-not-allowed or price-changed: look at the wares again.</param>
+    public sealed record BuyAsk(string Request, string? Pack, long Cents, long Coins = 0, string? Currency = null);
     public sealed record OrderAsk(string Order);
     /// <param name="State">asked, paid, back, failed</param>
     /// <param name="Receipt">Once the money went back, to whoever finishes the order or gives it back once more.</param>
     public sealed record OrderAnswer(string Order, string State, Receipt? Receipt = null);
-    public sealed record Receipt(string Order, DateTimeOffset At, long Cents);
+    public sealed record Receipt(string Order, DateTimeOffset At, long Cents, string? Currency = null);
     /// <param name="Ends">The things that end with it, as his purse named them. Is it another list by now: look-again. Left out, nothing is compared (for one release).</param>
     public sealed record GiveBackAsk(string Order, string[]? Ends = null);
     /// <param name="Most">So many coins he saw as the price; if it costs more now, nothing happens.</param>
@@ -169,7 +176,7 @@ namespace Online.Contract
     /// <param name="Hold">wish = the shop is asked to pay back; staff = a person looks at it, also at an order that ended with a word of the shop we do not know.</param>
     /// <param name="Until">So long he can give it back by himself; null = he cannot (any more).</param>
     /// <param name="Ends">The numbers of the things that end with it.</param>
-    public sealed record PurseOrder(string Order, string Pack, long Coins, long Cents, string State, string? Hold, DateTimeOffset Made, DateTimeOffset? Until = null, string[]? Ends = null, Receipt? Receipt = null);
+    public sealed record PurseOrder(string Order, string Pack, long Coins, long Cents, string State, string? Hold, DateTimeOffset Made, DateTimeOffset? Until = null, string[]? Ends = null, Receipt? Receipt = null, string? Currency = null);
     public sealed record PurseAnswer(long Coins, long Frozen, PurseThing[] Things, PurseOrder[] Orders);
     public sealed record GiftAsk(string Request, string Account, long Coins, string By, string Reason);
     public sealed record StaffOrderAsk(string Request, string Order, string By);
@@ -180,11 +187,13 @@ namespace Online.Contract
     public sealed record SalesAsk(string Request, bool Open, string By);
     /// <param name="Doubts">What the shop said that cannot be true, and nobody has judged.</param>
     /// <param name="Said">Why money of it went back, in the shop's own word.</param>
-    public sealed record HeldLot(string Order, string Account, string Hold, string? Why, long Size, long Cents, long BackCents, int Asks, string[] Doubts, string? Said = null);
+    public sealed record HeldLot(string Order, string Account, string Hold, string? Why, long Size, long Cents, long BackCents, int Asks, string[] Doubts, string? Said = null, string? Currency = null);
     public sealed record StrangeWord(string Order, string Said, DateTimeOffset At);
     /// <param name="Stuck">The shop shows not everything that happened at this moment.</param>
     /// <param name="Nameless">Things somebody has that our list does not know (any more).</param>
-    public sealed record TillAnswer(DateTimeOffset? SalesUntil, string? Why, long Waiting, HeldLot[] Held, StrangeWord[] Strange, DateTimeOffset? Stuck = null, string[]? Nameless = null, BackRow[]? Backs = null);
+    /// <param name="Prices">The number of the price table in force.</param>
+    /// <param name="PricesMissing">A table we sold by is not there (after a restore): put it in again.</param>
+    public sealed record TillAnswer(DateTimeOffset? SalesUntil, string? Why, long Waiting, HeldLot[] Held, StrangeWord[] Strange, DateTimeOffset? Stuck = null, string[]? Nameless = null, BackRow[]? Backs = null, long? Prices = null, bool? PricesMissing = null);
     /// <summary>Money that went back, and why. Locks = its owner cannot buy until a person has looked.</summary>
     public sealed record BackRow(string Order, string Account, string? Why, bool Locks, DateTimeOffset? At);
     public sealed record UnlockAsk(string Request, string Order, string[] Why, string By);

@@ -28,9 +28,9 @@ public sealed record LetEntry(string Till, string By);
 /// <summary>Who has how many coins, from which order, and what they became. Every act holds the purse of the person first.</summary>
 public sealed partial class Books(TillSettings set)
 {
-    public sealed record Order(long Id, Guid Account, Guid Request, string Pack, long Coins, long Cents, string State, DateTimeOffset Made, long PartCents);
+    public sealed record Order(long Id, Guid Account, Guid Request, string Pack, long Coins, long Cents, string? Country, string? Currency, long? PriceNo, long? Tax, string State, DateTimeOffset Made, long PartCents);
     public sealed record Lot(long Id, Guid Account, bool Bought, long Size, long Free, string? Hold, string? HoldWhy, bool Denied, bool Gone, DateTimeOffset Made);
-    const string OrderRow = "select id, account, request, pack, coins, cents, state, made, part_cents as partcents from till.orders";
+    const string OrderRow = "select id, account, request, pack, coins, cents, country, currency, price_no as priceno, tax, state, made, part_cents as partcents from till.orders";
     const string LotRow = "select id, account, bought, size, free, hold, hold_why as holdwhy, denied, gone, made from till.lot";
 
     static async Task Hold(Tx t, Guid account)
@@ -51,23 +51,35 @@ public sealed partial class Books(TillSettings set)
 
     // ---------------------------------------------------------------- buying
 
-    /// <summary>TILL-1, 2: the order is written, here and in the journal, before the shop hears of it. The same request again is the same order.</summary>
-    public async Task<Order> Buy(Tx t, Guid account, Guid request, string pack, long cents, long life)
+    /// <summary>The order he made with this number before.</summary>
+    async Task<Order?> Had(Tx t, Guid account, Guid request, Deal d)
     {
         await Hold(t, account);
-        if (await t.One<Order>(OrderRow + " where account = @account and request = @request", new { account, request }) is { } had)
-            return had.Pack == pack && had.Cents == cents ? had : throw new Refuse(Refusals.BadRequest);
+        if (await t.One<Order>(OrderRow + " where account = @account and request = @request", new { account, request }) is not { } had) return null;
+        return had.Pack == d.Pack && had.Cents == d.Cents && (d.Pack != "" || (had.Coins, had.Currency) == (d.Coins, d.Currency)) ? had : throw new Refuse(Refusals.BadRequest);
+    }
+    /// <summary>Asked before the shop is asked who he is: null = a new order, and he may buy.</summary>
+    public async Task<Order?> Known(Tx t, Guid account, Guid request, Deal d)
+    {
+        if (await Had(t, account, request, d) is { } had) return had;
         if (!await SalesOpen(t)) throw new Refuse(Refusals.SalesShut, 503) { RetryAfter = 60 };
-        if (await Locked(t, account)) throw new Refuse(Refusals.BuyingLocked, 409);
-        if (await t.One<(long Coins, long Cents)?>("select coins, cents from till.pack where sku = @pack and for_sale", new { pack }) is not { } p) throw new Refuse(Refusals.NoSuchWare, 404);
-        if (p.Cents != cents) throw new Refuse(Refusals.PriceChanged, 409);
+        return await Locked(t, account) ? throw new Refuse(Refusals.BuyingLocked, 409) : null;
+    }
+    /// <summary>TILL-1, 2, 16: the order is written, here and in the journal, before the shop hears of it. The same request again is the same order. It keeps its price, whatever our table says later.</summary>
+    /// <param name="buyer">What the shop says of him now. Null only where the order was there already.</param>
+    public async Task<Order> Buy(Tx t, Guid account, Guid request, Deal d, Buyer? buyer, long life)
+    {
+        if (await Known(t, account, request, d) is { } had) return had;
+        if (buyer == null) throw new Refuse(Refusals.TryAgain, 503) { RetryAfter = 1 };
+        if (buyer.Locked) throw new Refuse(Refusals.BuyerLocked, 409);
+        var (coins, no) = d.Pack != "" ? (await InPack(t, d), (long?)null) : await AtPrice(t, d, buyer);
         if (await t.One<long>("select count(*) from till.orders where account = @account and state = 'asked'", new { account }) >= 5) throw new Refuse(Refusals.TooMany);
-        if (await Has(t, account) + p.Coins > set.MostCoins) throw new Refuse(Refusals.PurseFull);
+        if (await Has(t, account) + coins > set.MostCoins) throw new Refuse(Refusals.PurseFull);
         for (var turn = 0; ; turn++)
         {
             var id = Fresh(t, life);
             if (await t.One<bool>("select exists (select from till.orders where id = @id) or exists (select from till.lot where id = @id)", new { id })) { if (turn > 9) throw new InvalidOperationException("no free order number"); continue; }
-            var e = new AskedEntry(id.ToString(), account, request, pack, p.Coins, p.Cents);
+            var e = new AskedEntry(id.ToString(), account, request, d.Pack, coins, d.Cents, buyer.Country, no == null ? null : d.Currency, no);
             await t.Journal("asked", e); await SetAsked(t, e, t.Now); return (await t.One<Order>(OrderRow + " where id = @id", new { id }))!;
         }
     }
