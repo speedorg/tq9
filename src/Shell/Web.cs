@@ -79,6 +79,8 @@ public static class Web
 
     public static T Of<T>(this HttpContext h) where T : notnull => h.RequestServices.GetRequiredService<T>();
     public static IResult Say<T>(T answer) => Results.Json(answer, typeof(T), Json.Default);
+    /// <summary>TILL-25: a yes names every thing that ends, and on one order may hang as many as it has coins: a full purse of them. Everything else stays small.</summary>
+    public static readonly Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute LongList = new(2 * 1024 * 1024);
     public static async Task<T> Body<T>(HttpContext h)
     {
         try { return await h.Request.ReadFromJsonAsync(typeof(T), Json.Default, h.RequestAborted) is T b ? b : throw new Refuse(Refusals.BadRequest); }

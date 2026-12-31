@@ -38,7 +38,7 @@ return 0;
 /// <summary>Who may send what. The door says for whom, and we believe only the door (TILL-13).</summary>
 static class Requests
 {
-    static void Door<TAsk, TAnswer>(this WebApplication app, string path, Func<HttpContext, Guid, TAsk, Task<TAnswer>> act) => app.MapPost(path, async (HttpContext h) =>
+    static RouteHandlerBuilder Door<TAsk, TAnswer>(this WebApplication app, string path, Func<HttpContext, Guid, TAsk, Task<TAnswer>> act) => app.MapPost(path, async (HttpContext h) =>
     {
         Inside(h, h.Of<TillSettings>().Port, "Door", h.Of<TillKeys>().Door);
         if (!Guid.TryParse(h.Request.Headers[Heads.Account], out var who)) throw new Refuse(Refusals.BadRequest);
@@ -70,7 +70,7 @@ static class Requests
         app.Door<OrderAsk, OrderAnswer>("/v1/purse/finish", async (h, who, a) =>
         {
             var id = Order(a.Order); var (state, salesOpen, young, locked) = await Safely(h, async t => (await Books.StateOf(t, id, who), await Books.SalesOpen(t), await t.One<bool>("select made > @from from till.orders where id = @id", new { id, from = t.Now.AddHours(-23) }), await Books.LockedFor(t, id)));
-            if (state is "paid" or "back") return new(a.Order, state);
+            if (state is "paid" or "back") return await Safely(h, t => Books.Answer(t, id, who), snapshot: true);
             var shop = h.Of<IShop>();
             // an order given up counts no longer against his limit, so it is not charged any more, only asked about. Else: perhaps the call worked, we ask what is true
             // After a day it is given up; so nothing is charged in the hour before, and a slow charge is heard of in time.
@@ -79,15 +79,16 @@ static class Requests
             try { await h.Of<Counter>().Look(id); } catch (ShopAway) { throw Away; }
             state = await Safely(h, t => Books.StateOf(t, id, who));
             if (state == "asked" && locked) throw new Refuse(Refusals.BuyingLocked, 409);
+            if (state is "paid" or "back") return await Safely(h, t => Books.Answer(t, id, who), snapshot: true);       // what the shop just told us, with the receipt
             return state != "asked" || salesOpen ? new(a.Order, state) : throw new Refuse(Refusals.SalesShut, 503) { RetryAfter = 60 };
         });
         app.Door<SpendAsk, SpendAnswer>("/v1/purse/spend", (h, who, a) => { var request = Id(a.Request); var thing = Short(a.Thing); return Safely(h, t => h.Of<Books>().Spend(t, who, request, thing, a.Most)); });
-        app.Door<OrderAsk, OrderAnswer>("/v1/purse/give-back", async (h, who, a) =>
+        app.Door<GiveBackAsk, OrderAnswer>("/v1/purse/give-back", async (h, who, a) =>
         {
-            var id = Order(a.Order); await Safely(h, async t => { await h.Of<Books>().Wish(t, id, who, null); return 0; });
+            var id = Order(a.Order); await Safely(h, async t => { await h.Of<Books>().Wish(t, id, who, null, ends: a.Ends); return 0; });
             try { await h.Of<Counter>().Settle(id); } catch (ShopAway) { }        // the wish stands and is carried on without him
-            return new(a.Order, await Safely(h, t => Books.StateOf(t, id, who)));
-        });
+            return await Safely(h, t => Books.Answer(t, id, who), snapshot: true);
+        }).WithMetadata(LongList);
 
         app.Staff<GiftAsk, OrderAnswer>("/staff/till/gift", async (h, t, a) => new(await h.Of<Books>().Gift(t, Id(a.Account), Id(a.Request), a.Coins, Short(a.By), Short(a.Reason, 200), h.Of<Gate>().Life), "given"));
         app.Staff<StaffOrderAsk, Yes>("/staff/till/give-back", async (h, t, a) => { await h.Of<Books>().Wish(t, Order(a.Order), null, Short(a.By), Id(a.Request)); return new(); });

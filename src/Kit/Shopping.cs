@@ -40,7 +40,7 @@ public sealed class Shopping(Stack s)
     public Task<Said<OrderAnswer>> Buy(Guid who, string pack = "small", long cents = 499, Guid? request = null) => Send<OrderAnswer>("/v1/purse/buy", new BuyAsk((request ?? Guid.NewGuid()).ToString(), pack, cents), who);
     public Task<Said<OrderAnswer>> Finish(Guid who, string order) => Send<OrderAnswer>("/v1/purse/finish", new OrderAsk(order), who);
     public Task<Said<SpendAnswer>> Spend(Guid who, string thing = "hat", long most = 1_000_000, Guid? request = null) => Send<SpendAnswer>("/v1/purse/spend", new SpendAsk((request ?? Guid.NewGuid()).ToString(), thing, most), who);
-    public Task<Said<OrderAnswer>> GiveBack(Guid who, string order) => Send<OrderAnswer>("/v1/purse/give-back", new OrderAsk(order), who);
+    public Task<Said<OrderAnswer>> GiveBack(Guid who, string order, string[]? ends = null) => Send<OrderAnswer>("/v1/purse/give-back", new GiveBackAsk(order, ends), who);
     public async Task<PurseAnswer> Purse(Guid who) => (await Send<PurseAnswer>("/v1/purse", null, who)).Ok;
     public async Task<TillAnswer> State() => (await Send<TillAnswer>("/staff/till")).Ok;
     /// <summary>A whole order on a good day.</summary>
