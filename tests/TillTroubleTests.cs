@@ -58,10 +58,10 @@ public sealed class TillTrouble
         await t.Mood(new { }); await TillShared.Until(async () => (await t.Purse(kim)).Orders.Single().State == "back", "the wish goes on"); await TillShared.Sound(t);
     }
     /// <summary>TILL-7: the bank took the money back and we have not heard it yet; then he gives back. A shop that pays as often as it is asked still pays once.</summary>
-    [Fact] public async Task BankWasFaster()
+    [Theory, InlineData("bank"), InlineData(null)] public async Task BankWasFaster(string? why)
     {
-        await using var o = await OwnTill.Make(new() { ["ReportSeconds"] = "60" }); var t = o.T; var kim = Guid.NewGuid(); var id = await t.Bought(kim); await t.Bank(id);
-        Assert.Equal("back", (await t.GiveBack(kim, id)).Ok.State); Assert.Equal(1, (await t.Sales()).Single().Paybacks); await TillShared.Sound(t);
+        await using var o = await OwnTill.Make(new() { ["ReportSeconds"] = "60" }); var t = o.T; var kim = Guid.NewGuid(); var id = await t.Bought(kim); await t.Bank(id, why: why);
+        Assert.Equal("back", (await t.GiveBack(kim, id)).Ok.State); Assert.Equal(1, (await t.Sales()).Single().Paybacks); Say.Is(Refusals.BuyingLocked, await t.Buy(kim)); await TillShared.Sound(t);        // that he wished it too is no word of the shop
     }
     /// <summary>TILL-7: the shop names another sum than ours while a wish waits: no call goes out, staff see it, and the wish goes on when the sum is right again.</summary>
     [Fact] public async Task WrongSumIsNotPaidBack()

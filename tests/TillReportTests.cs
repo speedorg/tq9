@@ -66,6 +66,12 @@ public sealed class TillReport
         await TillShared.Until(async () => (await t.State()).Stuck != null, "staff see the moment"); if (largest > 0) Assert.Equal("paid", await Of(one));
         Assert.Equal("paid", await Of(two)); await TillShared.Sound(t);
     }
+    /// <summary>Every line twice: fifty lines, and only half as many orders. That is no moment of which something is hidden.</summary>
+    [Fact] public async Task TwiceIsNotMore()
+    {
+        await using var o = await OwnTill.Make(); var t = o.T; var tie = DateTimeOffset.UtcNow; for (var i = 0; i < 30; i++) await t.Lie(Row((9_000_000 + i).ToString(), default)); await t.Mood(new { tie, again = true });
+        var kim = Guid.NewGuid(); var one = await t.Bought(kim); await t.Bank(one); await TillShared.Until(async () => (await t.Purse(kim)).Orders.Single().State == "back", "it is read"); await Task.Delay(4000, TestContext.Current.CancellationToken); Assert.Null((await t.State()).Stuck);
+    }
     /// <summary>No answer to a large page is not a no: nothing is passed over, and the next reading hears it.</summary>
     [Fact] public async Task SilenceOnALargePage()
     {
