@@ -90,7 +90,7 @@ public sealed partial class Books
     {
         var id = long.Parse(e.Order);
         await t.Do("update till.lot set wishes = wishes + case when @Hold = 'wish' and (hold is distinct from 'wish' or @By::text is not null) then 1 else 0 end, hold = @Hold, hold_why = @Why, denied = denied or @Denied where id = @id and not gone", new { id, e.Hold, e.Why, e.Denied, e.By });
-        await t.Do("update till.orders set part_cents = greatest(part_cents, @PartCents), ask_at = case when @Hold = 'wish' then ask_at end where id = @id", new { id, e.PartCents, e.Hold });
+        await t.Do("update till.orders set part_cents = greatest(part_cents, @PartCents), ask_at = case when @Hold = 'wish' then ask_at end, back_why = coalesce(@Said, back_why) where id = @id", new { id, e.PartCents, e.Hold, e.Said });
     }
     /// <summary>The shop said no for good: the coins are free again, and he cannot wish it a second time. If a part went back before, a person looks at it again.</summary>
     /// <param name="wish">Which wish it is an answer to: a late one ends no newer wish.</param>
@@ -128,7 +128,7 @@ public sealed partial class Books
     static async Task SetBack(Tx t, BackEntry e, DateTimeOffset at)
     {
         var id = long.Parse(e.Order);
-        if (await t.Do("update till.orders set state = 'back', ask_at = null, back_at = @at, back_how = @How where id = @id and state <> 'back'", new { id, at, e.How }) != 1) return;
+        if (await t.Do("update till.orders set state = 'back', ask_at = null, back_at = @at, back_how = @How, back_why = coalesce(@Why, back_why) where id = @id and state <> 'back'", new { id, at, e.How, e.Why }) != 1) return;
         var hit = await t.Many<Guid>("select s.id from till.spending s join till.part p on p.spending = s.id where p.lot = @id and s.ended is null", new { id });
         await t.Do("update till.lot l set free = l.free + x.coins from (select lot, sum(coins)::bigint as coins from till.part where spending = any(@hit) group by lot) x where l.id = x.lot and l.id <> @id and not l.gone", new { hit = hit.ToArray(), id });
         await t.Do("update till.spending set ended = @at where id = any(@hit)", new { hit = hit.ToArray(), at });

@@ -8,11 +8,13 @@ public sealed record Part(string Lot, long Coins);
 public sealed record AskedEntry(string Order, Guid Account, Guid Request, string Pack, long Coins, long Cents);
 public sealed record PaidEntry(string Order);
 public sealed record SpentEntry(Guid Id, Guid Account, Guid Request, string Thing, long Coins, Part[] Parts);
-public sealed record HoldEntry(string Order, string Hold, string? Why, long PartCents, string? By, bool Denied = false);
+/// <param name="Ends">The things he said yes to losing (TILL-25). Not written yet.</param>
+/// <param name="Said">The shop's own word why money went back (TILL-17). Not written yet.</param>
+public sealed record HoldEntry(string Order, string Hold, string? Why, long PartCents, string? By, bool Denied = false, string[]? Ends = null, string? Said = null);
 /// <summary>A word of the shop that cannot be true, about money that went back.</summary>
 public sealed record DoubtEntry(string Order, string Word);
 public sealed record FreeEntry(string Order, bool Denied, string? By);
-public sealed record BackEntry(string Order, string How);
+public sealed record BackEntry(string Order, string How, string? Why = null);
 public sealed record GiftEntry(string Lot, Guid Account, long Coins, string By, string Reason);
 public sealed record SalesEntry(string Till, bool Open, string By);
 public sealed record LetEntry(string Till, string By);
@@ -50,6 +52,7 @@ public sealed partial class Books(TillSettings set)
         if (await t.One<Order>(OrderRow + " where account = @account and request = @request", new { account, request }) is { } had)
             return had.Pack == pack && had.Cents == cents ? had : throw new Refuse(Refusals.BadRequest);
         if (!await SalesOpen(t)) throw new Refuse(Refusals.SalesShut, 503) { RetryAfter = 60 };
+        if (await Locked(t, account)) throw new Refuse(Refusals.BuyingLocked, 409);
         if (await t.One<(long Coins, long Cents)?>("select coins, cents from till.pack where sku = @pack and for_sale", new { pack }) is not { } p) throw new Refuse(Refusals.NoSuchWare, 404);
         if (p.Cents != cents) throw new Refuse(Refusals.PriceChanged, 409);
         if (await t.One<long>("select count(*) from till.orders where account = @account and state = 'asked'", new { account }) >= 5) throw new Refuse(Refusals.TooMany);
