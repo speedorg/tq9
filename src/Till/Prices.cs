@@ -21,6 +21,7 @@ public sealed partial class Books
     {
         if (b == null) return (null, Refusals.ShopAway);
         if (b.Locked) return (null, Refusals.BuyerLocked);
+        if (await Closed(t, b.Country)) return (null, Refusals.ClosedHere);
         var p = await t.One<PriceRow>("select no, coins, amount from till.price where currency = @Currency and no = (" + InForce + ")", b); return (p, p == null ? Refusals.NoPriceHere : null);
     }
     async Task<(long Coins, long? No)> AtPrice(Tx t, Deal d, Buyer b)
