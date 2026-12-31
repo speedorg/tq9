@@ -75,6 +75,7 @@ public sealed partial class Books
         {
             case "asked": await SetAsked(t, Of<AskedEntry>(), a.At); break;
             case "paid": { var e = Of<PaidEntry>(); if (await Known(e.Order)) await SetPaid(t, e, a.At); break; }
+            case "failed": { var e = Of<FailedEntry>(); if (await Known(e.Order)) await SetFailed(t, e); break; }
             case "spent": { var e = Of<SpentEntry>(); foreach (var p in e.Parts) if (!await Known(p.Lot, "lot")) return;
                 foreach (var p in e.Parts) if (await LotOf(t, long.Parse(p.Lot)) is not { } l || l.Free < p.Coins) { await Strange(t, p.Lot, "journal: spent more than was there"); return; }
                 await SetSpent(t, e, a.At); break; }

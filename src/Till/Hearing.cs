@@ -66,10 +66,11 @@ public sealed partial class Books
     }
     static async Task SetPaid(Tx t, PaidEntry e, DateTimeOffset at)
     {
-        var id = long.Parse(e.Order);
-        if (await t.Do("update till.orders set state = 'paid' where id = @id and state in ('asked', 'failed')", new { id }) == 1)
-            await t.Do("insert into till.lot (id, account, bought, size, free, made, hold, hold_why) select id, account, true, coins, coins, @at, case when " + Unjudged + " then 'staff' end, case when " + Unjudged + " then 'odd-word' end from till.orders where id = @id", new { id, at });
+        var id = long.Parse(e.Order); var back = e.Back == true && (await Doubts(t, id)).Count == 0;       // a doubt goes first: a person looks
+        if (await t.Do("update till.orders set state = 'paid', ask_at = case when @back then @at else ask_at end, asks = case when @back then 0 else asks end where id = @id and state in ('asked', 'failed')", new { id, back, at }) != 1) return;
+        await t.Do("insert into till.lot (id, account, bought, size, free, made, hold, hold_why, wishes) select id, account, true, coins, coins, @at, case when @back then 'wish' when " + Unjudged + " then 'staff' end, case when @back then 'over-limit' when " + Unjudged + " then 'odd-word' end, case when @back then 1 else 0 end from till.orders where id = @id", new { id, at, back });
     }
+    static Task SetFailed(Tx t, FailedEntry e) => t.Do("update till.orders set state = 'failed', ask_at = null where id = @id and state = 'asked'", new { id = long.Parse(e.Order) });
     public static Task Strange(Tx t, string order, string said) =>
         t.Do("insert into till.strange (order_no, said, at) values (@order, @said, @Now) on conflict do nothing", new { order = order.Length > 40 ? order[..40] : order, said, t.Now });
 
