@@ -20,7 +20,12 @@ public sealed partial class Books
         var held = await t.Many<(long Id, Guid Account, string Hold, string? Why, long Size, long Cents, long Back, int Asks)>("select l.id, l.account, l.hold, l.hold_why, l.size, o.cents, o.part_cents, o.asks from till.lot l join till.orders o on o.id = l.id where l.hold is not null order by l.made limit 200");
         var odd = (await t.Many<(long Id, string Word)>("select order_id, word from till.doubt where not judged and order_id = any(@ids)", new { ids = held.Select(l => l.Id).ToArray() })).ToLookup(x => x.Id, x => x.Word);
         return new(until, why, await t.One<long>("select count(*) from till.orders where ask_at is not null"), [.. held.Select(l => new HeldLot(l.Id.ToString(), l.Account.ToString(), l.Hold, l.Why, l.Size, l.Cents, l.Back, l.Asks, [.. odd[l.Id]]))],
-            [.. (await t.Many<(string No, string Said, DateTimeOffset At)>("select order_no, said, at from till.strange order by at desc limit 200")).Select(x => new StrangeWord(x.No, x.Said, x.At))], Stuck: stuck);
+            [.. (await t.Many<(string No, string Said, DateTimeOffset At)>("select order_no, said, at from till.strange order by at desc limit 200")).Select(x => new StrangeWord(x.No, x.Said, x.At))], stuck,
+            [.. await t.Many<string>("""
+                with recursive had as ((select sku from till.spending where ended is null order by sku limit 1)
+                    union all select (select s.sku from till.spending s where s.ended is null and s.sku > had.sku order by s.sku limit 1) from had where had.sku is not null)
+                select sku from had where sku is not null and not exists (select from till.thing g where g.sku = had.sku) limit 200
+                """)]);
     }
 
     public async Task<PurseAnswer> Purse(Tx t, Guid account)
@@ -31,7 +36,7 @@ public sealed partial class Books
         return new(lots.Where(l => l.Hold == null).Sum(l => l.Free), lots.Where(l => l.Hold != null).Sum(l => l.Free), [.. things.Select(x => new PurseThing(x.Id.ToString(), x.Sku, x.Coins, x.Made))],
             [.. orders.Select(o => new PurseOrder(o.Id.ToString(), o.Pack, o.Coins, o.Cents, o.State, lots.FirstOrDefault(l => l.Id == o.Id)?.Hold ?? (odd.Contains(o.Id) ? "staff" : null), o.Made))]);
     }
-    public async Task<WaresAnswer> Wares(Tx t) => new([.. await t.Many<Pack>("select sku, coins, cents from till.pack where for_sale order by coins, sku")], [.. await t.Many<Thing>("select sku, coins from till.thing where for_sale order by sku")]);
+    public async Task<WaresAnswer> Wares(Tx t) => new([.. await t.Many<Pack>("select sku, coins, cents from till.pack where for_sale order by coins, sku")], [.. await t.Many<Thing>("select sku, coins, for_sale as forsale from till.thing where shown order by sku")]);
 
     /// <summary>TILL-9: do the books add up? One question, so that everything is seen at one moment. Null = yes.</summary>
     public static Task<string?> Check(Tx t) => t.One<string>("""

@@ -145,7 +145,8 @@ namespace Online.Contract
 
     // ---- the till. Coins and cents are whole numbers; order numbers are text
     public sealed record Pack(string Sku, long Coins, long Cents);
-    public sealed record Thing(string Sku, long Coins);
+    /// <summary>A thing he may look at. Without a price, or not for sale, it is only shown.</summary>
+    public sealed record Thing(string Sku, long? Coins, bool ForSale = true);
     public sealed record WaresAnswer(Pack[] Packs, Thing[] Things);
     /// <param name="Request">His own number of this order: sent twice, it is one order.</param>
     /// <param name="Cents">The price he saw. Another one now is refused.</param>
@@ -172,7 +173,8 @@ namespace Online.Contract
     public sealed record HeldLot(string Order, string Account, string Hold, string? Why, long Size, long Cents, long BackCents, int Asks, string[] Doubts);
     public sealed record StrangeWord(string Order, string Said, DateTimeOffset At);
     /// <param name="Stuck">The shop shows not everything that happened at this moment.</param>
-    public sealed record TillAnswer(DateTimeOffset? SalesUntil, string? Why, long Waiting, HeldLot[] Held, StrangeWord[] Strange, DateTimeOffset? Stuck = null);
+    /// <param name="Nameless">Things somebody has that our list does not know (any more).</param>
+    public sealed record TillAnswer(DateTimeOffset? SalesUntil, string? Why, long Waiting, HeldLot[] Held, StrangeWord[] Strange, DateTimeOffset? Stuck = null, string[]? Nameless = null);
 
     /// <summary>A closed list: no order names money, goods, rights or land. What a city does not know it passes over.</summary>
     public static class NewsKinds { public const string Banned = "banned", Unbanned = "unbanned", Gone = "gone", Locked = "locked", Stays = "deletion-cancelled",
