@@ -1,5 +1,5 @@
 // Buying, spending, giving back, the shop taking back, and a restore in between. Lines TILL-1 to 12.
-// One buyer. Two orders of 2 coins. Thing 1 costs 3, so it always hangs on both; thing 2 costs 1.
+// One buyer. Two orders of 2 coins (1, 2) and one gift of 2 coins (0). Thing 1 costs 3, so it always hangs on both; thing 2 costs 1.
 // Database and second log change in one step here: that the word goes out only after both is proven in restore.qnt.
 module till {
   const Fault: str
@@ -8,9 +8,9 @@ module till {
   type Spent = { thing: int, from: int -> int }
   type Db = { lots: int -> Lot, spent: Set[Spent], had: Set[int] }      // had: requests for a thing that were carried out, also when it ended since
   // the second log, at another place. It only grows
-  type Log = { asked: Set[int], paid: Set[int], spent: Set[Spent], wish: Set[int], denied: Set[int], back: Set[int] }
+  type Log = { asked: Set[int], paid: Set[int], spent: Set[Spent], wish: Set[int], denied: Set[int], back: Set[int], gift: bool }
   // what he was told: these coins are yours, this thing is yours, this thing ended, we give it back
-  type Told = { paid: Set[int], thing: Set[int], ended: Set[int], wish: Set[int], late: bool }
+  type Told = { paid: Set[int], thing: Set[int], ended: Set[int], wish: Set[int], late: bool, gift: bool, early: bool }       // early: a bought coin went while a gift was left
 
   var db: Db
   var copy: Db
@@ -22,15 +22,16 @@ module till {
   var open: bool
   var times: int
   val Orders = Set(1, 2)
+  val Lots = Set(0, 1, 2)
   val Things = Set(1, 2)
   val Size = 2
   def price(t) = if (t == 1) 3 else 1
   val New: Lot = { state: "none", left: 0, wish: false }
-  val Empty: Db = { lots: Orders.mapBy(_ => New), spent: Set(), had: Set() }
+  val Empty: Db = { lots: Lots.mapBy(_ => New), spent: Set(), had: Set() }
   action init = all {
-    db' = Empty, copy' = Empty, log' = { asked: Set(), paid: Set(), spent: Set(), wish: Set(), denied: Set(), back: Set() },
+    db' = Empty, copy' = Empty, log' = { asked: Set(), paid: Set(), spent: Set(), wish: Set(), denied: Set(), back: Set(), gift: false },
     shop' = Orders.mapBy(_ => "none"), refunds' = 0, road2' = Set(), open' = true, times' = 0,
-    told' = { paid: Set(), thing: Set(), ended: Set(), wish: Set(), late: false },
+    told' = { paid: Set(), thing: Set(), ended: Set(), wish: Set(), late: false, gift: false, early: false },
   }
   def lay(d, o, l) = { ...d, lots: d.lots.set(o, l) }
   def st(o) = db.lots.get(o).state
@@ -52,16 +53,22 @@ module till {
     log' = if (Fault == "yesBeforeLog") log else { ...log, paid: log.paid.union(Set(o)) },
     told' = { ...told, paid: told.paid.union(Set(o)) }, quiet, still,
   }
-  // 2. a thing for coins, oldest lot first
+  action give = all {
+    open, not(db.lots.get(0).state == "paid"), not(log.gift), db' = lay(db, 0, { state: "paid", left: Size, wish: false }),
+    log' = if (Fault == "giftNotLogged") log else { ...log, gift: true }, told' = { ...told, gift: true }, quiet, still,
+  }
+  // 2. a thing for coins: the gift first, then the oldest order
   def free(o) = if (st(o) == "paid" and (not(db.lots.get(o).wish) or Fault == "spendsFrozen")) db.lots.get(o).left else 0
   action spend(t) = all {
-    open, not(t.in(db.had)), free(1) + free(2) >= price(t),
-    val a = if (free(1) > price(t)) price(t) else free(1)
-    val s = { thing: t, from: Map(1 -> a, 2 -> price(t) - a) }
+    open, not(t.in(db.had)), free(0) + free(1) + free(2) >= price(t),
+    def least(x, y) = if (x < y) x else y
+    val g = if (Fault == "oldestFirst") least(free(0), price(t) - least(free(1) + free(2), price(t))) else least(free(0), price(t))
+    val a = least(free(1), price(t) - g)
+    val s = { thing: t, from: Map(0 -> g, 1 -> a, 2 -> price(t) - g - a) }
     all {
-      db' = { spent: db.spent.union(Set(s)), had: db.had.union(Set(t)), lots: Orders.mapBy(o => { ...db.lots.get(o), left: db.lots.get(o).left - s.from.get(o) }) },
+      db' = { spent: db.spent.union(Set(s)), had: db.had.union(Set(t)), lots: Lots.mapBy(o => { ...db.lots.get(o), left: db.lots.get(o).left - s.from.get(o) }) },
       log' = if (Fault == "spendNotLogged") log else { ...log, spent: log.spent.union(Set(s)) },
-      told' = { ...told, thing: told.thing.union(Set(t)), late: told.late or Orders.exists(o => s.from.get(o) > 0 and db.lots.get(o).wish) },
+      told' = { ...told, thing: told.thing.union(Set(t)), late: told.late or Orders.exists(o => s.from.get(o) > 0 and db.lots.get(o).wish), early: told.early or g < free(0) and g < price(t) },
     }, quiet, still,
   }
   // 3. give back: freeze and write the wish, then call. Silence: ask again, on the same road
@@ -83,7 +90,7 @@ module till {
   // the rest of the lot goes, what it helped to buy ends, other lots get back their part
   def undo(d, o) = {
     val hit = d.spent.filter(s => s.from.get(o) > 0)
-    { spent: d.spent.exclude(hit), had: d.had, lots: Orders.mapBy(p => {
+    { spent: d.spent.exclude(hit), had: d.had, lots: Lots.mapBy(p => {
         val l = d.lots.get(p)
         if (p == o) { ...l, state: "back", left: 0, wish: false }
         else if (l.state != "paid" or Fault == "othersLose") l
@@ -101,26 +108,29 @@ module till {
   action catchUp = all {
     not(open), open' = true,
     // worked out from the log alone
-    val base = Orders.mapBy(o =>
-      if (o.in(log.paid)) { state: "paid", left: Size - log.spent.fold(0, (n, s) => n + s.from.get(o)), wish: o.in(log.wish) and not(o.in(log.denied)) }
+    val base = Lots.mapBy(o =>
+      if (o == 0) { if (log.gift) { state: "paid", left: Size - log.spent.fold(0, (n, s) => n + s.from.get(0)), wish: false } else db.lots.get(0) }
+      else if (o.in(log.paid)) { state: "paid", left: Size - log.spent.fold(0, (n, s) => n + s.from.get(o)), wish: o.in(log.wish) and not(o.in(log.denied)) }
       else if (o.in(log.asked)) { ...New, state: "asked" } else db.lots.get(o))
     val all1 = log.back.fold({ lots: base, spent: log.spent, had: log.spent.map(s => s.thing) }, (e, o) => undo(e, o))
     db' = if (Fault == "forgetsRequests") { ...all1, had: all1.spent.map(s => s.thing) } else all1,
     copy' = copy, times' = times, log' = log, told' = told, quiet,
   }
   action step = any {
-    backup, putBack, catchUp,
+    backup, putBack, catchUp, give,
     { nondet o = Orders.oneOf() any { ask(o), begin(o), charge(o), hear(o), wish(o), call(o), otherRoad(o), deny(o), chargeback(o), hearBack(o) } },
     { nondet t = Things.oneOf() spend(t) },
   }
   def used(o) = db.spent.fold(0, (n, s) => n + s.from.get(o))
   // every coin of a paid lot is free or lies in a thing that lives
-  invariant LotsAreWhole = open implies Orders.forall(o => and {
+  invariant LotsAreWhole = open implies Lots.forall(o => and {
     db.lots.get(o).left >= 0, st(o) == "paid" implies db.lots.get(o).left + used(o) == Size, st(o) != "paid" implies db.lots.get(o).left == 0 })
   // no thing lives that hangs on money that went back
-  invariant NothingForNothing = open implies db.spent.forall(s => Orders.forall(o => s.from.get(o) > 0 implies st(o) == "paid"))
+  invariant NothingForNothing = open implies db.spent.forall(s => Lots.forall(o => s.from.get(o) > 0 implies st(o) == "paid"))
   // what he was told stays true
-  invariant PaidStays = open implies told.paid.forall(o => st(o).in(Set("paid", "back")))
+  invariant PaidStays = open implies told.paid.forall(o => st(o).in(Set("paid", "back"))) and (told.gift implies st(0) == "paid")
+  // what he paid money for goes last, so it stays refundable longest
+  invariant BoughtLast = not(told.early)
   invariant ThingStays = open implies told.thing.exclude(told.ended).forall(t => db.spent.exists(s => s.thing == t))
   invariant EndedStays = open implies told.ended.forall(t => db.spent.forall(s => s.thing != t))
   invariant WishStays = open implies told.wish.forall(o => db.lots.get(o).wish or st(o) == "back")
@@ -147,4 +157,6 @@ module keepsTheThing { import till(Fault = "keepsTheThing").* }
 module backNotLogged { import till(Fault = "backNotLogged").* }
 module opensAtOnce { import till(Fault = "opensAtOnce").* }
 module newNumber { import till(Fault = "newNumber").* }
+module oldestFirst { import till(Fault = "oldestFirst").* }
+module giftNotLogged { import till(Fault = "giftNotLogged").* }
 module forgetsRequests { import till(Fault = "forgetsRequests").* }
