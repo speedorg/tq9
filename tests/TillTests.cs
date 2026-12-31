@@ -79,6 +79,14 @@ public sealed class TillBuy(TillShared s) : IClassFixture<TillShared>
         var lee = Guid.NewGuid(); for (var i = 0; i < 7; i++) await T.Bought(lee, "big", 4999);
         Say.Is(Refusals.PurseFull, await T.Buy(lee, "big", 4999)); Assert.Equal(45_500, (await T.Purse(lee)).Coins);
     }
+    /// <summary>TILL-11: a frozen lot is his all the same: it leaves no room for more, whoever gives it.</summary>
+    [Fact] public async Task HeldCoinsCountForTheLimit()
+    {
+        var kim = Guid.NewGuid(); var first = await T.Bought(kim, "big", 4999); for (var i = 0; i < 6; i++) await T.Bought(kim, "big", 4999);
+        await T.Bank(first, 100, "support"); await TillShared.Until(async () => (await T.Purse(kim)) is { Coins: 39_000, Frozen: 6500 }, "one is frozen");
+        Say.Is(Refusals.PurseFull, await T.Buy(kim, "big", 4999)); Task<Said<OrderAnswer>> Gift(long coins) => T.Send<OrderAnswer>("/staff/till/gift", new GiftAsk(Guid.NewGuid().ToString(), kim.ToString(), coins, "tester", "sorry"));
+        Say.Is(Refusals.PurseFull, await Gift(4501)); Say.Yes(await Gift(4500)); Say.Is(Refusals.PurseFull, await T.Buy(kim)); await TillShared.Sound(T);
+    }
     [Fact] public async Task ShopSaysSomethingElse()
     {
         var kim = Guid.NewGuid(); var o = (await T.Buy(kim)).Ok.Order; await T.Lie(new(o, "", "small", "charged", 1, 0, 0, true, default)); Assert.Equal("failed", (await T.Finish(kim, o)).Ok.State); Assert.Equal(0, (await T.Purse(kim)).Coins);
