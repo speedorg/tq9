@@ -27,10 +27,11 @@ app.MapPost("/shop/pay-back", (HttpContext h, OrderAsk a) => Day(h, "pay-back", 
     return Change(a.Order, s => s is { State: "charged" or "part" } ? s with { State = "back", BackCents = s.Cents, Paybacks = s.Paybacks + 1 } : s is { State: "back", ByBank: true } ? s with { Paybacks = s.Paybacks + 1 } : s) && all[a.Order].State == "back";
 }));
 app.MapGet("/shop/order", (HttpContext h, string order) => Day(h, "order", () => all.GetValueOrDefault(order) ?? new Sale(order, "", "", "none", 0, 0, 0, false, DateTimeOffset.UtcNow)));
-app.MapGet("/shop/report", (HttpContext h, string since, int most) => Day(h, "report", () =>
+app.MapGet("/shop/report", (HttpContext h, string since, int most) => mood.Largest > 0 && most > mood.Largest ? Task.FromResult(Results.StatusCode(mood.LargestIs)) : Day(h, "report", () =>
 {
     var from = DateTimeOffset.Parse(since, CultureInfo.InvariantCulture); var hidden = DateTimeOffset.UtcNow.AddMilliseconds(-mood.ReportLate);
-    lock (gate) return all.Values.Where(s => s.State != "begun" && s.At >= from && (mood.ReportLate == 0 || s.At <= hidden)).OrderBy(s => s.At).Take(most).Select(s => s.Pack switch { "torn" => (object?)new { s.Order, s.State, s.At }, "nothing" => null, _ => s }).ToArray();
+    var rows = mood.Wide > 0 && from < mood.Tie ? Math.Min(most, mood.Wide) : mood.Rows > 0 ? Math.Min(most, mood.Rows) : most; DateTimeOffset At(Sale s) => mood.Tie is { } tie && s.At > tie ? tie : s.At;
+    lock (gate) return all.Values.Where(s => s.State != "begun" && At(s) >= from && (mood.ReportLate == 0 || s.At <= hidden)).OrderBy(s => s.At).SelectMany(s => mood.Again ? new[] { s, s } : [s]).Take(rows).Select(s => s with { At = At(s) }).Select(s => s.Pack switch { "torn" => (object?)new { s.Order, s.State, s.At }, "nothing" => null, _ => s }).ToArray();
 }));
 
 // ---- what buyers, banks and tests do
@@ -80,8 +81,13 @@ sealed record Sale(string Order, string Buyer, string Pack, string State, long C
 sealed record BeginAsk(string Order, string Buyer, string Pack, long Cents);
 sealed record OrderAsk(string Order);
 sealed record BankAsk(string Order, long Cents);
+/// <param name="Rows">Never more lines in one answer of the report, whatever was asked for; 0 = as many as asked.</param>
+/// <param name="Wide">So many lines instead, as long as it is asked from before the moment "Tie".</param>
+/// <param name="Tie">Everything after this moment is reported as if it had happened at it.</param>
+/// <param name="Largest">Whoever asks for more lines than this gets this answer; 0 = never.</param>
+/// <param name="Again">Every line of the report comes twice.</param>
 /// <summary>Shares between 0 and 1 of the calls that go wrong in this way. Only = begin,charge,pay-back,order,report; empty = all.</summary>
-sealed record Mood(double Never = 0, double Late = 0, int LateBy = 1500, double Lost = 0, double Twice = 0, double Down = 0, bool Denies = false, int ReportLate = 0, string Only = "", bool PausePayBack = false)
+sealed record Mood(double Never = 0, double Late = 0, int LateBy = 1500, double Lost = 0, double Twice = 0, double Down = 0, bool Denies = false, int ReportLate = 0, string Only = "", bool PausePayBack = false, int Rows = 0, DateTimeOffset? Tie = null, bool Again = false, int Wide = 0, int Largest = 0, int LargestIs = 400)
 {
     internal readonly TaskCompletionSource Arrived = new(TaskCreationOptions.RunContinuationsAsynchronously);
     internal readonly TaskCompletionSource Release = new(TaskCreationOptions.RunContinuationsAsynchronously);

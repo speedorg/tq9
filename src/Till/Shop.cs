@@ -17,12 +17,14 @@ public interface IShop
     /// <summary>False = the shop says no, for good. Anything unclear is an exception.</summary>
     Task<bool> PayBack(long order);
     Task<ShopOrder> Ask(long order);
-    /// <summary>Everything that changed at or after this time, oldest first, at most so many.</summary>
+    /// <summary>Everything that changed at or after this time, oldest first, at most so many. It may show fewer, but of one moment at least 50 if there are so many.</summary>
     Task<ShopOrder[]> Report(DateTimeOffset since, int most);
 }
 
 /// <summary>No clear answer: try again later, on the same road.</summary>
-public sealed class ShopAway(string why, Exception? inner = null) : Exception(why, inner);
+public class ShopAway(string why, Exception? inner = null) : Exception(why, inner);
+/// <summary>It heard the question and will not answer it, however often we ask.</summary>
+public sealed class ShopRefuses(string why) : ShopAway(why);
 
 /// <summary>Speaks to the pretend shop. A real one gets a class of its own beside this one.</summary>
 public sealed class PretendShop(TillSettings set, byte[] key) : IShop, IDisposable
@@ -39,6 +41,7 @@ public sealed class PretendShop(TillSettings set, byte[] key) : IShop, IDisposab
         {
             using var q = new HttpRequestMessage(how, path) { Content = body == null ? null : JsonContent.Create(body) };
             using var a = await http.SendAsync(q);
+            if ((int)a.StatusCode is 400 or 413 or 422) throw new ShopRefuses($"{path.Split('?')[0]}: {(int)a.StatusCode}");
             if (!a.IsSuccessStatusCode) throw new ShopAway($"{path.Split('?')[0]}: {(int)a.StatusCode}");
             return await a.Content.ReadFromJsonAsync<T>(All) ?? throw new ShopAway("an empty answer");
         }
@@ -59,7 +62,8 @@ public sealed class PretendShop(TillSettings set, byte[] key) : IShop, IDisposab
     static ShopOrder One(JsonElement e)
     {
         try { if (e.Deserialize<ShopOrder>(All) is { Order: not null, State: not null } o) return o; } catch (JsonException) { }
-        return new("?", e.GetRawText() is var s && s.Length > 200 ? s[..200] : s, 0, 0, default);
+        var at = e.ValueKind == JsonValueKind.Object && e.TryGetProperty("at", out var x) && x.ValueKind == JsonValueKind.String && x.TryGetDateTimeOffset(out var y) ? y : default;      // so that we can read on behind it
+        return new("?", e.GetRawText() is var s && s.Length > 200 ? s[..200] : s, 0, 0, at);
     }
     public void Dispose() => http.Dispose();
 }

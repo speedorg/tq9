@@ -171,7 +171,8 @@ namespace Online.Contract
     /// <param name="Doubts">What the shop said that cannot be true, and nobody has judged.</param>
     public sealed record HeldLot(string Order, string Account, string Hold, string? Why, long Size, long Cents, long BackCents, int Asks, string[] Doubts);
     public sealed record StrangeWord(string Order, string Said, DateTimeOffset At);
-    public sealed record TillAnswer(DateTimeOffset? SalesUntil, string? Why, long Waiting, HeldLot[] Held, StrangeWord[] Strange);
+    /// <param name="Stuck">The shop shows not everything that happened at this moment.</param>
+    public sealed record TillAnswer(DateTimeOffset? SalesUntil, string? Why, long Waiting, HeldLot[] Held, StrangeWord[] Strange, DateTimeOffset? Stuck = null);
 
     /// <summary>A closed list: no order names money, goods, rights or land. What a city does not know it passes over.</summary>
     public static class NewsKinds { public const string Banned = "banned", Unbanned = "unbanned", Gone = "gone", Locked = "locked", Stays = "deletion-cancelled",
