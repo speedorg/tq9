@@ -52,3 +52,8 @@ limit lateOverTheLimit NotOver breaks
 limit heldNotCounted NotOver breaks
 limit failNotLogged NotOver breaks
 limit wishNotInTheLine WishStays breaks
+price none all holds
+price newTableOldOrder KeepsItsPrice breaks
+price takesAnyPrice KeepsItsPrice breaks
+price priceNotLogged KeepsItsPrice breaks
+price oldTableSells NoOldTable breaks

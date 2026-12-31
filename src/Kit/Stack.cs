@@ -109,6 +109,7 @@ public sealed class Stack
             await s.Sql("""
                 update till.gate set open = true, why = null;
                 insert into till.pack (sku, coins, cents) values ('small', 500, 499), ('middle', 1200, 999), ('big', 6500, 4999);
+                insert into till.price (no, currency, coins, amount, unit) values (1, 'EUR', 1, 1, 1), (1, 'USD', 1, 1, 1), (1, 'JPY', 2, 300, 100);
                 insert into till.thing (sku, coins) values ('hat', 300), ('coat', 900), ('pin', 1), ('car', 40000);
                 """);
         }
