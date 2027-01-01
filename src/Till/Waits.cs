@@ -16,7 +16,7 @@ public sealed partial class Books
     /// <summary>He has seen these. What is in his list no more was seen before: yes once more, and no second line.</summary>
     public static async Task<Yes> Seen(Tx t, Guid account, string[]? nos)
     {
-        if (nos is not { Length: > 0 and <= WaitsAtOnce } || nos.Any(n => n == null || !Regex.IsMatch(n, @"\A(gift|found|back):[1-9][0-9]{0,18}\z"))) throw new Refuse(Refusals.BadRequest);
+        if (nos is not { Length: > 0 and <= WaitsAtOnce } || nos.Any(n => n == null || !Regex.IsMatch(n, @"\A((gift|found|back):[1-9][0-9]{0,18}|share:[0-9a-f-]{36})\z"))) throw new Refuse(Refusals.BadRequest);
         await Hold(t, account); var there = await t.Many<string>("select why || ':' || lot from till.waits where account = @account and why || ':' || lot = any(@nos) order by n", new { account, nos });
         if (there.Count > 0) { var e = new SeenEntry(account, [.. there]); await t.Journal("seen", e); await SetSeen(t, e); }
         return new();

@@ -28,5 +28,5 @@ public sealed partial class Books
     }
     /// <summary>OUT-3: also the changes that nobody knows any more had lower numbers. What was lost is written before the acts are played: a payback among them is told like one that comes afterwards. Whatever our books know at this moment is from before the loss, also when another clock ran ahead of this one.</summary>
     public static Task NewLife(Tx t, long life, bool lost) =>
-        t.Do("update till.out set first = @first, last = @first, lost = case when @lost then greatest(@Now, (select max(made) from till.orders)) else lost end", new { first = life << 32, lost, t.Now });
+        t.Do("update till.out set first = @first, last = @first, lost = case when @lost then greatest(@Now, (select max(made) from till.orders), (select max(made) from till.common)) else lost end", new { first = life << 32, lost, t.Now });
 }

@@ -177,9 +177,9 @@ namespace Online.Contract
     /// <param name="Until">So long he can give it back by himself; null = he cannot (any more).</param>
     /// <param name="Ends">The numbers of the things that end with it.</param>
     public sealed record PurseOrder(string Order, string Pack, long Coins, long Cents, string State, string? Hold, DateTimeOffset Made, DateTimeOffset? Until = null, string[]? Ends = null, Receipt? Receipt = null, string? Currency = null);
-    public sealed record PurseAnswer(long Coins, long Frozen, PurseThing[] Things, PurseOrder[] Orders, WaitRow[]? Waits = null, long MoreWait = 0, long? Looks = null);
+    public sealed record PurseAnswer(long Coins, long Frozen, PurseThing[] Things, PurseOrder[] Orders, WaitRow[]? Waits = null, long MoreWait = 0, long? Looks = null, long Held = 0);
     /// <summary>News he has not seen yet (TILL-21). The coins count already.</summary>
-    /// <param name="Why">gift, found, or back = an order went back that he did not give back himself.</param>
+    /// <param name="Why">gift, found, share = his coins came back from a common purchase, or back = an order went back that he did not give back himself.</param>
     /// <param name="Ended">The things that ended with it.</param>
     public sealed record WaitRow(string No, string Why, long Coins, string[] Ended, DateTimeOffset At);
     public sealed record SeenAsk(string[] Nos);

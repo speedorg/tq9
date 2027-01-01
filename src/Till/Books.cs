@@ -38,14 +38,20 @@ public sealed partial class Books(TillSettings set)
         await t.Do("insert into till.purse (account) values (@account) on conflict do nothing", new { account });
         await t.One<Guid>("select account from till.purse where account = @account for update", new { account });
     }
-    /// <summary>The order, with the purse of its owner held.</summary>
+    /// <summary>The order, with the purse of its owner held, and of everybody who owns something together with its coins (SHARE-5). More of them by the time we hold these? Then all are let go and held anew, in order.</summary>
     static async Task<Order?> Held(Tx t, long id)
     {
         if (await t.One<Guid?>("select account from till.orders where id = @id", new { id }) is not { } owner) return null;
-        await Hold(t, owner); return await t.One<Order>(OrderRow + " where id = @id", new { id });
+        await t.Do("savepoint purses");
+        for (List<Guid> who = [owner, .. await Touched(t, id, owner)]; ;)
+        {
+            await HoldAll(t, who); var now = await Touched(t, id, owner); if (now.All(who.Contains)) break;
+            await t.Do("rollback to savepoint purses"); who = [owner, .. now];
+        }
+        return await t.One<Order>(OrderRow + " where id = @id", new { id });
     }
-    /// <summary>His coins, and those under way.</summary>
-    static Task<long> Has(Tx t, Guid account) => t.One<long>("select ((select coalesce(sum(free), 0) from till.lot where account = @account) + (select coalesce(sum(coins), 0) from till.orders where account = @account and state = 'asked'))::bigint", new { account });
+    /// <summary>His coins, those under way, and those that lie in a common purchase that is not whole.</summary>
+    static Task<long> Has(Tx t, Guid account) => t.One<long>("select ((select coalesce(sum(free), 0) from till.lot where account = @account) + (select coalesce(sum(coins), 0) from till.orders where account = @account and state = 'asked') + (select coalesce(sum(coins), 0) from till.spending where account = @account and held))::bigint", new { account });
     static Task<Lot?> LotOf(Tx t, long id) => t.One<Lot>(LotRow + " where id = @id", new { id });
     static long Number(string s) => long.TryParse(s, out var n) && n > 0 ? n : throw new Refuse(Refusals.NoSuchOrder, 404);
 
@@ -99,8 +105,8 @@ public sealed partial class Books(TillSettings set)
     public async Task<SpendAnswer> Spend(Tx t, Guid account, Guid request, string thing, long most)
     {
         await Hold(t, account);
-        if (await t.One<(Guid Id, string Sku, long Coins, DateTimeOffset? Ended)?>("select id, sku, coins, ended from till.spending where account = @account and request = @request", new { account, request }) is { } had)
-            return had.Sku == thing ? new(had.Id.ToString(), had.Coins, true, had.Ended, await From(t, had.Id)) : throw new Refuse(Refusals.BadRequest);
+        if (await t.One<(Guid Id, string Sku, long Coins, DateTimeOffset? Ended, Guid? Common)?>("select id, sku, coins, ended, common from till.spending where account = @account and request = @request", new { account, request }) is { } had)
+            return had.Sku == thing && had.Common == null ? new(had.Id.ToString(), had.Coins, true, had.Ended, await From(t, had.Id)) : throw new Refuse(Refusals.BadRequest);
         if (await t.One<long?>("select coins from till.thing where sku = @thing and for_sale", new { thing }) is not { } price) throw new Refuse(Refusals.NoSuchWare, 404);
         if (price > most) throw new Refuse(Refusals.PriceChanged, 409);
         var parts = new List<Part>(); var need = price;
@@ -113,10 +119,11 @@ public sealed partial class Books(TillSettings set)
         await t.Journal("spent", e); await SetSpent(t, e, t.Now); return new(e.Id.ToString(), price, false, null, await From(t, e.Id));
     }
     static Task<CoinsFrom> From(Tx t, Guid spending) => t.One<CoinsFrom>("select coalesce(sum(p.coins) filter (where l.found), 0)::bigint as found, coalesce(sum(p.coins) filter (where not l.found and not l.bought), 0)::bigint as gift, coalesce(sum(p.coins) filter (where l.bought), 0)::bigint as bought from till.part p join till.lot l on l.id = p.lot where p.spending = @spending", new { spending })!;
-    static async Task SetSpent(Tx t, SpentEntry e, DateTimeOffset made)
+    /// <param name="common">It is his share of this common purchase, held until everybody has paid.</param>
+    static async Task SetSpent(Tx t, SpentEntry e, DateTimeOffset made, Guid? common = null)
     {
         await Hold(t, e.Account);
-        await t.Do("insert into till.spending (id, account, request, sku, coins, made) values (@Id, @Account, @Request, @Thing, @Coins, @made)", new { e.Id, e.Account, e.Request, e.Thing, e.Coins, made });
+        await t.Do("insert into till.spending (id, account, request, sku, coins, made, common, held) values (@Id, @Account, @Request, @Thing, @Coins, @made, @common, @held)", new { e.Id, e.Account, e.Request, e.Thing, e.Coins, made, common, held = common != null });
         foreach (var p in e.Parts)
         {
             var lot = long.Parse(p.Lot);
