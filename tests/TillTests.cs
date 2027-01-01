@@ -84,7 +84,7 @@ public sealed class TillBuy(TillShared s) : IClassFixture<TillShared>
     {
         var kim = Guid.NewGuid(); var first = await T.Bought(kim, "big", 4999); for (var i = 0; i < 6; i++) await T.Bought(kim, "big", 4999);
         await T.Bank(first, 100, "support"); await TillShared.Until(async () => (await T.Purse(kim)) is { Coins: 39_000, Frozen: 6500 }, "one is frozen");
-        Say.Is(Refusals.PurseFull, await T.Buy(kim, "big", 4999)); Task<Said<OrderAnswer>> Gift(long coins) => T.Send<OrderAnswer>("/staff/till/gift", new GiftAsk(Guid.NewGuid().ToString(), kim.ToString(), coins, "tester", "sorry"));
+        Say.Is(Refusals.PurseFull, await T.Buy(kim, "big", 4999)); Task<Said<OrderAnswer>> Gift(long coins) => T.Gift(new GiftAsk(Guid.NewGuid().ToString(), kim.ToString(), coins, "tester", "sorry"));
         Say.Is(Refusals.PurseFull, await Gift(4501)); Say.Yes(await Gift(4500)); Say.Is(Refusals.PurseFull, await T.Buy(kim)); await TillShared.Sound(T);
     }
     [Fact] public async Task ShopSaysSomethingElse()
@@ -170,7 +170,7 @@ public sealed class TillSpend(TillShared s) : IClassFixture<TillShared>
             Assert.Equal("42501", (await Assert.ThrowsAsync<PostgresException>(() => Pg.Sql(till, sql))).SqlState);
         foreach (var sql in new[] { "select * from till.lot", "update till.lot set free = 1", "insert into till.purse values (gen_random_uuid())" }) Assert.Equal("42501", (await Assert.ThrowsAsync<PostgresException>(() => Pg.Sql(door, sql))).SqlState);
     }
-    Task<Said<OrderAnswer>> Gives(GiftAsk a) => T.Send<OrderAnswer>("/staff/till/gift", a);
+    Task<Said<OrderAnswer>> Gives(GiftAsk a) => T.Gift(a);
     /// <summary>The older lot is the one he paid for: his money stays refundable.</summary>
     [Fact] public async Task GiftBeforeBought()
     {
@@ -182,9 +182,9 @@ public sealed class TillSpend(TillShared s) : IClassFixture<TillShared>
     /// <summary>The found lot is the youngest, and all the same it goes first.</summary>
     [Fact] public async Task FoundBeforeGift()
     {
-        var kim = Guid.NewGuid(); await T.Bought(kim); var lots = new List<string>();
-        foreach (var coins in new[] { 250, 100 }) lots.Add((await Gives(new(Guid.NewGuid().ToString(), kim.ToString(), coins, "tester", "sorry"))).Ok.Order);
-        await T.Stack.Sql($"update till.lot set found = true where id = {lots[1]}"); await T.Stack.Sql($"insert into till.found (account, day, reason, coins, lot) values ('{kim}', now()::date, 'visit', 100, {lots[1]})");
+        var kim = Guid.NewGuid(); await T.Bought(kim);
+        Say.Yes(await T.Gift(kim, 250));
+        Say.Yes(await T.Found(kim, TillFound.Visit(0), 100));
         Assert.Equal(new(100, 200, 0), (await T.Spend(kim)).Ok.From); Assert.Equal(new(0, 50, 250), (await T.Spend(kim)).Ok.From);
         Assert.Equal(250, (await T.Purse(kim)).Coins); await TillShared.Sound(T);
     }
@@ -197,8 +197,8 @@ public sealed class TillSpend(TillShared s) : IClassFixture<TillShared>
     [Fact] public async Task Gift()
     {
         var kim = Guid.NewGuid(); var r = Guid.NewGuid().ToString(); GiftAsk Of(long coins) => new(r, kim.ToString(), coins, "tester", "sorry");
-        foreach (var bad in new[] { 0, -5, 1_000_001, long.MaxValue }) Say.Is(Refusals.BadRequest, await T.Send<OrderAnswer>("/staff/till/gift", Of(bad))); Say.Is(Refusals.PurseFull, await T.Send<OrderAnswer>("/staff/till/gift", Of(50_001)));
-        Assert.Equal((await T.Send<OrderAnswer>("/staff/till/gift", Of(400))).Ok.Order, (await T.Send<OrderAnswer>("/staff/till/gift", Of(400))).Ok.Order); Assert.Equal(400, (await T.Purse(kim)).Coins); Say.Yes(await T.Spend(kim)); await TillShared.Sound(T);
+        foreach (var bad in new[] { 0, -5, 1_000_001, long.MaxValue }) Say.Is(Refusals.BadRequest, await T.Gift(Of(bad))); Say.Is(Refusals.PurseFull, await T.Gift(Of(50_001)));
+        Assert.Equal((await T.Gift(Of(400))).Ok.Order, (await T.Gift(Of(400))).Ok.Order); Assert.Equal(400, (await T.Purse(kim)).Coins); Say.Yes(await T.Spend(kim)); await TillShared.Sound(T);
     }
 }
 

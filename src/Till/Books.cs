@@ -136,10 +136,12 @@ public sealed partial class Books(TillSettings set)
             return (had.Coins, had.By, had.Reason) == (coins, by, reason) ? had.Lot : throw new Refuse(Refusals.BadRequest);
         }
         if (coins is < 1 or > 1_000_000) throw new Refuse(Refusals.BadRequest);
+        // first the door writes down his number, else a restore there would leave the coins with nobody
+        if (!await Lasts(t, account)) throw new Refuse(Refusals.NoSuchAccount, 404);
         if (await Has(t, account) + coins > set.MostCoins) throw new Refuse(Refusals.PurseFull);
-        long id; do id = Fresh(t, life, gift: true); while (await t.One<bool>("select exists (select from till.orders where id = @id) or exists (select from till.lot where id = @id)", new { id }));
-        var e = new GiftEntry(id.ToString(), account, coins, by, reason); await t.Journal("gift", e, request); await SetGift(t, e, t.Now); return e.Lot;
+        var e = new GiftEntry((await FreshLot(t, life)).ToString(), account, coins, by, reason); await t.Journal("gift", e, request); await SetGift(t, e, t.Now); return e.Lot;
     }
+    static async Task<long> FreshLot(Tx t, long life) { long id; do id = Fresh(t, life, gift: true); while (await t.One<bool>("select exists (select from till.orders where id = @id) or exists (select from till.lot where id = @id)", new { id })); return id; }
     static async Task SetGift(Tx t, GiftEntry e, DateTimeOffset made)
     {
         await Hold(t, e.Account);
