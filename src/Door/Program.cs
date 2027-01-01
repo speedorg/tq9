@@ -32,7 +32,7 @@ s.AddSingleton(set).AddSingleton(keys).AddSingleton(new TillLine(set, keys));
 s.AddDbContextPool<Tables>((p, o) => o.UseNpgsql(p.GetRequiredService<NpgsqlDataSource>()));
 s.AddSingleton<Accounts>().AddSingleton<Signers>().AddSingleton<Challenges>().AddSingleton<Places>().AddSingleton<Bulk>().AddSingleton<Passes>().AddSingleton<Cases>().AddSingleton<Trips>().AddSingleton<Codes>().AddSingleton<Forgetting>().AddSingleton<Opening>().AddSingleton<IReplay, Restore>();
 s.AddSingleton<ITicketOpener>(set.Real ? new NoTickets() : new StandInTickets(keys.Store));
-s.AddHostedService<Rounds>().AddHostedService<TripRounds>().AddHostedService<SweepRounds>().AddAuthentication();
+s.AddHostedService<Rounds>().AddHostedService<TripRounds>().AddHostedService<SweepRounds>().AddHostedService<Visits>().AddAuthentication();
 Sessions.Add(s, set, keys); Requests.Limits(s, set);
 if (set.BehindProxy) s.Configure<ForwardedHeadersOptions>(o => { o.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto; o.ForwardLimit = 1; if (set.Proxy != "") o.KnownProxies.Add(IPAddress.Parse(set.Proxy)); });
 
