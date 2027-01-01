@@ -207,7 +207,7 @@ namespace Online.Contract
     /// <param name="Prices">The number of the price table in force.</param>
     /// <param name="Shut">What staff have shut, each by itself (TILL-24).</param>
     /// <param name="PricesMissing">A table we sold by is not there (after a restore): put it in again.</param>
-    public sealed record TillAnswer(DateTimeOffset? SalesUntil, string? Why, long Waiting, HeldLot[] Held, StrangeWord[] Strange, DateTimeOffset? Stuck = null, string[]? Nameless = null, BackRow[]? Backs = null, long? Prices = null, bool? PricesMissing = null, ShutRow[]? Shut = null);
+    public sealed record TillAnswer(DateTimeOffset? SalesUntil, string? Why, long Waiting, HeldLot[] Held, StrangeWord[] Strange, DateTimeOffset? Stuck = null, string[]? Nameless = null, BackRow[]? Backs = null, long? Prices = null, bool? PricesMissing = null, ShutRow[]? Shut = null, DateTimeOffset? Unheard = null);
     public sealed record ShutRow(string What, string Name, string By, string Reason, DateTimeOffset At);
     /// <param name="What">way (Name: coins) or country (Name: two letters).</param>
     public sealed record ShutAsk(string Request, string What, string Name, [property: JsonRequired] bool Shut, string By, string Reason);
