@@ -14,8 +14,11 @@ public sealed class TillShared : IAsyncLifetime
     public Shopping T { get; private set; } = null!;
     public async ValueTask InitializeAsync() { Stack = await Own.New(till: true); T = new(Stack); try { await Ready(T); } catch { await Own.End(Stack); throw; } }
     public async ValueTask DisposeAsync() => await Own.End(Stack);
-    public static async Task Ready(Shopping t) { for (var i = 0; i < 100; i++) { if ((await t.State()).SalesUntil != null) return; await Task.Delay(100); } Assert.Fail("the sales stay shut"); }
+    public static async Task Ready(Shopping t) { for (var i = 0; i < 100; i++) { if ((await t.State()).SalesUntil > t.Stack.Now) return; await Task.Delay(100); } Assert.Fail("the sales stay shut"); }
     public static async Task Until(Func<Task<bool>> so, string what, int seconds = 30) { for (var i = 0; i < seconds * 5; i++) { if (await so()) return; await Task.Delay(200); } Assert.Fail("did not come true: " + what); }
+    /// <summary>Acts in the books that the journal does not have yet. What nobody asked for (the bank, the shop's report, a time that is up) gets there up to a second after its commit.</summary>
+    public static Task<long> Unwritten(Stack s) => s.Ask<long>("select count(*) from till.journal where not written");
+    public static Task Written(Stack s) => Until(async () => await Unwritten(s) == 0, "the journal has it");
     /// <summary>What must be so whatever happened: the books add up, and the shop never paid back twice.</summary>
     public static async Task Sound(Shopping t)
     {

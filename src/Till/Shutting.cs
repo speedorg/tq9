@@ -10,10 +10,10 @@ public sealed record ShutEntry(string What, string Name, bool Shut, string By, s
 // What staff shut, each by itself (TILL-24). Spending and giving back ask nothing of this
 public sealed partial class Books
 {
-    /// <summary>Is the selling of coins shut, all of it or for this country? An order that the program before this one made from a pack names no country: only the whole counts.</summary>
+    /// <summary>Is the selling of coins shut, all of it or for this country, or the paying together? An order that the program before this one made from a pack names no country: only the whole counts.</summary>
     static Task<bool> Closed(Tx t, string? country, string way = "coins") => t.One<bool>("select exists (select from till.shut where shut and (what = 'way' and name = @way or what = 'country' and name = @country))", new { country, way });
     public static async Task<bool> ClosedFor(Tx t, long id) => await Closed(t, await t.One<string>("select country from till.orders where id = @id", new { id }));
-    static readonly string[] Ways = ["coins"];
+    static readonly string[] Ways = ["coins", "share"];
     public static async Task Shut(Tx t, ShutEntry e, Guid request)
     {
         if (!(e.What == "way" && Ways.Contains(e.Name) || e.What == "country" && e.Name.Length == 2 && e.Name.All(char.IsAsciiLetterUpper))) throw new Refuse(Refusals.BadRequest);
