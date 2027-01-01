@@ -149,5 +149,6 @@ public sealed partial class Books
         if (await t.One<(Guid Account, long Size)?>("select account, size from till.lot where id = @id and not gone and not (hold is not distinct from 'wish' and his_wish)", new { id }) is { } news)
             await Waits(t, news.Account, "back", e.Order, news.Size, [.. await t.Many<string>("select sku from till.spending where id = any(@hit) order by made, id", new { hit = hit.ToArray() })], at);
         await t.Do("update till.lot set free = 0, gone = true, hold = null, hold_why = null where id = @id", new { id });
+        if (hit.Count > 0 || await MaybeWorn(t, id)) await Taken(t, await t.One<Guid>("select account from till.orders where id = @id", new { id }));
     }
 }
