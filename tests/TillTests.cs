@@ -184,7 +184,7 @@ public sealed class TillSpend(TillShared s) : IClassFixture<TillShared>
     {
         var kim = Guid.NewGuid(); await T.Bought(kim); var lots = new List<string>();
         foreach (var coins in new[] { 250, 100 }) lots.Add((await Gives(new(Guid.NewGuid().ToString(), kim.ToString(), coins, "tester", "sorry"))).Ok.Order);
-        await T.Stack.Sql($"update till.lot set found = true where id = {lots[1]}");
+        await T.Stack.Sql($"update till.lot set found = true where id = {lots[1]}"); await T.Stack.Sql($"insert into till.found (account, day, reason, coins, lot) values ('{kim}', now()::date, 'visit', 100, {lots[1]})");
         Assert.Equal(new(100, 200, 0), (await T.Spend(kim)).Ok.From); Assert.Equal(new(0, 50, 250), (await T.Spend(kim)).Ok.From);
         Assert.Equal(250, (await T.Purse(kim)).Coins); await TillShared.Sound(T);
     }

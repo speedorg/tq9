@@ -32,7 +32,7 @@ public sealed class Yesterday
         }
     }
     /// <summary>What differs and may: "+ Online.Till.GiftEntry.Text: System.String" is read and not yet written, "- ..." yesterday's program can do without. What yesterday's knows by now can be taken out at any time.</summary>
-    static readonly string[] Agreed = ["+ Online.Communities.CloseEntry", "+ Online.Till.AskedEntry.Country: System.String?", "+ Online.Till.AskedEntry.Currency: System.String?", "+ Online.Till.AskedEntry.PriceNo: System.Int64?", "+ Online.Till.BackEntry.Charged: System.DateTimeOffset?", "+ Online.Till.BackEntry.Tax: System.Int64?", "+ Online.Till.BackEntry.Why: System.String?", "+ Online.Till.FailedEntry", "+ Online.Till.HoldEntry.Ends: System.String[]?", "+ Online.Till.HoldEntry.Said: System.String?", "+ Online.Till.LockEntry", "+ Online.Till.PaidEntry.Back: System.Boolean?", "+ Online.Till.PaidEntry.Charged: System.DateTimeOffset?", "+ Online.Till.PaidEntry.Tax: System.Int64?", "+ Online.Till.UnlockEntry"];
+    static readonly string[] Agreed = ["+ Online.Communities.CloseEntry", "+ Online.Till.AskedEntry.Country: System.String?", "+ Online.Till.AskedEntry.Currency: System.String?", "+ Online.Till.AskedEntry.PriceNo: System.Int64?", "+ Online.Till.BackEntry.Charged: System.DateTimeOffset?", "+ Online.Till.BackEntry.Tax: System.Int64?", "+ Online.Till.BackEntry.Why: System.String?", "+ Online.Till.FailedEntry", "+ Online.Till.HoldEntry.Ends: System.String[]?", "+ Online.Till.HoldEntry.Said: System.String?", "+ Online.Till.LockEntry", "+ Online.Till.PaidEntry.Back: System.Boolean?", "+ Online.Till.PaidEntry.Charged: System.DateTimeOffset?", "+ Online.Till.PaidEntry.Tax: System.Int64?", "+ Online.Till.FoundEntry", "+ Online.Till.UnlockEntry"];
     static string Coins(PurseAnswer p) => Json1(new { p.Coins, p.Frozen, Things = p.Things.Select(x => (x.Id, x.Thing, x.Coins, x.Since.UtcTicks).ToString()), Orders = p.Orders.Select(x => (x.Order, x.Pack, x.Coins, x.Cents, x.State, x.Hold, x.Made.UtcTicks).ToString()) });
     static string Json1<T>(T x) => JsonSerializer.Serialize(x);
 
@@ -101,12 +101,12 @@ public sealed class Yesterday
         foreach (var copy in new[] { "copy_after", "copy" })
         {
             s.KillAll(); await s.Restore(copy); foreach (var till in new[] { false, true }) { (code, said) = await s.Open(till: till); Assert.True(code == 0, $"yesterday's program does not open {copy}: {said}"); }
-            await Ready(s, ["shop", .. Stack.Copies, .. Stack.Tills]); foreach (var t in new[] { first, second, third }) await Holds(s, t, t == first); await TillShared.Ready(new(s)); await TillShared.Sound(new(s));
+            await Ready(s, ["shop", .. Stack.Copies, .. Stack.Tills]); foreach (var t in new[] { first, second, third }) await Holds(s, t, t == first); await TillShared.Ready(new(s)); if (copy == "copy_after") await TillShared.Sound(new(s));       // the other one has no tables of today's: there yesterday's own check has looked
         }
         // and today's once more: it opens the copy from before the steps, with everything both have written
         s.Older = []; s.KillAll(); await s.Restore("copy"); (code, said) = await s.Migrate(); Assert.True(code == 0, said);
         foreach (var till in new[] { false, true }) { (code, said) = await s.Open(till: till); Assert.True(code == 0, "today's program does not open the copy: " + said); }
-        await Ready(s, ["shop", .. Stack.Copies, .. Stack.Tills]); foreach (var t in new[] { first, second, third }) await Holds(s, t, t == first); await Together(s, 0, 1, prices: true);
+        await Ready(s, ["shop", .. Stack.Copies, .. Stack.Tills]); foreach (var t in new[] { first, second, third }) await Holds(s, t, t == first); await Together(s, 0, 1, prices: true); await TillShared.Sound(new(s));
     }
 
     /// <summary>A new kind of act is read one release before it is written: else yesterday's program cannot open after a restore. It rightly does not guess what an act means that it does not know.</summary>
