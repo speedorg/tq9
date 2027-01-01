@@ -19,7 +19,7 @@ var app = b.Build(); app.Urls.Add("http://127.0.0.1:" + port);
 app.Use(async (h, next) => { if (h.Request.Headers.Authorization != "Shop " + key) h.Response.StatusCode = 401; else await next(h); });
 
 // ---- what a shop offers to us
-app.MapPost("/shop/begin", (HttpContext h, BeginAsk a) => Day(h, "begin", () => Change(a.Order, s => s ?? new Sale(a.Order, a.Buyer, a.Pack ?? "", "begun", a.Cents, 0, 0, false, default, Currency: a.Currency ?? "EUR", Tax: TaxOf(Of(a.Buyer).Country, a.Cents)))));
+app.MapPost("/shop/begin", (HttpContext h, BeginAsk a) => Day(h, "begin", () => Change(a.Order, s => s ?? new Sale(a.Order, a.Buyer, a.Pack ?? "", "begun", a.Cents, 0, 0, false, default, Currency: a.Currency ?? "EUR", Tax: TaxOf(Of(a.Buyer).Country, a.Cents), Country: Of(a.Buyer).Country))));
 app.MapGet("/shop/buyer", (HttpContext h, string buyer) => Day(h, "buyer", () => Of(buyer)));
 app.MapPost("/shop/charge", (HttpContext h, OrderAsk a) => Day(h, "charge", () => Change(a.Order, s => s is { State: "begun", Agreed: true } ? s with { State = "charged" } : s)));
 app.MapPost("/shop/pay-back", (HttpContext h, OrderAsk a) => Day(h, "pay-back", () =>
@@ -83,7 +83,7 @@ async Task<IResult> Day<T>(HttpContext h, string what, Func<T> act)
 
 /// <param name="ByBank">The bank took it back. Whoever asks for it once more then gets it twice.</param>
 /// <param name="Paybacks">How often all the money really went back: more than once would be our worst mistake.</param>
-sealed record Sale(string Order, string Buyer, string Pack, string State, long Cents, long BackCents, int Paybacks, bool Agreed, DateTimeOffset At, bool ByBank = false, string? Why = null, string? Currency = "EUR", long? Tax = 0, DateTimeOffset? Charged = null);
+sealed record Sale(string Order, string Buyer, string Pack, string State, long Cents, long BackCents, int Paybacks, bool Agreed, DateTimeOffset At, bool ByBank = false, string? Why = null, string? Currency = "EUR", long? Tax = 0, DateTimeOffset? Charged = null, string? Country = "DE");
 /// <summary>Somebody who buys, as the shop knows him.</summary>
 sealed record Who(string Buyer, string Country = "DE", string Currency = "EUR", bool Locked = false);
 sealed record BeginAsk(string Order, string Buyer, string? Pack, long Cents, string? Currency = null);
