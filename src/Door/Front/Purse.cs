@@ -3,6 +3,7 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Online.Communities;
 using Online.Contract;
 using Online.Door;
 using Online.Pass;
@@ -41,11 +42,11 @@ public sealed class TillLine : IDisposable
         throw new Refuse(Refusals.TryAgain, 503) { RetryAfter = 2 };
     }
     /// <summary>What he has and still owns. Without a till nobody can say.</summary>
-    public async Task<PurseThing[]> Things(Guid account)
+    public async Task<(PurseThing[] Things, long Looks)> Things(Guid account)
     {
         if (!There) throw new Refuse(Refusals.TryAgain, 503) { RetryAfter = 60 };
         var (status, text, _) = await Ask("/v1/purse", "{}", account, "", 5);
-        return status == 200 && JsonSerializer.Deserialize(text, typeof(PurseAnswer), Json.Default) is PurseAnswer p ? p.Things : throw new Refuse(Refusals.TryAgain, 503) { RetryAfter = 5 };
+        return status == 200 && JsonSerializer.Deserialize(text, typeof(PurseAnswer), Json.Default) is PurseAnswer { Looks: { } looks } p ? (p.Things, looks) : throw new Refuse(Refusals.TryAgain, 503) { RetryAfter = 5 };
     }
     /// <summary>Would he lose something? Coins, free or frozen, or an order that may be paid already although nobody told us. Without the address of a till this is no answer: whoever deletes asks <see cref="Accounts.TillUsed"/> too.</summary>
     public async Task<bool> Owes(Guid account)
@@ -54,11 +55,19 @@ public sealed class TillLine : IDisposable
         var (status, text, _) = await Ask("/v1/purse", "{}", account, "", 5);
         return status == 200 && JsonSerializer.Deserialize(text, typeof(PurseAnswer), Json.Default) is PurseAnswer p ? p.Coins > 0 || p.Frozen > 0 || p.Orders.Any(o => o.State == "asked") || p.Orders.Any(o => o.State == "failed" && o.Hold != null) : throw new Refuse(Refusals.TryAgain, 503) { RetryAfter = 2 };
     }
+    /// <summary>OUT-3: everything it took back after this number, as far as the page goes.</summary>
+    public async Task<OutRow[]> After(long n)
+    {
+        var (status, text, _) = await Ask("/v1/out", JsonSerializer.Serialize(new OutAsk(n), typeof(OutAsk), Json.Default), Guid.Empty, "", 5);
+        return status == 200 && JsonSerializer.Deserialize(text, typeof(OutAnswer), Json.Default) is OutAnswer a ? a.Rows : throw new Refuse(Refusals.TryAgain, 503) { RetryAfter = 5 };
+    }
     public void Dispose() => http.Dispose();
 }
 
 static class Purse
 {
+    /// <summary>A number of our own for each city and person, added to what we count: two cities that lay theirs side by side find nothing equal.</summary>
+    internal static long Elsewhere(KeyFolder keys, string what, Guid community, Guid person) => (long)(BinaryPrimitives.ReadUInt64BigEndian(HMACSHA256.HashData(keys.Hash, Encoding.UTF8.GetBytes($"{what}:{community}:{person}"))) >> 24);
     static readonly TimeSpan LooksLife = TimeSpan.FromDays(30);
     /// <summary>LOOKS-1: names nothing that somebody paid, nor when, nor a number that another community could compare.</summary>
     static LooksRow[] Rows(PurseThing[] things, byte[] key, Guid community) =>
@@ -70,15 +79,15 @@ static class Purse
         {
             var me = await who(h); var ask = await Body<LooksAsk>(h); if (!Guid.TryParse(ask.Community, out var community)) throw new Refuse(Refusals.BadRequest);
             // the time first: what was taken back before it is in no statement with this number or a higher one
-            var (person, now) = await Act(h, async t =>
+            var (person, now, knows) = await Act(h, async t =>
             {
                 await h.Of<Accounts>().Hold(t, me); if (!(await h.Of<Passes>().As(t, community, [me.Account])).TryGetValue(me.Account, out var p)) throw new Refuse(Refusals.NotYours, 403);
-                await TripRequests.Time(h, t); return (p, t.Now);        // one clock for all copies of the door: a later one is never lower
+                await TripRequests.Time(h, t); return (p, t.Now, await h.Of<Places>().KnowsLooks(t, community));        // one clock for all copies of the door: a later one is never lower
             });
-            var rows = Rows(await h.Of<TillLine>().Things(me.Account), h.Of<KeyFolder>().Hash, community); var day = new DateTimeOffset(now.UtcDateTime.Date, TimeSpan.Zero); var until = day + LooksLife;
+            var (things, looks) = await h.Of<TillLine>().Things(me.Account); var rows = Rows(knows ? things : [], h.Of<KeyFolder>().Hash, community); var day = new DateTimeOffset(now.UtcDateTime.Date, TimeSpan.Zero); var until = day + LooksLife;
             // two cities that lay their statements side by side find no moment that is the same, only the day, and a number that starts elsewhere for each
-            var number = now.ToUnixTimeMilliseconds() + (long)(BinaryPrimitives.ReadUInt64BigEndian(HMACSHA256.HashData(h.Of<KeyFolder>().Hash, Encoding.UTF8.GetBytes($"looks-number:{community}:{person}"))) >> 24);
-            var (keys, text) = h.Of<Signers>().Both(Kinds.Looks, JsonSerializer.SerializeToUtf8Bytes(new LooksBody(h.Of<DoorSettings>().World, community.ToString(), number, day.ToUnixTimeSeconds(), until.ToUnixTimeSeconds(), person.ToString(), rows), Json.Default.LooksBody));
+            var number = now.ToUnixTimeMilliseconds() + Elsewhere(h.Of<KeyFolder>(), "looks-number", community, person); var taken = looks + Elsewhere(h.Of<KeyFolder>(), "looks-taken", community, person);
+            var (keys, text) = h.Of<Signers>().Both(Kinds.Looks, JsonSerializer.SerializeToUtf8Bytes(new LooksBody(h.Of<DoorSettings>().World, community.ToString(), number, day.ToUnixTimeSeconds(), until.ToUnixTimeSeconds(), person.ToString(), rows, taken), Json.Default.LooksBody));
             return Say(new LooksAnswer(keys, text, until));
         }).WithMetadata(new May(Who.Player, "/v1/looks"));
 

@@ -177,7 +177,7 @@ namespace Online.Contract
     /// <param name="Until">So long he can give it back by himself; null = he cannot (any more).</param>
     /// <param name="Ends">The numbers of the things that end with it.</param>
     public sealed record PurseOrder(string Order, string Pack, long Coins, long Cents, string State, string? Hold, DateTimeOffset Made, DateTimeOffset? Until = null, string[]? Ends = null, Receipt? Receipt = null, string? Currency = null);
-    public sealed record PurseAnswer(long Coins, long Frozen, PurseThing[] Things, PurseOrder[] Orders, WaitRow[]? Waits = null, long MoreWait = 0);
+    public sealed record PurseAnswer(long Coins, long Frozen, PurseThing[] Things, PurseOrder[] Orders, WaitRow[]? Waits = null, long MoreWait = 0, long? Looks = null);
     /// <summary>News he has not seen yet (TILL-21). The coins count already.</summary>
     /// <param name="Why">gift, found, or back = an order went back that he did not give back himself.</param>
     /// <param name="Ended">The things that ended with it.</param>
@@ -224,7 +224,7 @@ namespace Online.Contract
 
     /// <summary>A closed list: no order names money, goods, rights or land. What a city does not know it passes over.</summary>
     public static class NewsKinds { public const string Banned = "banned", Unbanned = "unbanned", Gone = "gone", Locked = "locked", Stays = "deletion-cancelled",
-        FileBack = "file-called-back", Build = "build-dangerous", Place = "lost-place"; }
+        FileBack = "file-called-back", Build = "build-dangerous", Place = "lost-place", LooksChanged = "looks-changed"; }
 
     [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
     [JsonSerializable(typeof(No)), JsonSerializable(typeof(Yes)), JsonSerializable(typeof(ChallengeAnswer)), JsonSerializable(typeof(TokenAnswer))]

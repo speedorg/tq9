@@ -23,7 +23,8 @@ namespace Online.Contract
     /// <param name="Who">The person it is about; left out in an order about none.</param>
     /// <param name="What">Which file or program, for an order about one.</param>
     /// <param name="Text">The second signature of an order to all cities, kind bulk. Without it such an order counts nothing (BULK-1).</param>
-    public sealed record Order([property: JsonRequired] long N, [property: JsonRequired] string Kind, string? Who, long On, long? Until = null, long? Deletion = null, string? What = null, string? Text = null);
+    /// <param name="Taken">For looks-changed: statements about this person with a lower one count no more (OUT-5).</param>
+    public sealed record Order([property: JsonRequired] long N, [property: JsonRequired] string Kind, string? Who, long On, long? Until = null, long? Deletion = null, string? What = null, string? Text = null, long? Taken = null);
     /// <summary>An order to all cities at once, signed with a key that is on none of our machines.</summary>
     /// <param name="What">A file: its SHA-256, 64 small hex signs. A program: its version, at most 40 letters.</param>
     /// <param name="From">In seconds. It does not count before: time to notice that somebody has stolen a key, and to withdraw it.</param>
@@ -45,9 +46,10 @@ namespace Online.Contract
     /// <summary>What a person may wear and use in one community: brought by his own PC, true without us for 30 days (LOOKS).</summary>
     /// <param name="Number">Rises with our time, taken before we looked; for each city and person it starts somewhere else. A lower one than the city has is older.</param>
     /// <param name="Until">In seconds. Later the city wants a fresh one; whether it takes the old one while none can be had, the city decides.</param>
+    /// <param name="Taken">Rises only when something was taken back; read together with what stands here. The news looks-changed says from which one on a statement counts.</param>
     public sealed record LooksBody(
         [property: JsonPropertyName("iss")] string World, [property: JsonPropertyName("aud")] string Community, [property: JsonPropertyName("num")] long Number, [property: JsonPropertyName("iat")] long At,
-        [property: JsonPropertyName("exp"), JsonRequired] long Until, [property: JsonRequired] string Who, [property: JsonRequired] LooksRow[] May);
+        [property: JsonPropertyName("exp"), JsonRequired] long Until, [property: JsonRequired] string Who, [property: JsonRequired] LooksRow[] May, long Taken = 0);
     /// <param name="Id">A random name of this row for this community alone. It ends when what it stands for was taken back; the same thing got again has another one.</param>
     /// <param name="Until">In seconds; left out = as long as a statement holds it.</param>
     public sealed record LooksRow([property: JsonRequired] string Id, [property: JsonRequired] string What, long? Until = null);
